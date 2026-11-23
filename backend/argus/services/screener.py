@@ -36,6 +36,7 @@ BANK_REVENUE = ("InterestIncomeExpenseNet", "NoninterestIncome")
 # fact, and a proxy's pay-versus-performance table often tags *consolidated* net income (noncontrolling
 # interests included) as NetIncomeLoss; see attributable_income for how ProfitLoss and the NCI share fix it.
 NET_INCOME, PROFIT_LOSS, NCI = "NetIncomeLoss", "ProfitLoss", "NetIncomeLossAttributableToNoncontrollingInterest"
+EPS_DILUTED, DILUTED_SHARES = "EarningsPerShareDiluted", "WeightedAverageNumberOfDilutedSharesOutstanding"
 ANNUAL = {"net_income": (NET_INCOME,), "operating_income": ("OperatingIncomeLoss",),
           "gross_profit": ("GrossProfit",), "cfo": ("NetCashProvidedByUsedInOperatingActivities",),
           "capex": ("PaymentsToAcquirePropertyPlantAndEquipment",)}
@@ -98,7 +99,8 @@ def _plausible_income(income, revenue):
     return income
 
 
-def attributable_income(net_income: dict[int, dict], profit_loss: dict[int, dict], nci: dict[int, dict]) -> dict[int, float]:
+def attributable_income(net_income: dict[int, dict], profit_loss: dict[int, dict], nci: dict[int, dict],
+                        eps_diluted: dict[int, dict] | None = None, diluted_shares: dict[int, dict] | None = None) -> dict[int, float]:
     """Each company's net income attributable to the parent for one period, from its NetIncomeLoss,
     ProfitLoss (consolidated, NCI included) and NCI-share frames ({cik: {"val", "accn"}}). NetIncomeLoss
     is preferred, as on the statements, except when it came from another filing than ProfitLoss and is
@@ -106,7 +108,14 @@ def attributable_income(net_income: dict[int, dict], profit_loss: dict[int, dict
     consolidated income as NetIncomeLoss, which SEC frames serve as the latest-filed fact (B-185:
     Cheniere's CY2025 frame is its DEF 14A's 6.79B, while its 10-K says 6.79B ProfitLoss - 1.46B NCI =
     5.33B). Then the parent's share is ProfitLoss less NCI. A company tagging only ProfitLoss gets it,
-    less any NCI share."""
+    less any NCI share.
+
+    Except when the minority's units are in the share count (B-188): Restaurant Brands' NCI is the RBI
+    partnership's units, exchangeable into common shares and counted in diluted EPS and market cap, so
+    its P/E needs consolidated income. When diluted EPS x diluted weighted shares (the income diluted EPS
+    is computed on) matches ProfitLoss, ProfitLoss is kept (QSR's CY2025: 2.35 x 457M = 1,074M against
+    ProfitLoss 1,075M and 776M after NCI; Cheniere's: 24.13 x 220.3M = 5,316M against 6,794M and 5,330M)."""
+    eps_diluted, diluted_shares = eps_diluted or {}, diluted_shares or {}
     out = {cik: f["val"] for cik, f in net_income.items() if f["val"] is not None}
     for cik, f in profit_loss.items():
         pl, share = f["val"], (nci.get(cik) or {}).get("val") or 0
@@ -115,6 +124,11 @@ def attributable_income(net_income: dict[int, dict], profit_loss: dict[int, dict
         ni = net_income.get(cik)
         if cik not in out or (share and ni.get("accn") != f.get("accn") and abs(out[cik] - pl) < abs(share) / 2):
             out[cik] = pl - share
+            eps, shares = (eps_diluted.get(cik) or {}).get("val"), (diluted_shares.get(cik) or {}).get("val")
+            # Within a tenth of the NCI share, and only when EPS's cent rounding can tell them apart
+            # (a 2M NCI at 500M shares can't): looser, preferred dividends and rounding flip ~80 companies.
+            if share and eps is not None and shares and max(abs(eps * shares - pl), 0.005 * shares) < abs(share) / 10:
+                out[cik] = pl
     return out
 
 
@@ -401,7 +415,7 @@ class ScreenerService:
                 "prices_stale": time.time() - u.get("prices_ts", 0) > PRICES_MAX_AGE_S}
 
     def build(self, progress: Callable[[str], None] = lambda _: None, today: date | None = None) -> dict:
-        """Fetch frames (about 200 SEC requests, each cached a week) and prices; save the universe."""
+        """Fetch frames (about 230 SEC requests, each cached a week) and prices; save the universe."""
         today = today or datetime.now(UTC).date()
         year = today.year - 1  # the latest calendar year most companies have reported in full
         progress("SEC ticker map")
@@ -441,7 +455,9 @@ class ScreenerService:
             return out
 
         def net_income(period: str) -> dict[int, float]:
-            return attributable_income(*(self.sec.frame(c, "USD", period) for c in (NET_INCOME, PROFIT_LOSS, NCI)))
+            return attributable_income(*(self.sec.frame(c, "USD", period) for c in (NET_INCOME, PROFIT_LOSS, NCI)),
+                                       self.sec.frame(EPS_DILUTED, "USD-per-shares", period),
+                                       self.sec.frame(DILUTED_SHARES, "shares", period))
 
         annual, prior, nxt = {}, {}, {}  # nxt: the fiscal years after `year` that have already closed
         progress(f"annual figures, calendar {year}")

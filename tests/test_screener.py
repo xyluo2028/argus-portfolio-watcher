@@ -210,6 +210,23 @@ def test_net_income_is_the_parents_share():
     assert sc.attributable_income(ni, {}, {}) == {1: 6794.0, 2: 500.0, 3: 90.0, 6: 80.0}
 
 
+def test_nci_kept_when_the_minoritys_units_are_in_diluted_shares():
+    """B-188: QSR's NCI (exchangeable partnership units) is in its diluted share count, so diluted EPS is
+    on consolidated income and P/E needs it; LNG's (Cheniere Partners) is not, so its parent's share stays."""
+    def f(vals, accn="10-K"):
+        return {cik: {"val": v, "accn": accn} for cik, v in vals.items()}
+    # 1: LNG-like, proxy NetIncomeLoss; 2: QSR-like, proxy NetIncomeLoss; 3: QSR-like quarter, only ProfitLoss;
+    # 4: LNG-like quarter, only ProfitLoss; 5: QSR-like but no EPS frames (falls back to B-185's rule);
+    # 6: a tiny NCI that EPS's cent rounding can't resolve; 7: diluted income between the two (preferred dividends)
+    ni = f({1: 6794.0, 2: 1075.0, 5: 1075.0}, "DEF 14A")
+    pl = f({1: 6794.0, 2: 1075.0, 3: 704.0, 4: 1486.0, 5: 1075.0, 6: 802.0, 7: 100.0})
+    nci = f({1: 1464.0, 2: 299.0, 3: 162.0, 4: 316.0, 5: 299.0, 6: 2.0, 7: 20.0})
+    eps = f({1: 24.13, 2: 2.35, 3: 1.54, 4: 5.65, 6: 1.5, 7: 0.9})
+    shares = f({1: 220.3, 2: 457.0, 3: 457.0, 4: 206.9, 6: 535.0, 7: 100.0})
+    assert sc.attributable_income(ni, pl, nci, eps, shares) == {
+        1: 5330.0, 2: 1075.0, 3: 704.0, 4: 1170.0, 5: 776.0, 6: 800.0, 7: 80.0}
+
+
 def test_build_uses_attributable_net_income(tmp_path):
     from datetime import date
 
@@ -225,6 +242,27 @@ def test_build_uses_attributable_net_income(tmp_path):
     svc.build(today=date(2026, 11, 17))
     row = svc.load()["rows"][0]
     assert row["net_income"] == 200.0 and row["pe"] == pytest.approx(20)
+
+
+def test_build_keeps_consolidated_income_when_diluted_eps_does(tmp_path):
+    from datetime import date
+
+    class Sec(_FakeSec):
+        def frame(self, concept, unit, period):
+            if period == "CY2025" and concept in ("NetIncomeLoss", "ProfitLoss"):
+                return {1: {"val": 240.0, "end": "2025-12-31", "accn": "proxy" if concept == "NetIncomeLoss" else "10-K"}}
+            if period == "CY2025" and concept == "NetIncomeLossAttributableToNoncontrollingInterest":
+                return {1: {"val": 40.0, "end": "2025-12-31"}}
+            if period == "CY2025" and (concept, unit) == ("EarningsPerShareDiluted", "USD-per-shares"):
+                return {1: {"val": 0.6, "end": "2025-12-31"}}  # x 400 shares = 240: the minority is in the count
+            if period == "CY2025" and (concept, unit) == ("WeightedAverageNumberOfDilutedSharesOutstanding", "shares"):
+                return {1: {"val": 400.0, "end": "2025-12-31"}}
+            return super().frame(concept, unit, period)
+
+    svc = sc.ScreenerService(tmp_path, Sec(), _FakeYahoo())
+    svc.build(today=date(2026, 11, 17))
+    row = svc.load()["rows"][0]
+    assert row["net_income"] == 240.0 and row["pe"] == pytest.approx(4000 / 240)
 
 
 def test_build_fetches_quarterly_frames(tmp_path):
