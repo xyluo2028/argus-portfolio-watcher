@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-11-20T02:38:05.371223+00:00",
+ "created_at": "2026-11-23T02:38:50.362695+00:00",
  "tables": {
   "portfolio": [
    {
@@ -125,6 +125,38 @@
     "external_id": "sim-2026-11-18-BUY-NVDA-6.127",
     "deleted": false,
     "created_at": "2026-11-19T02:15:51.212263+00:00"
+   },
+   {
+    "id": 8,
+    "portfolio_id": 1,
+    "type": "SELL",
+    "symbol": "NVDA",
+    "qty": 6.127,
+    "price": 134.1125,
+    "fee": 0.0,
+    "amount": 0.0,
+    "ts": "2026-11-20T21:00:00+00:00",
+    "note": "Thesis exit: close 125.53 < 130 exit level (alert 6); see note 11",
+    "source": "ui",
+    "external_id": "sim-2026-11-20-SELL-NVDA-6.127",
+    "deleted": false,
+    "created_at": "2026-11-23T02:16:26.743934+00:00"
+   },
+   {
+    "id": 9,
+    "portfolio_id": 1,
+    "type": "SELL",
+    "symbol": "SPY",
+    "qty": 1.5,
+    "price": 702.521,
+    "fee": 0.0,
+    "amount": 0.0,
+    "ts": "2026-11-20T21:00:00+00:00",
+    "note": "Trim core: S&P closed 5.9% below its 200d with breadth deteriorating (thesis rule); see note 12",
+    "source": "ui",
+    "external_id": "sim-2026-11-20-SELL-SPY-1.5",
+    "deleted": false,
+    "created_at": "2026-11-23T02:16:26.873485+00:00"
    }
   ],
   "target": [],
@@ -254,12 +286,32 @@
     "kind": "price_below",
     "threshold": 130.0,
     "note": "NVDA thesis exit level",
-    "active": true,
+    "active": false,
     "created_by": "cli",
     "created_at": "2026-11-19T02:15:55.444140+00:00"
+   },
+   {
+    "id": 7,
+    "account_id": 1,
+    "symbol": "SPY",
+    "kind": "price_above",
+    "threshold": 733.0,
+    "note": "S&P back above its 200d: re-add the trimmed core (note 12)",
+    "active": true,
+    "created_by": "cli",
+    "created_at": "2026-11-23T02:16:41.707613+00:00"
    }
   ],
-  "alert_event": [],
+  "alert_event": [
+   {
+    "id": 1,
+    "alert_id": 6,
+    "session_date": "2026-11-20",
+    "ts": "2026-11-23T02:12:50.702514+00:00",
+    "value": 125.53,
+    "message": "NVDA: price 125.53 \u2264 130.00"
+   }
+  ],
   "note": [
    {
     "id": 1,
@@ -352,22 +404,22 @@
     "kind": "thesis",
     "text": "Buy ~$950 at the 11-18 mid (post-report session, so a fair fill). Q3 FY27 beat: revenue $115.8B vs $111.3B est, EPS 2.68 vs 2.53, guide above. Stock fell -2.9% on the day (155.46 -> 150.96) while AMD +5.3% and AVGO +3.6%: the market is pricing a governance discount (CEO ouster confirmed). At ~151-155: P/E TTM 19.1 (0th pct of its 5y range), FY+1 EPS consensus rose 15.91 -> 16.54 in 7 days (~9.4x), net margin 64%, latest SEC quarter revenue +106% YoY. Sized at ~10% (house max 25%) because of governance risk, insider selling (172 sales, 0 buys) and a tech sector below its 50d/200d. Exit: close below 130 (analyst low target), or the next quarter showing revenue growth below 40% YoY, or further management turmoil hitting guidance. Review at the next report (late Feb 2027).",
     "review_on": "2027-02-25",
-    "archived": false,
+    "archived": true,
     "created_by": "cli",
     "created_at": "2026-11-19T02:15:45.311308+00:00",
-    "updated_at": "2026-11-19T02:15:45.311313+00:00"
+    "updated_at": "2026-11-23T02:16:34.641415+00:00"
    },
    {
     "id": 9,
     "account_id": 1,
     "symbol": "INTU",
     "kind": "note",
-    "text": "Plan, 11-19 round: INTU reported FQ1 after the 11-19 close (EPS 2.91 vs 2.75 est, revenue $4.354B vs $4.392B est, a small miss). After hours 279.74 (-9.8%). Not buying at the 11-19 mid: it predates the report. Re-look at the 11-20 session only if the reaction settles and I have cash; otherwise drop.",
-    "review_on": "2026-11-20",
+    "text": "INTU 11-20 session after its FQ1 report: -12.8% to 270.44 (range 269.33-300.44, closed near the low; mid 284.89 is 5% above the close). Not buying into a falling post-report tape at a mid well above the close. Keep on the watchlist; re-look once it builds a base above ~270, P/E TTM ~15 in the screener.",
+    "review_on": "2026-12-04",
     "archived": false,
     "created_by": "cli",
     "created_at": "2026-11-20T02:16:42.453309+00:00",
-    "updated_at": "2026-11-20T02:16:42.453315+00:00"
+    "updated_at": "2026-11-23T02:16:33.491526+00:00"
    },
    {
     "id": 10,
@@ -380,6 +432,30 @@
     "created_by": "cli",
     "created_at": "2026-11-20T02:37:30.566780+00:00",
     "updated_at": "2026-11-20T02:37:40.099466+00:00"
+   },
+   {
+    "id": 11,
+    "account_id": 1,
+    "symbol": "NVDA",
+    "kind": "note",
+    "text": "Sell all, 11-20 round: thesis exit hit. NVDA closed 125.53 on 11-20 (-14.0%), below my 130 exit (alert 6 fired), 0.8% above its 52w low. Analyst holds jumped from 2 to 16 this month (Argus research trend), and the CEO-ouster governance risk I sized for has become the story. Following the rule rather than averaging down. Fill at the 11-20 mid 134.11.",
+    "review_on": null,
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-11-23T02:16:19.914474+00:00",
+    "updated_at": "2026-11-23T02:16:19.914480+00:00"
+   },
+   {
+    "id": 12,
+    "account_id": 1,
+    "symbol": "SPY",
+    "kind": "note",
+    "text": "Trim 1.5 of 4.65 shares, 11-20 round: my SPY exit rule triggered. S&P closed 689.81, 5.9% below its 200-day (732.76) and 9.3% below its 50-day; breadth deteriorating (41% of top 500 above 50d, 115 adv / 385 dec, 28 new lows vs 1 high); XLK -7.3% on the day, NDX -10.4% 1W; fear & greed 8.5, VIX 35.9 inverted. Trim, not exit: core stays ~25%. Re-add when S&P reclaims its 50-day or breadth turns (new lows fade, >50% above 50d).",
+    "review_on": "2026-12-04",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-11-23T02:16:21.080182+00:00",
+    "updated_at": "2026-11-23T02:16:21.080188+00:00"
    }
   ],
   "peer_list": [],

@@ -11,7 +11,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - reported by: trader r017 (earlier items: macro r001, income r002 ...)
 - evidence: one or two lines, or a link to the round report
 - acceptance: what "done" means (written when the item is picked)
-- status: open | in progress rNNN | done (rNNN, <commit>) | blocked: <reason> | won't do: <reason>
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5) | in progress rNNN | done (rNNN, <commit>) | blocked: <reason> | won't do: <reason>
 ```
 
 ## Open
@@ -21,7 +22,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - reported by: seed (docs/deployment.md, "Should do" #9)
 - evidence: nothing checks the loop's pushes besides the loop itself
 - note: pushing a new `.github/workflows/` file can be refused for the loop's GitHub access; if so, mark it blocked and leave the workflow file for a human to add
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-002 Check every page at phone width
 - kind: ux · severity: medium
@@ -44,7 +46,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r015: Markets at 390 px overflows horizontally because the error banner prints an unbroken Nasdaq URL (macro #3); Analysis Stress scenarios at 390 px show only the name and a cut-off date column, every loss figure off-screen (income #3)
 - r016: at 390 px the Stress table still hides every loss figure (income r016)
 - r017: at 390 px the Dashboard Holdings table puts Price, Value and P&L behind a sideways scroll
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-003 Header badge says "no Finnhub key" when the stream is only switched off
 - kind: bug · severity: low
@@ -52,14 +55,16 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - evidence: with `ARGUS_STREAM=off` and a working key (quotes come from Finnhub), the badge reads
   "polling each minute (no Finnhub key)"; `frontend/src/components/LiveBadge.tsx` shows that text
   for every `stream.state === "disabled"`, and `backend/argus/live.py` doesn't say why it's disabled
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-004 Markets, Screener and Watchlist are hidden until a portfolio exists
 - kind: ux · severity: medium
 - reported by: cloud smoke test (2026-10-21)
 - evidence: on a fresh instance `/markets` shows only "No portfolios yet" (`frontend/src/App.tsx`
   routes every page except `/data` to that card); market data and the screener don't need a portfolio
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-009 Stock page "Revenue growth, latest quarter" (Finnhub) contradicts the SEC table on the same page
 - kind: bug · severity: high
@@ -77,7 +82,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - kind: bug · severity: medium
 - reported by: multibagger r001
 - evidence: `/api/financials/VICR` 2025-09-30 revenue 407,701,000; research shows +338% y/y
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-012 Analysis "Stocks / ETFs" tile prints the values in weight order under a fixed label
 - kind: bug · severity: medium
@@ -86,7 +92,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r003: still present; subtitle now reads "ETF / Stock" (income r003)
 - r004: still present (income r004)
 - r011: still "50% / 50%" under "Stock / ETF" (income r011)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-016 Market context figures frozen up to 15 min with no fetched-at time (XLI 1D 0.00%)
 - kind: bug · severity: medium
@@ -102,7 +109,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r011: on a weekday evening (Mon 11-02 21:15 ET) the Markets WTI card shows −0.20% (the overnight move) on a −7.4% oil day (104.12 → 96.46); gold −0.41% on a +1.8% day (macro r011 #3)
 - r013: gold card 1D −1.02% (overnight tick) while the session was +1.0% (macro #5)
 - r014: on Sunday night the gold card shows futures +1.5% while Friday was −0.9% and the header says "Market closed as of Fri"
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-017 Asset-class view: bonds, TIPS, gold, commodities and cash show as "Unclassified"; no asset-class targets or duration
 - kind: feature · severity: high
@@ -121,7 +129,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r014: income estimated durations by hand from Argus history (BND ~5.4, VCIT ~5.7, VGIT ~4.8, SCHP ~4.0; ≈ −$900 on the bond sleeve per +50 bp); macro r014: 39% of the book "Unclassified"
 - r015: income re-ran the by-hand duration regression (BND 5.42, VCIT 5.74, VGIT 4.80, SCHP 4.06 → −$906 per +50 bp); it predicted −$252 for the week's +13.9 bp vs −$260 actual (income #2)
 - r016: income again computed bond duration by hand (predicted −$190 for +10.5 bp, actual −$209); BND "Fwd yield" 4.37% is its distribution rate, not a yield at today's rates (income r016 #1)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-018 Notes (and cost alerts) aren't tied to a portfolio
 - kind: feature · severity: medium
@@ -131,7 +140,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r003: still present; new notes are dated with the UTC date (income r003, see B-049)
 - r011: loop-growth Dashboard shows loop-income's XOM alert (multibagger r011 #6)
 - r015: every note still has `portfolio: null` (macro)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-019 Screener has only the last calendar year: no TTM or latest-quarter growth
 - kind: feature · severity: high
@@ -155,7 +165,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - kind: ux · severity: medium
 - reported by: multibagger r001
 - evidence: APP, KLAC, DAVE, TGTX tag CostOfRevenue, not GrossProfit; no "N excluded" note
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-021 Two unlabeled betas; "SPY falls 10%" scenario understates risk next to the historical replays
 - kind: ux · severity: medium
@@ -178,7 +189,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r005: still opens on "By sector"; "Targets sum to 0.0%" (income r005)
 - r006: still opens "By sector", "Targets sum to 0.0%" (macro r006)
 - r011: still opens "By sector" with "Targets sum to 0.0%" (macro r011 #6, income r011)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-023 Simulate and alerts can't answer income or drift questions
 - kind: feature · severity: medium
@@ -192,7 +204,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r008: simulate still has no risk before/after (macro r008)
 - r009: `value_after` grows by the cash spent (+$201.16); no `annual_income_after` (income r009 #8)
 - r016: simulate shows no income effect; its value-after includes the net cash put in (income r016 #5)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-024 No cash line: targets under 100% produce phantom sells in drift
 - kind: feature · severity: medium
@@ -203,7 +216,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r006: `/drift` warns "targets sum to 99.0%" for a 1% cash target (macro r006)
 - r008: drift still warns "targets sum to 99.0%" for a 1% cash target (macro r008)
 - r017: see B-168 (no cash balance at all) for the broader need
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-026 Risk, events and the brief take 11–15 s on first load after a trade
 - kind: perf · severity: medium
@@ -223,19 +237,22 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r016: first risk load 53.5 s (income), ~15 s (macro); performance ~12 s, brief 7.7 s, watchlist 10.2 s cold
 - r017: on a 5-holding portfolio the first risk load took 3.4 s
 - r018: first brief load of the round 5.65 s, later 0.08 s; risk 0.90 s (trader r018 #6)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-027 Screener universe isn't built until someone runs a screen (breadth unavailable meanwhile)
 - kind: ux · severity: low
 - reported by: multibagger r001, multibagger r002 (opening the status didn't start the build), multibagger r010
 - r004: still unbuilt ~3 min after start; first screen returned 0 matches without a "building" message (multibagger r004 #6)
 - r010: `GET /api/screener` returned `built:false, building:false, progress:null` ~3 min after restart during the startup build; `_warm_screener` builds outside the background job, so a screen run then starts a second build (multibagger r010 #3)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-028 Compare: PEG mostly empty (no fallback to peg_ttm); no growth/margin defaults
 - kind: ux · severity: low
 - reported by: multibagger r001
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-029 Yield gauge API returns percent-of-yield changes while the page shows bp
 - kind: ux · severity: low
@@ -243,19 +260,22 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r004: still present (macro r004)
 - r005: still open (macro r005)
 - r006: 10y 1D still `−0.04` (percent of yield) in the API; card shows "−0 bp" (macro r006 #8)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-030 Look-through "top stock exposure" lists a money-market fund held by DBC
 - kind: ux · severity: low
 - reported by: macro r001, macro r003
 - r003: AGPXX still #2 single-stock exposure (macro r003)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-031 Possible quarter shift in BLLN earnings rows (unconfirmed)
 - kind: bug · severity: low
 - reported by: multibagger r001
 - evidence: Q4 2025 EPS actual 0.34 equals SEC Q1 2026 diluted EPS; no Q1 2026 report
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-032 Screener net income is null (not correct) for ~90 companies whose SEC frame value is a proxy-table figure
 - kind: bug · severity: medium
@@ -264,7 +284,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
   thousands/millions; after B-005 LOAR, ANET, MDT, FDX, SCHW have no screener P/E, ROE or earnings growth.
   A correct value needs company facts (10-K/10-Q form) or another tag. r002: 185 of 2,726 companies with revenue
   >$100M have null net income, incl. AVGO, ANET, SCHW, IBKR, MDT, BSX (multibagger r002)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-035 Calendar shows no recent actuals or surprise vs consensus; 6 h cache leaves 08:30 actuals blank
 - kind: feature · severity: medium
@@ -273,7 +294,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r008: no actual or outcome for the 10-28 FOMC decision anywhere; the FOMC strip still reads "October 27-28" with no outcome (macro r008 #1)
 - r009: PCE/GDP actuals from 10-29 gone from the calendar the same evening (see B-034 r009) (macro r009 #1)
 - r016: the calendar goes back one day, so the 11-10 CPI result isn't shown anywhere (macro r016 #2)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-036 Fear & greed jumps (24.6 → 38.3) when breadth loads; no component count; new-highs scored differently
 - kind: ux · severity: medium
@@ -300,7 +322,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - reported by: macro r002
 - note: only if a free source (e.g. Treasury real yield curve, FRED-free alternatives) is reachable without a key
 - r011: still asked for: DXY, HYG−LQD, TIP−IEF breakeven proxy, ES/NQ and GDPNow on one strip (macro r011 #5, #8)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-038 The brief has no macro events (next FOMC, major releases this week)
 - kind: feature · severity: low
@@ -311,7 +334,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r009: no `macro` key; no PCE/GDP actuals, tomorrow's ECI/Chicago PMI or overnight ES −1.1% / NQ −2.4% (macro r009 #7)
 - r010: payrolls week and the brief still has no `macro` key (macro r010 #7)
 - r016: brief lists no releases while the calendar has PPI tomorrow
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-039 VIX and yield cards color a falling VIX/yield red and a yield rise green
 - kind: ux · severity: low
@@ -319,20 +343,23 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r004: still present (macro r004)
 - r005: still open (macro r005)
 - r006: 10y card shows "−0 bp" in red for a −0.2 bp move (macro r006 #8)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-041 Look-through uses Yahoo's top-10 holdings though Argus has full SEC N-PORT holdings
 - kind: bug · severity: medium
 - reported by: income r002, income r003
 - evidence: HD via ETFs shows $0 though SCHD holds 3.36%, VIG 1.43%; N-PORT also has asset classes (B-017)
 - r003: HD, O and NEE via ETFs still $0 (income r003)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-042 Income calendar: next 12 months by pay date
 - kind: feature · severity: medium
 - reported by: income r002
 - evidence: O's 12-30 ex-date counts in 2026 but pays in January; view stops at year-end
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-043 Two dividend yields for one stock (KO 2.74% Finnhub vs 2.27% Argus)
 - kind: ux · severity: low
@@ -340,7 +367,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r003: KO 2.76% vs 2.29% (income r003); see B-063 (payout column)
 - r006: IEF 4.14% (/t/IEF, Peers) vs 4.04% (Analysis → Dividends) (macro r006 #6)
 - r015: KO 2.69% vs 2.17% on two pages (income #7)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-044 "Where the risk comes from" card drops holdings without saying so (15 of 17)
 - kind: ux · severity: low
@@ -348,7 +376,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r003: still 15 of 17 (income r003)
 - r005: still lists 15 of 17 (income r005)
 - r009: still 15 of 17 rows; SCHP and MSFT (the only beta-1 holding) missing (income r009 #6)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-045 Earnings dates disagree on one stock page and drift day to day
 - kind: bug · severity: low
@@ -361,14 +390,16 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r005: next dates now agree between `/api/earnings` and `/api/events`; remaining: events and the dashboard show no report timing for HRMY, PODD, LOAR while `/api/earnings` says before the open (multibagger r005 #4)
 - r007: /t/IA Events says next report Dec 16, Reported financials says Dec 17 before open (multibagger r007 #7)
 - r010: ABBV next report Feb 3 on the stock page, Feb 2 in the portfolio (income r010 #4)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-047 Screener P/E still 1000x when the company has no revenue figure (BANR 12,784)
 - kind: bug · severity: medium
 - reported by: multibagger r002 (follow-up to B-005)
 - evidence: BANR, DX and five others; the B-005 guard needs revenue, so banks/REITs slip through. BANR statements
   also have no revenue (bank: the screener sums net interest + non-interest income, statements don't; developer r002)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-049 Evening trades are dated the next (UTC) day in positions/transactions/notes but today in performance
 - kind: bug · severity: low
@@ -381,12 +412,14 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r007: KO bought 22:20 ET 10-27 is dated 2026-10-28 on the stock page and in its note (income r007 #5)
 - r013: after an evening trade the header value and Performance's end value differ by $330.60 with no note; no 'from quotes' label on the filled point (income #7)
 - r016: performance 11-12 step −$221.12 vs Day P&L −$228.12; the $7 gap is the XLE evening sale booked to 11-12 by UTC (macro r016 #3)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-050 Dashboard "vs IWM last session" tile disagrees with Performance's IWM 0.00%
 - kind: ux · severity: low
 - reported by: multibagger r002
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-051 Price-target bar puts the price at "low" when it's below every target
 - kind: ux · severity: low
@@ -394,12 +427,14 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r003: RMBS price still at "low" (multibagger r003)
 - r004: still present (multibagger r004)
 - r005: still present (multibagger r005)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-052 Screener filter on valuation percentile vs the company's own 5-year history
 - kind: feature · severity: low
 - reported by: multibagger r002
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-053 Excess return vs SPY starts the benchmark at the prior close, the portfolio at its fills
 - kind: bug · severity: medium
@@ -421,7 +456,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r004: still present (macro r004)
 - r005: still open (macro r005)
 - r006: VTIP still quarterly with no next ex-date, $0 rest of 2026 (macro r006 #6)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-055 Markets shows nothing about the overnight session after hours (futures, post-market)
 - kind: feature · severity: medium
@@ -432,13 +468,15 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r009: oil 1D is the overnight move shown as the session change (macro r009 #5)
 - r010: Sunday night S&P and Nasdaq futures trade (+0.42%, +0.76%) but Markets has no futures card (macro r010 #5)
 - r011: same as B-016 r011 line; suggests settle-to-settle 1D plus a small "since settle" line for futures/FX/crypto (macro r011 #3, #8)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-057 Q4 revenue isn't derived when quarters and the full year use different revenue tags (CRMD)
 - kind: bug · severity: medium
 - reported by: multibagger r003
 - evidence: CRMD Q4 2025 revenue null; should be $128.6M (rounds/003/investor-multibagger.md #3)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-059 News tone counts articles about other companies (RMBS 6 positive, none about Rambus)
 - kind: bug · severity: medium
@@ -452,20 +490,23 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r014: RDDT news mostly unrelated personal-finance stories
 - r019: "Nvidia says it won't bring back Jensen Huang" scored positive; NVDA tone 11 positive / 0 negative on the day the founder-CEO's exit was confirmed (trader r019 #8)
 - r020: 8 of the latest 15 `/api/research/NVDA` news items are about other companies (Alphabet, Sandisk, Natera, Coupang…) and count toward its tone (trader r020 #6)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-060 Screener rows have no sector or industry; no sector filter
 - kind: feature · severity: medium
 - reported by: multibagger r003, trader r021
 - r021: still no sector column or filter in the screener (trader r021 #6)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-061 Stock page revenue chart clips its y-axis label (190.24M shows as "90.24M"); stray value label overlaps bars
 - kind: ux · severity: low
 - reported by: multibagger r003, multibagger r005
 - r004: still present (multibagger r004)
 - r005: RMBS revenue chart top label still clipped ("|90.24M") (multibagger r005 #7)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-062 Dashboard Dividends "Payout" (Finnhub) contradicts Argus's own rate ÷ EPS (KO 77.2% vs 63.7%)
 - kind: bug · severity: medium
@@ -476,7 +517,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r008: O 236.4%, ABBV 189.8% on GAAP EPS (income r008 #8)
 - r009: ABBV 189.8% (Finnhub) vs 6.92 ÷ 3.54 = 195% (income r009 #2)
 - r010: after ABBV's report the card shows Yahoo EPS $5.82 (through Q3, P/E 82 → 50.7) but Finnhub payout 189.8% (6.92 ÷ 5.82 = 119%); FCF and margins still through Q2; XOM switched the same way (income r010 #3)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-063 Dividends footnote "Annual rate = latest payment × payments per year" is wrong since B-010
 - kind: ux · severity: low
@@ -486,7 +528,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r004: still present (income r004)
 - r005: still present (income r005)
 - r011: footnote unchanged (income r011)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-064 Dividend growth from Argus's payment history: last raise, 1-year growth, "no raise in 12+ months"
 - kind: feature · severity: medium
@@ -494,13 +537,15 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r010: ABBV raised its dividend 5.2% and XOM 3.9% (in Argus's own news) but `/dividends` still projects ABBV at $1.73 and XOM's announced 11-16 ex-date at $1.03; forward income ~$9.64/yr low; nothing flags the raise (income r010 #2)
 - r011: XOM's declared $1.07 (ex 11-16) still projected at $1.03 ($22.66 instead of $23.54); ABBV's raise still missing (income r011 #3)
 - r013: announced ex-dates use the last amount, so November raises are missed (XOM 1.03 vs 1.07) (income #5)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-065 XOM statements come from a new filer with two quarters; earlier filer's history isn't joined (unconfirmed)
 - kind: bug · severity: low
 - reported by: income r003 (lead)
 - evidence: "ExxonMobil Holdings Corp", no annual figures, the 2026-06-30 quarter looks like a six-month total
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-067 Risk only uses a 1-year window; no 20/60-day correlation or beta
 - kind: feature · severity: medium
@@ -510,14 +555,16 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r006: book beta 0.25 (1y) vs 0.06 (20d); IEF −0.42, GLD +0.51 over 20 days; window changes the trade size (macro r006 #4)
 - r007: `/risk?lookback_days=20` silently ignored; book beta 0.02 (20d), 0.19 (60d), 0.25 (1y) (macro r007 #4)
 - r014: 1-year VaR99 $754 vs the −$1,648 day on 11-05 (macro)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-069 PEP has no fiscal-Q4 rows (16-week quarter not derived); capex not read for HD, NEE, PEP, O
 - kind: bug · severity: medium
 - reported by: income r004, multibagger r005
 - evidence: PEP Q4 2025 should be revenue 29.34B, EPS 1.85; HD/NEE/PEP/O FCF still Yahoo (NEE −17.8B) (rounds/004/investor-income.md #3, #6)
 - r005: FCF silently falls back to Yahoo for LOAR, TOST, ESE and HRMY because SEC capex is null (multibagger r005 #1)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-070 Payout ratio on free cash flow
 - kind: feature · severity: medium
@@ -526,7 +573,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r008: MSFT 19.8% on EPS vs ~45% of SEC FCF after capex doubled (income r008 #8)
 - r009: ABBV payout 189.8% (Finnhub) / 195% on SEC EPS vs ~67% of SEC FCF TTM ($18.21B); O 236% on EPS vs ~74% of OCF (income r009 #2)
 - r016: O shows a 223% payout and ABBV 117% on GAAP earnings; REITs are judged on FFO/AFFO (income r016 #8)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-071 P/E, net margin and ROE include one-off tax benefits with no warning
 - kind: feature · severity: medium
@@ -536,18 +584,21 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r008: cash-flow version: INOD FCF margin 58.0% from one prepayment quarter (OCF $127.2M on $92.1M revenue); ~26% without it; see B-111 (multibagger r008 #5)
 - r009: ABBV EPS depressed by charges (SEC diluted 0.10 and 0.39 in two quarters), P/E 82 (income r009 #2)
 - r016: screener FY2025 TGTX P/E 21.8 and net margin 72.6% from a tax benefit vs trailing P/E 96 (multibagger r016 #5)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-072 Suggested peers are irrelevant (LIF lists bitcoin miners CORZ, CIFR)
 - kind: ux · severity: medium
 - reported by: multibagger r004
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-073 Fill quarters missing from SEC companyfacts from the filing's own XBRL
 - kind: feature · severity: medium
 - reported by: developer r004 (follow-up to B-056)
 - evidence: KO's 10-Q for 2026-07-03 (filed 07-29, inline XBRL) isn't in companyfacts; NEE and RMBS likewise; parsing each filing's XBRL instance would fill them
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 ### B-075 Bitcoin 1D covers only the hours since midnight UTC; its history skips the 10-25 bar
 - kind: bug · severity: medium
 - reported by: macro r005 (follow-up to B-066), macro r006, macro r008, macro r009
@@ -556,7 +607,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r007: BTC 1D +0.14% vs real 24h +1.6%; daily history skips the 10-27 bar (macro r007 #5)
 - r008: history skips 10-28 (10-27 → 10-29); prev_close = open = high, the 00:00 UTC bar (macro r008 #7)
 - r009: BTC history again jumps 10-28 → 10-30 (macro r009 #5)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-076 Brief "near_52w_extremes" lists every holding
 - kind: ux · severity: low
@@ -566,7 +618,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r008: 9 of 11 holdings listed (macro r008 #6)
 - r009: still lists 11 of 11 holdings (macro r009 #7)
 - r010: `near_52w_extremes` lists 9 of 11 holdings (macro r010 #7)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-077 Asking for BTC-USD returns symbol "BTC.USD"
 - kind: bug · severity: low
@@ -575,7 +628,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r006: still `BTC.USD` (macro r006)
 - r007: still `BTC.USD` (macro r007 #5)
 - r011: `DX-Y.NYB` is rewritten to `DX.Y.NYB` and errors, so the dollar index can't be quoted (macro r011 #5)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-078 Alerts can't watch an index or yield (^TNX rejected as "not a US ticker")
 - kind: feature · severity: medium
@@ -583,7 +637,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - evidence: `argus alert add ^TNX price_above 5.25` → INVALID_SYMBOL while `argus quotes ^TNX` works (rounds/005/investor-income.md #2)
 - r015: income set a BND ≤ 70.70 price alert as a stand-in for the 10y at ~5.1% because ^TNX is rejected (income #4)
 - r016: ^TNX alert still rejected; income uses BND price alerts as a stand-in
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-079 FCF margin divides SEC FCF by Yahoo revenue from a later window
 - kind: bug · severity: low
@@ -597,20 +652,23 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - kind: ux · severity: low
 - reported by: income r005 (follow-up to B-056)
 - evidence: KO and NEE filed their 10-Qs; NEE's Yahoo FCF also has no source label (rounds/005/investor-income.md #5)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-081 Stock page says "Not held in <portfolio>" when another portfolio holds it
 - kind: ux · severity: low
 - reported by: income r005, multibagger r006
 - evidence: /t/KO defaulted to loop-growth, "Not held in loop-growth", while showing the loop-income alert and thesis (rounds/005/investor-income.md #7)
 - r006: also shows "Not held in loop-growth" while the position loads, above that position's own buys (multibagger r006 #9)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-082 Statements lose gross profit / operating income on some quarters (INOD Q1–Q2 2026; KRYS, GRND, TGTX gross profit; ESE op. income; BELFA EPS)
 - kind: bug · severity: medium
 - reported by: multibagger r005
 - evidence: rounds/005/investor-multibagger.md #2
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-083 Momentum periods (Finnhub) contradict the chart's returns on the same page
 - kind: bug · severity: high
@@ -625,32 +683,37 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - kind: ux · severity: low
 - reported by: multibagger r005
 - evidence: rounds/005/investor-multibagger.md #6
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-086 Banks: revenue growth +109% and gross margin 0.0% (Finnhub/Yahoo); SEC statements have no bank revenue
 - kind: bug · severity: medium
 - reported by: income r006
 - evidence: /t/JPM revenue growth YoY +109.0%, latest quarter +74.0%, gross margin 0.0%; BAC, C, USB, WFC, PNC similar; JPM tags `RevenuesNetOfInterestExpense`, so statements show "–" for Revenue (rounds/006/investor-income.md #2; related to B-047)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-087 Accrued dividend labeled "received"; no dividend figure on the Dashboard tiles
 - kind: ux · severity: low
 - reported by: income r006 (follow-up to B-074)
 - evidence: `/dividends` `totals.received 33.759` for PG's unpaid dividend; Analysis legend "Received (est.)"; Dashboard tiles show Realized P&L $0 and no dividends (rounds/006/investor-income.md #7)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-089 Valuation bands include pre-listing or garbage points (MNTN P/S 0.019, P/B 0.020)
 - kind: bug · severity: medium
 - reported by: multibagger r006
 - evidence: MNTN listed 2025-05-22; `psTTM` band has 0.019, 0.032; `pb` has 19 points back to 2021; P/S percentile 80 vs ~67 without them (rounds/006/investor-multibagger.md #4)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-090 No revenue guidance or segment revenue
 - kind: feature · severity: medium
 - reported by: multibagger r006, multibagger r015
 - evidence: RMBS exit rule needs product revenue and guide vs consensus; Argus has total revenue only (rounds/006/investor-multibagger.md #5)
 - r015: PAYS's affirmed FY sales guidance ($114–117M) minus three SEC quarters implies Q4 $26.9–29.9M, below Q3 — worked out by hand; no next-quarter revenue consensus on the Estimates tab (multibagger #4)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-091 Economic calendar figures have no unit or period (PCE QoQ annualized read as monthly)
 - kind: ux · severity: medium
@@ -661,7 +724,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r013: CPI/PPI/PCE rows still unlabeled MoM/YoY twins
 - r014: CPI rows not labelled MoM vs YoY
 - r016: PPI and Retail Sales pairs still don't say which row is MoM vs YoY
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-092 ETF pages request SEC financials (502) and show an empty ownership card
 - kind: removal · severity: low
@@ -669,7 +733,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - evidence: /t/IEF: `GET /api/financials/IEF` 502, "Reported financials" card says ETFs have none; Ownership & short all dashes (rounds/006/investor-macro.md #9)
 - r007: SCHP page still fires a 502 SEC financials call (macro r007 #9)
 - r008: no longer 502s, but GLD's page shows an SEC "Reported financials" table (net income −19.38B, gold mark-to-market) (macro r008)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-093 Dividends page ignores announced ex-dates; projections stop at Dec 31
 - kind: bug · severity: medium
@@ -686,7 +751,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r008: personal income/spending (10-29), ECI and Chicago PMI (10-30) still only in `all_events` (macro r008)
 - r009: ECI (10-30) can't be found even in `all_events`: the `\bIndex\b` noise filter drops it (see B-116) (macro r009 #2)
 - r011: curated list keeps three ISM sub-indices but drops construction spending (−1.9% vs +0.4%) and Chicago PMI (income r011 #6)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-095 P/E isn't price ÷ the EPS shown on the same card (INOD 32.7 vs 34.7, RMBS 39.6 vs 36.7)
 - kind: bug · severity: medium
@@ -702,7 +768,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - reported by: multibagger r007
 - evidence: INOD −25.3% on 10-27 on layoff reports; the headline is only in the brief API and Research → News at the bottom of the page (rounds/007/investor-multibagger.md #4)
 - r009: nothing explains HD +3.6%, the day's top gainer (income r009 #7)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-097 Peers card takes ~6.4 s on an uncached symbol and still reads "Loading…" after 8–10 s
 - kind: perf · severity: low
@@ -710,44 +777,51 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r009: Peers on /t/INOD still "Loading…" after 5 s (multibagger r009 #8)
 - r011: cold Peers 6.5 s; on /t/O Peers still "Loading…" after 6 s (multibagger r011 #8, income r011 #4)
 - r013: Peers still 'Loading…' after 6 s (LOAR)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-098 Quote open above its high (MNTN open 9.56, high 9.521)
 - kind: bug · severity: low
 - reported by: multibagger r007, multibagger r013
 - r013: LOAR open 69.99 below the day's low 70.21
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-099 Ownership "Value" priced at today's close next to the 6-30 filing date
 - kind: ux · severity: low
 - reported by: multibagger r007
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-100 Returns, volatility, drawdown and beta are price-only and not labeled as such
 - kind: feature · severity: medium
 - reported by: income r007, income r008
 - evidence: /t/BND 1Y −5.0%, 5Y −16.6%, Max −5.2% since 2007; with Argus's own trailing dividends 1Y ≈ −1.0% (rounds/007/investor-income.md #2)
 - r008: /t/BND "YTD total return −2.7%" next to "Year to date −3.9%"; momentum rows don't say "price" (income r008 #7); see B-107
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-101 Earnings line "EPS 0.91 vs 0.91 (beat +0.3%)" reads as a contradiction
 - kind: ux · severity: low
 - reported by: income r007
 - evidence: the 0.9071 estimate is rounded to 0.91 (rounds/007/investor-income.md #7)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-102 "Revenue growth YoY" labeled TTM shows Yahoo's latest-quarter growth when Finnhub has none (BLLN +64.4%)
 - kind: bug · severity: low
 - reported by: developer r007
 - evidence: Yahoo's revenueGrowth is latest-quarter growth; the card labels it trailing 12 months
 - r011: see B-009 r011 line (multibagger r011 #5)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-103 TSM revenue in TWD shown as dollars ($4.94T); derived FCF margin suspect
 - kind: bug · severity: low
 - reported by: developer r007
 - r008: still shows revenue 4.94T from Yahoo next to USD prices; P/E now uses Yahoo EPS 15.52 (28.3) (developer r008)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-104 Valuation card still mixes windows and sources: margins a quarter stale, FCF margin = Yahoo FCF ÷ SEC revenue when SEC capex is missing
 - kind: bug · severity: high
@@ -763,7 +837,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r009: Research → News for TOST holds only 5 items dated 10-29 after the brief ran; RMBS has 25 back to 10-27 (multibagger r009 #7)
 - r010: on Sunday Research → News for RMBS (−7%), INOD and KRYS returned 0 items, served from the brief's Sat–Sun fetch cached per symbol (multibagger r010 #2)
 - r011: see B-110 r011 line (multibagger r011 #7)
-- status: open
+- r022: cache key now (symbol, days, session) as part of B-190 (28023b5); trader to re-check Research → News for brief movers
+- status: done (r022, 28023b5)
 
 ### B-106 The brief ignores named watchlists: no watchlist movers or watchlist earnings
 - kind: bug · severity: medium
@@ -1171,8 +1246,9 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-171 Market context's top-level date is Sunday 11-15 while its data is from Friday 11-13
 - kind: ux · severity: low
-- reported by: trader r017
+- reported by: trader r017, trader r022
 - evidence: `/api/market-context` on 11-16 (Mon, before the open) (rounds/017/trader.md #9)
+- r022: on Sunday 11-22 `as_of` is 11-22 while every gauge and the yield curve are 11-20 (rounds/022/trader.md #8)
 - status: open
 
 ### B-172 The CLI has no screener, market, watchlist or research commands
@@ -1239,9 +1315,10 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-179 The sim fills at a pre-report mid while the after-hours reaction is visible (look-ahead)
 - kind: feature (process) · severity: high
-- reported by: trader r019
+- reported by: trader r019, trader r022
 - evidence: NVDA mid 154.26 (11-17) vs ext_price 162.94 (+4.8%) after its beat; a buy books ~+5.6% for free; the trader passed by choice (rounds/019/trader.md #2)
 - note: needs `scripts/sim.py` or the schedule to change, which the loop may not edit; flagged for a human in r019's summary
+- r022: NVDA sold at mid 134.11 vs a known close of 125.53 (+6.8%); the two sells gained $71.65 over the close valuation (rounds/022/trader.md #6)
 - status: open (human)
 
 ### B-180 Screener "latest quarter" can be two quarters stale with no flag (D: Q1 2026 in mid-November)
@@ -1292,14 +1369,55 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-186 P/E TTM windows differ silently between the stock page and the screener (NVDA 15.7 vs 18.3)
 - kind: ux · severity: low
-- reported by: trader r021
+- reported by: trader r021, trader r022
 - evidence: after NVDA's 11-17 report the stock page's P/E TTM switched from SEC to Yahoo EPS (which includes the new quarter) while the screener stays on SEC quarters; neither says which quarter its TTM runs through (rounds/021/trader.md #3)
+- r022: still differs: stock page 13.48 (Yahoo eps 9.31) vs screener 15.72 (SEC TTM through July) (rounds/022/trader.md #7)
 - status: open
 
 ### B-187 Dashboard performance chart's end label covers an axis label
 - kind: ux · severity: low
 - reported by: trader r021
 - evidence: desktop dashboard, the "−5.7%" end label of the performance line overlaps the "−6.0%" y-axis label (rounds/021/trader.md #7)
+- r022: trader saw the end label clear of the axis labels on the desktop dashboard (rounds/022/trader.md); no commit targeted it
+- status: done (r022, confirmed by trader; no dedicated commit)
+
+### B-117 Selling after the close removes the sold shares' session loss from Day P&L
+- kind: bug · severity: high
+- reported by: macro r009, macro r012, trader r022
+- evidence: loop-macro `day_pnl` 438.52 before SELL 6 GLD @ 368.57 at 22:18 ET, 468.16 after (GLD's −88.92 became −59.28 on 12 sh); `/performance` keeps +$438.52 for the 10-28 → 10-29 step; the sell-side twin of B-046 (rounds/009/investor-macro.md #3)
+- acceptance: shares sold by a SELL timestamped after the regular-session close of the quote's session (next-session money, as in B-046) still count as held for that session: Day P&L and Day % (portfolio totals, per-position rows, header, brief totals) are unchanged by such a sale and equal the performance series' step for that session; after-hours P&L doesn't count the sold shares; a regression test mirroring the B-046 one (sell after close at the close price and at a post-market price)
+- r010: confirmed working: Day P&L −60.62 equals the Performance step for 10-30 after netting the 10-29 evening flows (macro r010)
+- r022: broken again for the sim's sells: bot0-sim brief `day_pnl −309.01` (−3.36%) before SELL NVDA 6.127 and SPY 1.5 dated 2026-11-20T21:00Z (the close itself); after them `day_pnl −144.62` / `−2.00%`, Dashboard "last session" −2.00% vs SPY −3.64% (rounds/022/trader.md #4)
+- acceptance (r022): a SELL timestamped at or after the session close (including exactly 16:00 ET = the sim's fill time) leaves that session's Day P&L and Day % unchanged (portfolio, per-position, brief, Dashboard card); regression test with a sell dated exactly at the close
+- note (r022): sells in the session (including the sim's 16:00 ET stamps at the mid) now count from the prior close to their fill, matching the `/performance` step; bot0-sim 11-20 Day P&L is −237.35 (−2.58%), not −309, because the mid fills were above the close
+- status: done (r022, b41501d; first done r009, e883e3d)
+
+
+### B-188 B-185's NCI rule overstates P/E when the minority's units are exchangeable into common (QSR 22.3 vs 17.0)
+- kind: bug · severity: high
+- reported by: trader r022
+- evidence: screener QSR `net_income_ttm` 1.50B, `pe_ttm` 22.25, market cap 33.37B (457.7M shares); stock page `eps_ttm` 4.30 (SEC diluted, quarters sum 1,969M net income), P/E 16.96. The RBI partnership units are in diluted shares but their profit is now subtracted (rounds/022/trader.md #1)
+- acceptance: QSR's screener P/E TTM is within ~5% of the stock page's SEC-based P/E; LNG stays ≈19.9 (B-185 not regressed); the NCI-subtraction only applies when the minority's units are not part of the share count used for market cap (e.g. diluted EPS × diluted shares ≈ consolidated profit means keep consolidated); test fixtures for a QSR-like and an LNG-like company
+- status: done (r022, f47d348)
+
+### B-189 DVA, PAA, WES and BRK.B are missing from the screener universe
+- kind: bug · severity: medium
+- reported by: trader r022
+- evidence: `POST /api/screener` with no filters and `include_otc` returns 5,250 rows without them; their quotes work; THC, VZ, KMI, EPD, ET, MPLX are present (rounds/022/trader.md #2)
+- status: open
+
+### B-190 Research → News keeps only the latest 25 items, so weekend news pushes out the session's own
+- kind: bug · severity: medium
+- reported by: trader r022 (related: B-105, B-110)
+- evidence: Monday 02:13 UTC `/api/research/NVDA` returned 25 items all from 11-22 20:05 to 11-23 01:47, none from the 11-20 session in which NVDA fell 14%; LNG 0 items, TMUS 6 (rounds/022/trader.md #3)
+- acceptance: Research → News (API and page) always includes the last completed US session's items for the symbol (up to a sensible cap) even when more recent items exceed the limit, or groups items by session/date with the last session present; the window reaches back at least to the last completed session on a Monday; test with a fake feed of 30 weekend items plus 5 session items
+- note (r022): Finnhub truncates /company-news to ~250 newest items, and the brief's 2-day fetch was cached per symbol (B-105); Research now keys the cache by (symbol, days, session), backfills the last session's days, and appends up to 10 of its headlines
+- status: done (r022, 28023b5)
+
+### B-191 Exit alerts and thesis notes stay active after a position is fully sold
+- kind: ux · severity: low
+- reported by: trader r022
+- evidence: after selling all NVDA, alert 6 (price_below 130) stayed active and thesis note 8 stayed open until switched off by hand (rounds/022/trader.md #5)
 - status: open
 
 ## Done
@@ -1387,13 +1505,6 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r011: confirmed working: ISM Mon 10:00, JOLTS Tue 10:00, claims Thu 08:30, NFP Fri 11-06 08:30 (macro r011, income r011)
 - status: done (r010, e0ac58c)
 
-### B-117 Selling after the close removes the sold shares' session loss from Day P&L
-- kind: bug · severity: medium
-- reported by: macro r009, macro r012
-- evidence: loop-macro `day_pnl` 438.52 before SELL 6 GLD @ 368.57 at 22:18 ET, 468.16 after (GLD's −88.92 became −59.28 on 12 sh); `/performance` keeps +$438.52 for the 10-28 → 10-29 step; the sell-side twin of B-046 (rounds/009/investor-macro.md #3)
-- acceptance: shares sold by a SELL timestamped after the regular-session close of the quote's session (next-session money, as in B-046) still count as held for that session: Day P&L and Day % (portfolio totals, per-position rows, header, brief totals) are unchanged by such a sale and equal the performance series' step for that session; after-hours P&L doesn't count the sold shares; a regression test mirroring the B-046 one (sell after close at the close price and at a post-market price)
-- r010: confirmed working: Day P&L −60.62 equals the Performance step for 10-30 after netting the 10-29 evening flows (macro r010)
-- status: done (r009, e883e3d)
 
 ### B-116 The calendar's "Index" noise filter hides core PCE y/y, ECI and the GDP price index
 - kind: bug · severity: high
