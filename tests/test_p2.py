@@ -3,6 +3,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 from argus.errors import ArgusError
+from argus.market_calendar import session_before
 from argus.providers.base import Quote
 from argus.services.alerts import KINDS, check
 from argus.services.events import EventsService
@@ -164,6 +165,53 @@ def test_events_refresh_is_cached_and_filters_window(make_argus):
                                                                      ("ex_dividend", "2026-10-05", None)]
     assert ev.next_earnings(["AAA", "ETF1"], TODAY) == {"AAA": date(2026, 10, 1)}
     assert ev.news("AAA")[0]["headline"] == "AAA does a thing"
+
+
+class TruncatingNews:
+    """Finnhub's company-news: items whose UTC date is in [start, end], only the newest `cap` of them."""
+    def __init__(self, items, cap=30):
+        self.items, self.cap, self.calls = items, cap, []
+
+    def company_news(self, symbol, start, end):
+        self.calls.append((start, end))
+        got = [n for n in self.items if start <= datetime.fromtimestamp(n["datetime"], UTC).date() <= end]
+        return sorted(got, key=lambda n: -n["datetime"])[:self.cap]
+
+
+def test_news_keeps_last_session_items_behind_a_busy_weekend(make_argus):
+    """B-190: 30 weekend headlines fill both the feed's answer and the limit; the session's 5 still show,
+    but not what came after its close."""
+    now = datetime.now(UTC)
+    session = (now - timedelta(days=3)).date()
+    at_session = datetime(session.year, session.month, session.day, 18, tzinfo=UTC)  # 13:00/14:00 New York
+    weekend = [{"datetime": int((now - timedelta(minutes=10 * i)).timestamp()), "headline": f"weekend {i}",
+                "source": "Wire", "url": f"w{i}"} for i in range(1, 31)]
+    friday = [{"datetime": int((at_session + timedelta(minutes=i)).timestamp()), "headline": f"session {i}",
+               "source": "Wire", "url": f"s{i}"} for i in range(5)]
+    evening = [{"datetime": int((at_session + timedelta(hours=5)).timestamp()), "headline": "after the close",
+                "source": "Wire", "url": "e"}]
+    fh = TruncatingNews(weekend + friday + evening)
+    ev = EventsService(make_argus().engine, fh)
+    got = ev.news("NVDA", days=7, limit=25, session=session)
+    assert [n["headline"] for n in got[:25]] == [f"weekend {i}" for i in range(1, 26)]
+    assert {n["headline"] for n in got[25:]} == {f"session {i}" for i in range(5)}
+    assert len(fh.calls) == 2 and fh.calls[1] == (session_before(session), session)  # the truncated answer
+    # Cached per window: the brief's 2-day fetch neither reuses Research's answer nor replaces it (B-105).
+    assert [n["headline"] for n in ev.news("NVDA", days=2, limit=3)] == ["weekend 1", "weekend 2", "weekend 3"]
+    assert len(fh.calls) == 3
+    assert len(ev.news("NVDA", days=7, limit=25, session=session)) == 30 and len(fh.calls) == 3
+
+
+def test_news_window_reaches_back_to_the_session(make_argus):
+    """A window shorter than the gap to the last session (a Monday after a long weekend) still covers it."""
+    now = datetime.now(UTC)
+    session = (now - timedelta(days=4)).date()
+    item = {"datetime": int(datetime(session.year, session.month, session.day, 18, tzinfo=UTC).timestamp()),
+            "headline": "session news", "source": "Wire", "url": "s"}
+    fh = TruncatingNews([item])
+    ev = EventsService(make_argus().engine, fh)
+    assert [n["headline"] for n in ev.news("X", days=2, limit=5, session=session)] == ["session news"]
+    assert fh.calls[0] == (session_before(session), now.date())
 
 
 def test_daily_brief_shape(make_argus):

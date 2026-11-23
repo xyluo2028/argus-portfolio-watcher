@@ -1529,6 +1529,7 @@ class Argus:
     def _build_research(self, sym: str) -> dict:
         yahoo, fh = self.market.profile_provider, self.market.directory
         today = datetime.now(NY).date()
+        last_session = date.fromisoformat(market_status()["last_session"])
         # The bands' current values and the reported growth rates come from fundamentals: on a first
         # open they may not be cached yet, so fetch them here rather than read an empty cache. The same
         # Finnhub call carries the ratio history, so the series waits for it instead of asking again.
@@ -1547,7 +1548,8 @@ class Argus:
             "statements": (lambda: yahoo.get_statements(sym)) if yahoo else None,
             "insiders": (lambda: fh.insider_transactions(sym, today - timedelta(days=400))) if fh else None,
             "series": series,
-            "news": lambda: self.events.news(sym, days=7, limit=25),
+            # The last completed session's headlines stay in even when a weekend's crowd them out.
+            "news": lambda: self.events.news(sym, days=7, limit=25, session=last_session),
             "quarterly": lambda: self.market.get_financials(sym, "quarterly", 12)["periods"],
             "annual": lambda: self.market.get_financials(sym, "annual", 6)["periods"],
         }

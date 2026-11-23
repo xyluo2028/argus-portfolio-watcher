@@ -7,12 +7,12 @@ no earnings rows.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 from sqlalchemy import Engine, delete, select
 
 from argus.db import session_scope
-from argus.market_calendar import NY
+from argus.market_calendar import NY, session_before
 from argus.models import Event, RefreshLog
 from argus.providers.base import ProviderError
 
@@ -23,6 +23,7 @@ LOOKBACK_DAYS = 100  # a full quarter back, so the last report is always known
 HORIZON_DAYS = 100
 REFRESH_KEY = "events100"  # RefreshLog prefix; renamed when the window changes so stored events refetch
 NEWS_TTL = timedelta(hours=1)
+SESSION_NEWS_CAP = 10  # a session's headlines kept beyond `limit` when newer ones would push them out
 CALENDAR_KINDS = ("earnings", "ex_dividend", "dividend_pay")  # what `refresh` stores
 REPORTS = ("earnings", "eps_report")  # kinds whose past rows are reports that happened
 
@@ -65,7 +66,7 @@ class EventsService:
         self.engine = engine
         self.finnhub = finnhub
         self.yahoo = yahoo
-        self._news: dict[str, tuple[datetime, list[dict]]] = {}
+        self._news: dict[tuple, tuple[datetime, list[dict]]] = {}  # (symbol, days, session) -> (time, items)
 
     # -- refresh --------------------------------------------------------------
     def _stale(self, symbols: list[str], force: bool) -> list[str]:
@@ -217,22 +218,43 @@ class EventsService:
             out.setdefault(e["symbol"], date.fromisoformat(e["date"]))
         return out
 
-    def news(self, symbol: str, days: int = 3, limit: int = 5) -> list[dict]:
-        """Recent headlines (Finnhub), cached for an hour per symbol."""
+    def news(self, symbol: str, days: int = 3, limit: int = 5, session: date | None = None) -> list[dict]:
+        """Recent headlines (Finnhub), newest first, cached for an hour per symbol and window.
+
+        With `session` (a trading day), the headlines that session traded on (from the previous close to
+        its close) are kept too, up to SESSION_NEWS_CAP beyond `limit`: on a Monday a busy weekend would
+        otherwise push Friday's news out of `limit`, and out of Finnhub's answer, which holds only the
+        newest ~250 items of the window."""
         if self.finnhub is None:
             return []
         now = datetime.now(UTC)
-        hit = self._news.get(symbol)
+        key = (symbol, days, session)
+        hit = self._news.get(key)
         if hit and now - hit[0] < NEWS_TTL:
             items = hit[1]
         else:
+            start = now.date() - timedelta(days=days)
+            if session:
+                lo, hi = (datetime.combine(d, time(16), NY).timestamp() for d in (session_before(session), session))
+                start = min(start, datetime.fromtimestamp(lo, UTC).date())
             try:
-                raw = self.finnhub.company_news(symbol, now.date() - timedelta(days=days), now.date())
+                raw = self.finnhub.company_news(symbol, start, now.date())
+                # The answer doesn't reach back past the previous close: truncated (or nothing there). Ask
+                # for the session's days on their own; Finnhub's dates are UTC dates.
+                if session and raw and min(n.get("datetime", 0) for n in raw) > lo:
+                    raw += self.finnhub.company_news(symbol, datetime.fromtimestamp(lo, UTC).date(),
+                                                     datetime.fromtimestamp(hi, UTC).date())
             except ProviderError as e:
                 log.warning("news %s: %s", symbol, e)
                 return []
-            items = [{"ts": datetime.fromtimestamp(n["datetime"], UTC).isoformat(), "headline": n.get("headline"),
-                      "source": n.get("source"), "url": n.get("url"), "summary": n.get("summary") or None}
-                     for n in sorted(raw, key=lambda n: -n.get("datetime", 0)) if n.get("headline")]
-            self._news[symbol] = (now, items)
-        return items[:limit]
+            seen, items = set(), []
+            for n in sorted(raw, key=lambda n: -n.get("datetime", 0)):
+                if n.get("headline") and (n.get("url"), n.get("headline")) not in seen:
+                    seen.add((n.get("url"), n.get("headline")))
+                    items.append({"ts": datetime.fromtimestamp(n["datetime"], UTC).isoformat(),
+                                  "headline": n.get("headline"), "source": n.get("source"), "url": n.get("url"),
+                                  "summary": n.get("summary") or None,
+                                  "_session": bool(session) and lo < n["datetime"] <= hi})
+            self._news[key] = (now, items)
+        out = items[:limit] + [n for n in items[limit:] if n["_session"]][:SESSION_NEWS_CAP]
+        return [{k: v for k, v in n.items() if k != "_session"} for n in out]
