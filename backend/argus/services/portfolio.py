@@ -77,6 +77,20 @@ def _sold_after(pos: PositionState, quote_day: date) -> list[Lot]:
     return out
 
 
+def _sold_in(pos: PositionState, quote_day: date) -> list[tuple[Lot, float]]:
+    """Shares a SELL counted in `quote_day`'s session (by its close, which a sell stamped exactly at
+    16:00 is, or after the prior close) took from lots held into it, as (lot, fill net of fees): their
+    session P&L runs to the fill, as the performance series counts the cash they became."""
+    out = []
+    for r in pos.realized:
+        if r.lot_opened is None or r.qty <= EPS or trade_session(r.ts) != quote_day:
+            continue
+        if trade_session(r.lot_opened) <= quote_day:
+            lot = Lot(r.lot_txn_id, r.symbol, r.lot_opened, r.lot_kind or TxnType.BUY.value, r.qty, r.cost / r.qty)
+            out.append((lot, r.proceeds / r.qty))
+    return out
+
+
 class PortfolioService:
     def __init__(self, engine: Engine, on_new_symbols: Callable[[list[str]], None] | None = None):
         """`on_new_symbols` gets the symbols of each saved batch, to fill missing type/sector (best effort)."""
@@ -391,13 +405,17 @@ class PortfolioService:
             return merged
 
     @staticmethod
-    def _session_day(pos: PositionState, q: Quote, quote_day: date) -> tuple[float, float, bool, list[Lot], float]:
+    def _session_day(pos: PositionState, q: Quote, quote_day: date) -> tuple[float, float, bool, list[Lot], float, bool]:
         """Day P&L of the quote's session for the shares held through it, its base, whether any were
-        bought in it, the lots bought after it closed (next-session money, left out), and the part of
-        the base bought in it (at the fills). Shares sold after the close (also next-session money,
-        B-046) still count: they were held through it."""
+        bought in it, the lots bought after it closed (next-session money, left out), the part of
+        the base bought in it (at the fills), and whether any were sold in it. Shares sold after the
+        close (also next-session money, B-046) still count: they were held through it. Shares sold in
+        it count up to their fill (B-117), so a sale never makes the session's loss or gain vanish."""
         day, day_base, bought_today, after, fill_base = 0.0, 0.0, False, [], 0.0
-        for lot, held_now in [*((l, True) for l in pos.lots), *((l, False) for l in _sold_after(pos, quote_day))]:
+        sold_in = _sold_in(pos, quote_day)
+        for lot, held_now, last in [*((l, True, q.price) for l in pos.lots),
+                                    *((l, False, q.price) for l in _sold_after(pos, quote_day)),
+                                    *((l, False, fill) for l, fill in sold_in)]:
             lot_session = trade_session(lot.opened)
             if lot_session > quote_day:
                 # Bought after the quote's session closed: not part of this session's Day P&L or its
@@ -410,11 +428,11 @@ class PortfolioService:
             bought_that_day = lot.kind == TxnType.BUY and lot_session == quote_day
             bought_today |= bought_that_day
             ref = lot.cost_per_share if bought_that_day else (q.prev_close or q.price)
-            day += lot.qty * (q.price - ref)
+            day += lot.qty * (last - ref)
             day_base += lot.qty * ref
             if bought_that_day:
                 fill_base += lot.qty * ref
-        return day, day_base, bought_today, after, fill_base
+        return day, day_base, bought_today, after, fill_base, bool(sold_in)
 
     @staticmethod
     def _benchmark_day_pct(benchmark: str, state: dict[str, PositionState], quotes: dict[str, Quote],
@@ -461,11 +479,12 @@ class PortfolioService:
                 # No row (nothing is held), but the totals keep its session P&L.
                 if q:
                     quote_day = session_date(q.as_of)
-                    day, day_base, _, _, fill_base = self._session_day(pos, q, quote_day)
+                    day, day_base, _, _, fill_base, _ = self._session_day(pos, q, quote_day)
                     tot["day_pnl"] += day
                     day_base_all += day_base
                     fill_base_all += fill_base
                     sold_mv += sum(l.qty for l in _sold_after(pos, quote_day)) * q.price
+                    sold_mv += sum(l.qty * fill for l, fill in _sold_in(pos, quote_day))
                 continue
             inst = instruments.get(sym)
             row = {
@@ -484,12 +503,15 @@ class PortfolioService:
             if q:
                 mv = pos.qty * q.price
                 quote_day = session_date(q.as_of)
-                day, day_base, bought_today, after, fill_base = self._session_day(pos, q, quote_day)
+                day, day_base, bought_today, after, fill_base, sold_today = self._session_day(pos, q, quote_day)
                 day_base_all += day_base
                 fill_base_all += fill_base
                 sold_mv += sum(l.qty for l in _sold_after(pos, quote_day)) * q.price
-                # Day % on the same base as Day P&L, so a position bought today shows its move since the fill.
-                change_pct = (day / day_base * 100 if day_base > EPS else None) if bought_today else q.change_pct
+                sold_mv += sum(l.qty * fill for l, fill in _sold_in(pos, quote_day))
+                # Day % on the same base as Day P&L, so a position bought (or sold from) today shows its
+                # move up to the fills.
+                change_pct = ((day / day_base * 100 if day_base > EPS else None) if bought_today or sold_today
+                              else q.change_pct)
                 row |= {
                     "price": q.price, "prev_close": q.prev_close, "change_pct": change_pct,
                     "market_value": mv, "unrealized_pnl": mv - pos.cost_basis,
@@ -525,7 +547,7 @@ class PortfolioService:
         for r in rows:
             r["weight_pct"] = (r["market_value"] / mv * 100) if mv and "market_value" in r else None
         # The last session's starting value: leaving out shares bought after it closed, and counting
-        # shares sold since (they were held through it).
+        # shares sold since (they were held through it) or in it (their fills, less their day).
         prev_mv = mv - after_mv + sold_mv - tot["day_pnl"]
         totals = tot | {
             "position_count": len(rows),

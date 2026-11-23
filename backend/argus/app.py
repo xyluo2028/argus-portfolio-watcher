@@ -230,10 +230,9 @@ class Argus:
             self.describe_instruments(open_syms)
         except Exception as e:  # never block the summary on metadata
             log.warning("instrument metadata: %s", e)
-        # A position sold out after the last close was still held through that session (B-117): price it too.
+        # A position sold out in or after the last session was still held into it (B-117): price it too.
         last = session_date(datetime.now(UTC))
-        sold_out = [s for s, p in state.items() if not p.is_open and any(
-            r.ts.astimezone(NY).date() >= last and trade_session(r.ts) > last for r in p.realized)]
+        sold_out = [s for s, p in state.items() if not p.is_open and any(trade_session(r.ts) >= last for r in p.realized)]
         priced = open_syms + sold_out
         quotes = {s: live_quotes[s] for s in priced if live_quotes and s in live_quotes}
         missing = [s for s in priced if s not in quotes]

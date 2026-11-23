@@ -1,4 +1,5 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -173,9 +174,72 @@ def test_sell_after_the_close_at_a_post_market_price_leaves_the_session_alone(ar
     assert s["totals"]["day_pnl"] == pytest.approx(day)
     assert s["totals"]["day_pnl_pct"] == pytest.approx(day / (10 * 320 + 8 * 330) * 100)
     assert row["ext_pnl"] == pytest.approx(4 * (317 - 319.38))  # the 14 sold aren't held after hours
-    # Next session: only the 4 left count, from Friday's close.
+    # Next session: the 4 left count from Friday's close, and the 14 sold Friday night (Monday money) from
+    # Friday's close to their fill, as the performance series' Monday step does (4*322 + 14*317 - 18*319.38).
     q = {"GLD": Quote("GLD", 322.0, 319.38, None, None, None, at(2026, 9, 28, 20), "fake")}
-    assert argus.portfolios.summary("growth", q)["totals"]["day_pnl"] == pytest.approx(4 * (322 - 319.38))
+    assert argus.portfolios.summary("growth", q)["totals"]["day_pnl"] == pytest.approx(
+        4 * (322 - 319.38) + 14 * (317 - 319.38))
+
+
+def test_sell_dated_exactly_at_the_close_keeps_the_session(argus):
+    # The sim's fills are stamped 16:00 ET (21:00Z), the close itself (B-117, r022).
+    session_close = at(2026, 11, 20, 21)
+    q = {"NVDA": Quote("NVDA", 125.53, 146.0, None, None, None, session_close, "fake"),
+         "SPY": Quote("SPY", 689.81, 715.87, None, None, None, session_close, "fake"),
+         "XLV": Quote("XLV", 177.24, 177.46, None, None, None, session_close, "fake")}
+    argus.portfolios.add_transactions("growth", [
+        TxnInput("BUY", "NVDA", at(2026, 11, 18, 21), 6, 155),
+        TxnInput("BUY", "SPY", at(2026, 11, 13, 21), 4, 750),
+        TxnInput("BUY", "XLV", at(2026, 11, 13, 21), 6, 188),
+    ])
+    before = argus.portfolios.summary("growth", q)
+    held = 6 * (125.53 - 146) + 4 * (689.81 - 715.87) + 6 * (177.24 - 177.46)
+    assert before["totals"]["day_pnl"] == pytest.approx(held)
+    # Sold at the closing price, exactly at the close: nothing about the session changes.
+    argus.portfolios.add_transactions("growth", [
+        TxnInput("SELL", "NVDA", session_close, 6, 125.53),
+        TxnInput("SELL", "SPY", session_close, 1.5, 689.81),
+    ])
+    s = argus.portfolios.summary("growth", q)
+    assert s["totals"]["day_pnl"] == pytest.approx(held)
+    assert s["totals"]["day_pnl_pct"] == pytest.approx(before["totals"]["day_pnl_pct"])
+    spy = next(r for r in s["positions"] if r["symbol"] == "SPY")
+    assert spy["qty"] == 2.5 and spy["day_pnl"] == pytest.approx(4 * (689.81 - 715.87))
+    assert spy["change_pct"] == pytest.approx(q["SPY"].change_pct)
+    assert [r["symbol"] for r in s["positions"]] == ["SPY", "XLV"]  # NVDA sold out, its session still counts
+
+
+def test_sell_in_the_session_counts_to_its_fill_like_the_performance_step(argus):
+    # Filled above the close (the sim's session mid) but stamped at the close: an in-session sale, like a
+    # buy at the close (B-046), so the sold shares' session runs from the prior close to the fill.
+    from argus.services.performance import compute_series
+    session_close = at(2026, 11, 20, 21)
+    q = {"NVDA": Quote("NVDA", 125.53, 146.0, None, None, None, session_close, "fake"),
+         "SPY": Quote("SPY", 689.81, 715.87, None, None, None, session_close, "fake")}
+    argus.portfolios.add_transactions("growth", [
+        TxnInput("BUY", "NVDA", at(2026, 11, 18, 21), 6, 155),
+        TxnInput("BUY", "SPY", at(2026, 11, 13, 21), 4, 750),
+        TxnInput("SELL", "NVDA", session_close, 6, 134.1125),
+        TxnInput("SELL", "SPY", session_close, 1.5, 702.521),
+        TxnInput("BUY", "SPY", at(2026, 11, 20, 18), 1, 700),  # bought in the session too
+    ])
+    s = argus.portfolios.summary("growth", q)
+    # FIFO: the SPY sale takes 1.5 of the 4 old shares; the 1 bought today runs from its fill.
+    day = 6 * (134.1125 - 146) + 2.5 * (689.81 - 715.87) + 1.5 * (702.521 - 715.87) + (689.81 - 700)
+    assert s["totals"]["day_pnl"] == pytest.approx(day)
+    start = 6 * 146 + 4 * 715.87 + 700
+    assert s["totals"]["day_pnl_pct"] == pytest.approx(day / start * 100)
+    spy = next(r for r in s["positions"] if r["symbol"] == "SPY")
+    spy_day = 2.5 * (689.81 - 715.87) + 1.5 * (702.521 - 715.87) + (689.81 - 700)
+    assert spy["day_pnl"] == pytest.approx(spy_day)
+    assert spy["change_pct"] == pytest.approx(spy_day / (4 * 715.87 + 700) * 100)
+    # The same as the performance series' step for the session.
+    d0, d1 = date(2026, 11, 19), date(2026, 11, 20)
+    txns = [SimpleNamespace(**(t | {"ts": datetime.fromisoformat(t["ts"])}))
+            for t in argus.portfolios.list_transactions("growth")]
+    pts = compute_series(txns, [d0, d1], {"NVDA": {d0: 146.0, d1: 125.53}, "SPY": {d0: 715.87, d1: 689.81}})
+    step = pts[1].value + pts[1].flow_out - pts[1].flow_in - pts[0].value
+    assert s["totals"]["day_pnl"] == pytest.approx(step)
 
 
 def test_summary_without_quotes_leaves_market_fields_empty(argus):
