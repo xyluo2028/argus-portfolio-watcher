@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-11-23T02:38:50.362695+00:00",
+ "created_at": "2026-11-24T02:46:11.871071+00:00",
  "tables": {
   "portfolio": [
    {
@@ -157,6 +157,22 @@
     "external_id": "sim-2026-11-20-SELL-SPY-1.5",
     "deleted": false,
     "created_at": "2026-11-23T02:16:26.873485+00:00"
+   },
+   {
+    "id": 10,
+    "portfolio_id": 1,
+    "type": "BUY",
+    "symbol": "NVDA",
+    "qty": 4.2627,
+    "price": 164.215,
+    "fee": 0.0,
+    "amount": 0.0,
+    "ts": "2026-11-23T21:00:00+00:00",
+    "note": "Re-entry after the CEO reinstatement reversed the governance risk that broke my thesis; fundamentals unchanged (P/E TTM 17.7, ~9.9x FY+1). See thesis note 13.",
+    "source": "ui",
+    "external_id": "sim-2026-11-23-BUY-NVDA-4.2627",
+    "deleted": false,
+    "created_at": "2026-11-24T02:18:06.615801+00:00"
    }
   ],
   "target": [],
@@ -300,6 +316,17 @@
     "active": true,
     "created_by": "cli",
     "created_at": "2026-11-23T02:16:41.707613+00:00"
+   },
+   {
+    "id": 8,
+    "account_id": 1,
+    "symbol": "NVDA",
+    "kind": "price_below",
+    "threshold": 145.0,
+    "note": "NVDA re-entry thesis exit (note 13)",
+    "active": true,
+    "created_by": "cli",
+    "created_at": "2026-11-24T02:18:15.941142+00:00"
    }
   ],
   "alert_event": [
@@ -456,6 +483,18 @@
     "created_by": "cli",
     "created_at": "2026-11-23T02:16:21.080182+00:00",
     "updated_at": "2026-11-23T02:16:21.080188+00:00"
+   },
+   {
+    "id": 13,
+    "account_id": 1,
+    "symbol": "NVDA",
+    "kind": "thesis",
+    "text": "Re-entry ~$700 (7.4% of account) at the 11-23 mid 164.215 (close 165.05). Why: I sold on 11-20 at 134.11 because my price exit (close < 130) hit while the CEO-ouster governance risk dominated. On 11-23 NVDA reinstated Huang as CEO (Research news, 11-23 session), the stock rose +31.5% and the Nasdaq 100 +6.9%. The specific risk that broke the thesis has reversed, while the fundamentals I bought for are unchanged: P/E TTM 17.7 (0th pct of its 5y range in Argus), FY+1 EPS consensus 16.61 (up from 15.91 7 days ago, ~9.9x), latest-quarter revenue +93% YoY, net margin ~63%. Smaller than the original ~10% because I am buying after a one-day +31% move and new risks are visible: political involvement in the reinstatement, a reported SEC probe headline, lawmakers set to question Huang, analyst holds 2 -> 12 in a month, 172 insider sales / 0 buys. Exit: close below 145 (gives back ~2/3 of Monday's gap; session low 156.93), or next-quarter revenue growth below 40% YoY. Add toward ~10% only if it holds above 156.93 through the 11-25 PCE data and the board/SEC story fades. Review 2026-12-07.",
+    "review_on": "2026-12-07",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-11-24T02:18:06.348875+00:00",
+    "updated_at": "2026-11-24T02:18:06.348880+00:00"
    }
   ],
   "peer_list": [],
