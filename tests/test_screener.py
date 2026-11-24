@@ -265,6 +265,58 @@ def test_build_keeps_consolidated_income_when_diluted_eps_does(tmp_path):
     assert row["net_income"] == 240.0 and row["pe"] == pytest.approx(4000 / 240)
 
 
+# ESRT-like (B-192): a REIT whose operating partnership's units are in diluted shares, so diluted EPS is
+# on consolidated income less a preferred dividend; $M and M shares. Only Q2 2026's EPS is close enough to
+# ProfitLoss to tell; the year has no NCI frame. TTM 72.98 + (2.995 - 39.554 + 5.895) - (15.778 + 11.385 + 13.645).
+ESRT = {"ProfitLoss": {"CY2025": 72.98, "CY2025Q1": 15.778, "CY2025Q2": 11.385, "CY2025Q3": 13.645,
+                       "CY2026Q1": 2.995, "CY2026Q2": -39.554, "CY2026Q3": 5.895},
+        "NetIncomeLossAttributableToNoncontrollingInterest": {"CY2025Q1": 5.508, "CY2025Q2": 3.815, "CY2025Q3": 4.61,
+                                                               "CY2026Q1": 0.71, "CY2026Q2": -14.782, "CY2026Q3": 1.763},
+        "EarningsPerShareDiluted": {"CY2025": 0.25, "CY2025Q1": 0.05, "CY2025Q2": 0.04, "CY2025Q3": 0.05,
+                                    "CY2026Q1": 0.01, "CY2026Q2": -0.15, "CY2026Q3": 0.02},
+        "WeightedAverageNumberOfDilutedSharesOutstanding": {"CY2025": 270.04, "CY2025Q1": 269.529, "CY2025Q2": 269.951,
+                                                            "CY2025Q3": 270.357, "CY2026Q1": 269.348, "CY2026Q2": 268.947,
+                                                            "CY2026Q3": 270.115}}
+
+
+def test_ttm_income_on_one_basis_and_no_pe_on_a_ttm_loss_per_share(tmp_path):
+    from datetime import date
+
+    class Sec(_FakeSec):
+        def frame(self, concept, unit, period):
+            if concept == "NetIncomeLoss":
+                return {}  # ESRT tags only ProfitLoss
+            if concept in ESRT:
+                v = ESRT[concept].get(period)
+                return {1: {"val": v, "end": None, "accn": f"10-Q {period}"}} if v is not None else {}
+            return super().frame(concept, unit, period)
+
+    svc = sc.ScreenerService(tmp_path, Sec(), _FakeYahoo())
+    svc.build(today=date(2026, 11, 17))
+    row = svc.load()["rows"][0]
+    # Every quarter consolidated, like the year (was 12.968: three quarters each year less their NCI)
+    assert row["net_income_ttm"] == pytest.approx(1.508) and row["ttm_through"] == "Q3 2026"
+    assert row["eps_diluted_ttm"] == pytest.approx(-0.01) and row["pe_ttm"] is None
+    assert row["net_income"] == pytest.approx(72.98) and row["pe"] == pytest.approx(4000 / 72.98)
+
+
+def test_no_pe_ttm_on_a_ttm_loss_per_share():
+    rows = [{"symbol": s, "net_income": 10.0, "net_income_ttm": 10.0, "revenue": 100.0, "equity": 50.0, "fcf": None,
+             "eps_diluted_ttm": eps} for s, eps in (("A", -0.01), ("B", 0.0), ("C", 0.5), ("D", None))]
+    quotes = {s: {"market_cap": 200.0} for s in "ABCD"}
+    assert [r["pe_ttm"] for r in sc.add_prices(rows, quotes)] == [None, None, 20.0, 20.0]
+
+
+def test_eps_decides_the_period_before_the_usual_basis():
+    """B-192: a company's usual basis (`consolidated`) only fills the periods its EPS can't tell."""
+    def f(vals):
+        return {cik: {"val": v, "accn": "10-Q"} for cik, v in vals.items()}
+    pl, nci = f({1: 100.0, 2: 100.0, 3: 100.0}), f({1: 30.0, 2: 30.0, 3: 30.0})
+    eps = f({1: 0.7, 2: 0.85, 3: 0.85})  # 1: parent's share (70); 2, 3: neither (a preferred dividend)
+    shares = f({1: 100.0, 2: 100.0, 3: 100.0})
+    assert sc.attributable_income({}, pl, nci, eps, shares, consolidated={1, 2}) == {1: 70.0, 2: 100.0, 3: 70.0}
+
+
 def test_build_fetches_quarterly_frames(tmp_path):
     from datetime import date
     sec = _FakeSec()
