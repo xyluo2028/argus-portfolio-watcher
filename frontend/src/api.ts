@@ -530,7 +530,10 @@ export interface ScreenerStatus {
 }
 export type ScreenRow = Record<string, number | string | boolean | null> & { symbol: string; name: string | null; exchange: string | null };
 // excluded_no_ttm: rows dropped only for a quarter/TTM figure they lack (stale latest quarter or no TTM)
-export interface ScreenResult { status: ScreenerStatus; matches: number; excluded_no_ttm?: number; rows: ScreenRow[] }
+export interface ScreenResult {
+  status: ScreenerStatus; matches: number; excluded_no_ttm?: number; rows: ScreenRow[];
+  offset?: number; limit?: number; truncated?: boolean; symbols_not_matched?: string[];
+}
 
 export const api = {
   portfolios: () => get<PortfolioRef[]>("/api/portfolios"),
@@ -593,7 +596,7 @@ export const api = {
   profile: (symbol: string) => get<CompanyProfile>(`/api/profile/${enc(symbol)}`),
   holdings: (symbol: string) => get<FundHoldings>(`/api/holdings/${enc(symbol)}`),
   screenerStatus: () => get<ScreenerStatus>("/api/screener"),
-  screen: (body: { filters: Record<string, (number | null)[]>; sort: string; descending: boolean; limit?: number; include_otc?: boolean }) =>
+  screen: (body: { filters: Record<string, (number | null)[]>; sort: string; descending: boolean; limit?: number; include_otc?: boolean; offset?: number; symbols?: string[] }) =>
     send<ScreenResult>("POST", "/api/screener", body),
   marketContext: () => get<MarketContext>("/api/market-context"),
   research: (symbol: string) => get<Research>(`/api/research/${enc(symbol)}`),

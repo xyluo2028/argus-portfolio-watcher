@@ -362,7 +362,8 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
     @mcp.tool(annotations=READ)
     @_tool
     def screen_stocks(filters: dict[str, list[float | None]] | None = None, sort: str = "market_cap",
-                      descending: bool = True, limit: int = 50, include_otc: bool = False) -> dict:
+                      descending: bool = True, limit: int = 50, include_otc: bool = False, offset: int = 0,
+                      symbols: list[str] | None = None) -> dict:
         """Screen US-listed companies on SEC fundamentals and live market caps. Most figures are the
         latest calendar-aligned fiscal year (row fiscal_year, fiscal_year_end; prior year for growth);
         revenue_growth_q_yoy_pct is the latest SEC quarter (row latest_quarter) vs the same quarter a year
@@ -373,8 +374,12 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
         revenue, revenue_growth_pct, revenue_growth_q_yoy_pct, revenue_q, net_income, earnings_growth_pct,
         gross_margin_pct, operating_margin_pct, operating_margin_ttm_pct, net_margin_pct, fcf_margin_pct,
         fcf_yield_pct, pe, pe_ttm, ps, pb, roe_pct, roe_ttm_pct, roa_pct, debt_to_equity, current_ratio.
+        At most 500 rows per call: matches is the full count, and truncated=true means more lie beyond
+        this page; pass offset (with the same filters and sort) for the next one. symbols: only these
+        companies (share classes as BRK.B or BRK-B); symbols_not_matched lists the ones not returned
+        (not in the universe, OTC without include_otc, or failing a filter).
         The first call may start building the universe (status.building); call again in a minute."""
-        return argus.screen_stocks(filters, sort, descending, limit, include_otc)
+        return argus.screen_stocks(filters, sort, descending, limit, include_otc, offset, symbols)
 
     @mcp.tool(annotations=READ)
     @_tool

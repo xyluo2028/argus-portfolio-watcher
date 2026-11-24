@@ -6,6 +6,7 @@ import { pickWatchlist, rememberWatchlist, savedWatchlist, withDefault } from ".
 
 type Filter = { field: string; min: string; max: string };
 const BILLIONS = new Set(["market_cap", "revenue", "net_income"]);  // entered in $B
+const PAGE = 200;
 
 const PRESETS: { name: string; hint: string; sort: string; filters: Filter[] }[] = [
   { name: "Quality compounders", hint: "Growing, very profitable, modest leverage", sort: "roe_pct", filters: [
@@ -62,6 +63,8 @@ export function Screener() {
   const [sort, setSort] = useState(PRESETS[0].sort);
   const [desc, setDesc] = useState(true);
   const [otc, setOtc] = useState(false);
+  const [symbolText, setSymbolText] = useState("");  // "BRK.B, KO": only these companies
+  const [offset, setOffset] = useState(0);
   const [res, setRes] = useState<ScreenResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   // "+ watch" adds to the list picked here, which starts as the one open on the Watchlist page.
@@ -71,11 +74,14 @@ export function Screener() {
   const [notice, setNotice] = useState<string | null>(null);
   const seq = useRef(0);
 
-  // The server sorts every match (only the first 200 come back), so a header click re-runs the screen.
+  // The server sorts every match (a page of 200 comes back), so a header click re-runs the screen.
   const sortBy = (c: string) => {
     if (c === sort) setDesc((d) => !d);
     else { setSort(c); setDesc(!LOW_FIRST.has(c)); }
   };
+  const symbols = useMemo(() => symbolText.split(/[\s,]+/).filter(Boolean), [symbolText]);
+  // A new screen starts again at its first page.
+  useEffect(() => setOffset(0), [filters, sort, desc, otc, symbols]);
 
   useEffect(() => { api.screenerStatus().then(setStatus, () => undefined); }, []);
   useEffect(() => {
@@ -89,8 +95,9 @@ export function Screener() {
       const k = BILLIONS.has(f.field) ? 1e9 : 1;
       return [f.field, [f.min === "" ? null : Number(f.min) * k, f.max === "" ? null : Number(f.max) * k]];
     })),
-    sort, descending: desc, include_otc: otc, limit: 200,
-  }), [filters, sort, desc, otc]);
+    sort, descending: desc, include_otc: otc, limit: PAGE, offset,
+    ...(symbols.length ? { symbols } : {}),
+  }), [filters, sort, desc, otc, offset, symbols]);
 
   // Run the screen as you edit (debounced); while the universe builds, poll until it's ready.
   useEffect(() => {
@@ -162,6 +169,8 @@ export function Screener() {
             const next = Object.keys(fields).find((k) => !used.has(k));
             if (next) setFilters((fs) => [...fs, { field: next, min: "", max: "" }]);
           }}>+ Filter</button>
+          <input className="input" style={{ flex: "0 1 200px", minWidth: 0 }} placeholder="Symbols: BRK.B KO" title="Only these symbols (space or comma separated)" value={symbolText}
+                 onChange={(e) => setSymbolText(e.target.value)} aria-label="Only these symbols" />
           <label className="small" title="Over-the-counter: stocks not listed on an exchange like NYSE or Nasdaq (pink sheets, OTCQX/QB), mostly foreign ADRs and small or thinly traded companies">
             <input type="checkbox" checked={otc} onChange={(e) => setOtc(e.target.checked)} /> include OTC
           </label>
@@ -177,7 +186,10 @@ export function Screener() {
         ) : (
           <>
             <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-              <h2 style={{ margin: 0 }}>{res.matches.toLocaleString("en-US")} matches {res.matches > res.rows.length && <span className="muted small">· showing {res.rows.length}</span>}
+              <h2 style={{ margin: 0 }}>{res.matches.toLocaleString("en-US")} matches
+                {res.truncated && res.rows.length > 0 && (
+                  <span className="muted small"> · showing {(res.offset ?? 0) + 1}–{(res.offset ?? 0) + res.rows.length} of {res.matches.toLocaleString("en-US")}</span>
+                )}
                 <span className="muted small"> · click a column header to sort</span></h2>
               <label className="small">“+ watch” adds to{" "}
                 <select value={target ?? ""} onChange={(e) => { setTarget(e.target.value); setNotice(null); }} aria-label="Watchlist to add to">
@@ -189,6 +201,12 @@ export function Screener() {
               <p className="small muted" style={{ margin: "0 0 8px" }}
                  title="Their latest quarter in SEC's data is over 135 days old (a newer 10-Q isn't in SEC's XBRL frames yet) or they have no trailing-twelve-month figures, so quarter and TTM filters can't test them">
                 {res.excluded_no_ttm!.toLocaleString("en-US")} more {res.excluded_no_ttm === 1 ? "row" : "rows"} excluded: no current TTM or quarter figures
+              </p>
+            )}
+            {(res.symbols_not_matched?.length ?? 0) > 0 && (
+              <p className="small muted" style={{ margin: "0 0 8px" }}
+                 title="Not in the screener's universe, OTC without “include OTC”, or failing a filter">
+                Not matched: {res.symbols_not_matched!.join(", ")}
               </p>
             )}
             {notice && <p className="small muted" role="status" style={{ margin: "0 0 8px" }}>{notice} · <Link to={`/watchlist?list=${encodeURIComponent(target ?? "")}`}>open</Link></p>}
@@ -223,6 +241,12 @@ export function Screener() {
                 </tbody>
               </table>
             </div>
+            {res.truncated && (
+              <div className="row" style={{ gap: 8, marginTop: 8 }}>
+                <button className="btn" disabled={offset === 0} onClick={() => setOffset((o) => Math.max(0, o - PAGE))}>← Previous {PAGE}</button>
+                <button className="btn" disabled={offset + res.rows.length >= res.matches} onClick={() => setOffset((o) => o + PAGE)}>Next {PAGE} →</button>
+              </div>
+            )}
           </>
         )}
         <p className="small muted" style={{ margin: "8px 0 0" }}>
