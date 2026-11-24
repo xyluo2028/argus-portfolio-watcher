@@ -3,11 +3,21 @@
 Portfolios hold positions only (no cash), so each day's return treats money moving in
 and out of positions as external flows:
 
-    r_d = (V_d + Out_d) / (V_{d-1} + In_d) - 1
+    r_d = (V_d + Out_d - In_d) / (V_{d-1} + Pre_d) - 1
 
-    In_d  = buy cost (incl. fees) + OPENING lots at that day's close
+    In_d  = buy cost (incl. fees) + OPENING lots at that day's close, made in session d
+    Pre_d = the same for money that came in before d's NY date (after the prior close,
+            weekends): it was invested from the session's start (B-046)
     Out_d = sell proceeds (net of fees) + dividends - standalone fees
     V_d   = sum(qty held at the close of d * close_d)
+
+Money moved in the session is an end-of-session flow (B-174), sells and buys alike: a buy
+adds its fill-to-close move to the day's gain but not its cost to the base, so the day's
+return is over what was invested when the session began, and a buy that rose from fill to
+close never lowers it. (The sim fills at 16:00 ET, the close itself, where this is exact.)
+When the session's buys outweigh that starting value (a first day, an all-but-empty
+portfolio), the fills join the base instead, (V_d + Out_d) / (V_{d-1} + Pre_d + In_d) - 1,
+so a small start can't turn a big buy's move into a runaway return; see `day_base`.
 
 OPENING lots enter at market value, not their (old) cost, so importing a holding
 bought years ago doesn't show up as a one-day gain. Chaining (1 + r_d) gives the
@@ -29,7 +39,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Iterable
 
 from argus.market_calendar import NY, trade_session
@@ -66,6 +76,15 @@ def txn_session(ts: datetime, sessions: list[date]) -> date | None:
 
 def session_mid(high: float | None, low: float | None) -> float | None:
     return (high + low) / 2 if high and low else None
+
+
+def day_base(start: float, in_session: float) -> tuple[float, bool]:
+    """The base a session's return is measured on (module docstring), and whether the money bought in
+    the session is an end-of-session flow on it: the session's starting value, unless the buys exceed
+    it, then starting value plus the buys at their fills."""
+    if start > 1e-9 and in_session <= start:
+        return start, True
+    return start + in_session, False
 
 
 def benchmark_fill_ref(fills: list[tuple[float, float]], mid: float | None) -> float | None:
@@ -125,16 +144,17 @@ def compute_series(txns: Iterable[TxnLike], sessions: list[date], closes: dict[s
         for sym, series in closes.items():
             if d in series:
                 last_close[sym] = series[d]
-        flow_in = flow_out = 0.0
+        pre_in = in_session = flow_out = 0.0
         for t in by_day.get(d, []):
             kind = TxnType(t.type)
-            if kind == TxnType.BUY:
+            if kind in (TxnType.BUY, TxnType.OPENING):
                 qty[t.symbol] = qty.get(t.symbol, 0.0) + t.qty
-                flow_in += t.qty * t.price + (t.fee or 0.0)
-            elif kind == TxnType.OPENING:
-                qty[t.symbol] = qty.get(t.symbol, 0.0) + t.qty
-                px = last_close.get(t.symbol, t.price)
-                flow_in += t.qty * adj(t.symbol, d) * px
+                amount = (t.qty * t.price + (t.fee or 0.0) if kind == TxnType.BUY
+                          else t.qty * adj(t.symbol, d) * last_close.get(t.symbol, t.price))
+                if (t.ts if t.ts.tzinfo else t.ts.replace(tzinfo=UTC)).astimezone(NY).date() < d:
+                    pre_in += amount
+                else:
+                    in_session += amount
             elif kind == TxnType.SELL:
                 qty[t.symbol] = qty.get(t.symbol, 0.0) - t.qty
                 flow_out += t.qty * t.price - (t.fee or 0.0)
@@ -147,10 +167,11 @@ def compute_series(txns: Iterable[TxnLike], sessions: list[date], closes: dict[s
                 qty[t.symbol] = qty.get(t.symbol, 0.0) * t.qty
 
         value = sum(q * adj(sym, d) * last_close.get(sym, 0.0) for sym, q in qty.items() if abs(q) > 1e-9)
-        base = prev_value + flow_in
+        flow_in = pre_in + in_session
+        base, end_flow = day_base(prev_value + pre_in, in_session)
         ret = None
         if base > 0:
-            ret = (value + flow_out) / base - 1
+            ret = (value + flow_out - (in_session if end_flow else 0.0)) / base - 1
             index *= 1 + ret
             started = True
         if started:

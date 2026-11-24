@@ -97,8 +97,8 @@ export function Dashboard({ portfolio, live }: Props) {
             <span className="muted"> / </span>
             <span className={tone(benchBase)}>{pct(benchBase)}</span>
           </div>
-          <div className="delta muted" title={t.bought_in_session ? `Shares bought this session count from their fills; for that part ${summary.portfolio.benchmark} counts from its own fills if bought, else from its session mid (high + low) / 2` : undefined}>
-            {t.bought_in_session ? `day change; today's buys from the fills, ${summary.portfolio.benchmark} alike` : "day change"}</div>
+          <div className="delta muted" title={t.bought_in_session ? `Shares bought this session add their move from the fill to the day's gain, measured on the value held at the session's start, so ${summary.portfolio.benchmark} shows its own close-to-close move. When the buys outweigh that start (a first day), they join the base and ${summary.portfolio.benchmark} counts from its own fills if bought, else from its session mid` : undefined}>
+            {t.bought_in_session ? "day change; today's buys add their move from the fills" : "day change"}</div>
         </div>
       </section>
 

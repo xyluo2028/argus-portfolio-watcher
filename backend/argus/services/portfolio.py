@@ -17,7 +17,7 @@ from argus.models import (Account, AuditLog, Instrument, NavDaily, Portfolio, Po
                           TxnType)
 from argus.providers.base import Quote
 from argus.services.lots import EPS, Lot, PositionState, build_positions
-from argus.services.performance import benchmark_fill_ref, session_mid
+from argus.services.performance import benchmark_fill_ref, day_base as day_return_base, session_mid
 from argus.symbols import is_plausible_symbol, normalize_symbol
 
 # Read-only view that combines every portfolio you own (positions, summary, performance, exposure);
@@ -63,6 +63,10 @@ def position_to_dict(p: PositionState | None, symbol: str) -> dict:
 
 
 log = logging.getLogger("argus.portfolio")
+
+
+def _ny_date(ts: datetime) -> date:
+    return (ts if ts.tzinfo else ts.replace(tzinfo=UTC)).astimezone(NY).date()
 
 
 def _sold_after(pos: PositionState, quote_day: date) -> list[Lot]:
@@ -405,13 +409,14 @@ class PortfolioService:
             return merged
 
     @staticmethod
-    def _session_day(pos: PositionState, q: Quote, quote_day: date) -> tuple[float, float, bool, list[Lot], float, bool]:
+    def _session_day(pos: PositionState, q: Quote, quote_day: date) -> tuple[float, float, bool, list[Lot], float, bool, float]:
         """Day P&L of the quote's session for the shares held through it, its base, whether any were
         bought in it, the lots bought after it closed (next-session money, left out), the part of
-        the base bought in it (at the fills), and whether any were sold in it. Shares sold after the
+        the base bought in it (at the fills), whether any were sold in it, and the part of those fills
+        made before the session's NY date (after the prior close: invested from its start, B-174). Shares sold after the
         close (also next-session money, B-046) still count: they were held through it. Shares sold in
         it count up to their fill (B-117), so a sale never makes the session's loss or gain vanish."""
-        day, day_base, bought_today, after, fill_base = 0.0, 0.0, False, [], 0.0
+        day, day_base, bought_today, after, fill_base, pre_fill = 0.0, 0.0, False, [], 0.0, 0.0
         sold_in = _sold_in(pos, quote_day)
         for lot, held_now, last in [*((l, True, q.price) for l in pos.lots),
                                     *((l, False, q.price) for l in _sold_after(pos, quote_day)),
@@ -432,15 +437,19 @@ class PortfolioService:
             day_base += lot.qty * ref
             if bought_that_day:
                 fill_base += lot.qty * ref
-        return day, day_base, bought_today, after, fill_base, bool(sold_in)
+                if _ny_date(lot.opened) < quote_day:
+                    pre_fill += lot.qty * ref
+        return day, day_base, bought_today, after, fill_base, bool(sold_in), pre_fill
 
     @staticmethod
     def _benchmark_day_pct(benchmark: str, state: dict[str, PositionState], quotes: dict[str, Quote],
-                           day_base: float, fill_base: float) -> float | None:
+                           day_base: float, fill_base: float, pre_only: bool = False) -> float | None:
         """The benchmark's day change weighted like the portfolio's (B-053): the part of the day's base
         held through the prior close moves with the benchmark from its prior close; the part bought in
         the session moves with it from where the portfolio's fills would have bought it
-        (performance.benchmark_fill_ref: its own fills if it was bought, else its session mid)."""
+        (performance.benchmark_fill_ref: its own fills if it was bought, else its session mid). With
+        `pre_only` the session's own buys are end-of-session flows outside the base (B-174), so only
+        fills made before its NY date count as bought: with none, this is the benchmark's close to close."""
         q = quotes.get(benchmark)
         if not q or not q.prev_close:
             return None
@@ -449,7 +458,8 @@ class PortfolioService:
         quote_day = session_date(q.as_of)
         pos = state.get(benchmark)
         lots = [*pos.lots, *_sold_after(pos, quote_day)] if pos else []
-        fills = [(l.qty, l.cost_per_share) for l in lots if l.kind == TxnType.BUY and trade_session(l.opened) == quote_day]
+        fills = [(l.qty, l.cost_per_share) for l in lots if l.kind == TxnType.BUY and trade_session(l.opened) == quote_day
+                 and (not pre_only or _ny_date(l.opened) < quote_day)]
         ref = benchmark_fill_ref(fills, session_mid(q.high, q.low)) or q.price
         held = day_base - fill_base
         return (held * (q.price / q.prev_close - 1) + fill_base * (q.price / ref - 1)) / day_base * 100
@@ -468,7 +478,7 @@ class PortfolioService:
         rows = []
         tot = {"market_value": 0.0, "cost_basis": 0.0, "day_pnl": 0.0, "realized_pnl": 0.0, "dividends": 0.0}
         ext_pnl, ext_mv, ext_sessions, after_mv, sold_mv = 0.0, 0.0, set(), 0.0, 0.0
-        day_base_all, fill_base_all = 0.0, 0.0
+        day_base_all, fill_base_all, pre_fill_all = 0.0, 0.0, 0.0
         priced_all = True
         for sym, pos in sorted(state.items()):
             tot["realized_pnl"] += pos.realized_pnl
@@ -479,10 +489,11 @@ class PortfolioService:
                 # No row (nothing is held), but the totals keep its session P&L.
                 if q:
                     quote_day = session_date(q.as_of)
-                    day, day_base, _, _, fill_base, _ = self._session_day(pos, q, quote_day)
+                    day, day_base, _, _, fill_base, _, pre_fill = self._session_day(pos, q, quote_day)
                     tot["day_pnl"] += day
                     day_base_all += day_base
                     fill_base_all += fill_base
+                    pre_fill_all += pre_fill
                     sold_mv += sum(l.qty for l in _sold_after(pos, quote_day)) * q.price
                     sold_mv += sum(l.qty * fill for l, fill in _sold_in(pos, quote_day))
                 continue
@@ -503,9 +514,10 @@ class PortfolioService:
             if q:
                 mv = pos.qty * q.price
                 quote_day = session_date(q.as_of)
-                day, day_base, bought_today, after, fill_base, sold_today = self._session_day(pos, q, quote_day)
+                day, day_base, bought_today, after, fill_base, sold_today, pre_fill = self._session_day(pos, q, quote_day)
                 day_base_all += day_base
                 fill_base_all += fill_base
+                pre_fill_all += pre_fill
                 sold_mv += sum(l.qty for l in _sold_after(pos, quote_day)) * q.price
                 sold_mv += sum(l.qty * fill for l, fill in _sold_in(pos, quote_day))
                 # Day % on the same base as Day P&L, so a position bought (or sold from) today shows its
@@ -549,14 +561,20 @@ class PortfolioService:
         # The last session's starting value: leaving out shares bought after it closed, and counting
         # shares sold since (they were held through it) or in it (their fills, less their day).
         prev_mv = mv - after_mv + sold_mv - tot["day_pnl"]
+        # Shares bought in the session are end-of-session money (B-174, as in /performance): their
+        # fill-to-close move is in Day P&L, their cost isn't in the day's base, unless they outweigh it.
+        in_fill = fill_base_all - pre_fill_all
+        day_pct_base, end_flow = day_return_base(prev_mv - in_fill, in_fill)
+        bench_args = ((day_base_all - in_fill, pre_fill_all, True) if end_flow and in_fill > EPS
+                      else (day_base_all, fill_base_all, False))
         totals = tot | {
             "position_count": len(rows),
             "unrealized_pnl": mv - tot["cost_basis"] if priced_all else None,
             "unrealized_pct": (mv / tot["cost_basis"] - 1) * 100 if priced_all and tot["cost_basis"] else None,
-            "day_pnl_pct": tot["day_pnl"] / prev_mv * 100 if priced_all and prev_mv else None,
+            "day_pnl_pct": tot["day_pnl"] / day_pct_base * 100 if priced_all and day_pct_base else None,
             "fully_priced": priced_all,
             # The benchmark's day change over the same window as day_pnl_pct (B-053).
-            "benchmark_day_pct": self._benchmark_day_pct(p.benchmark, state, quotes, day_base_all, fill_base_all),
+            "benchmark_day_pct": self._benchmark_day_pct(p.benchmark, state, quotes, *bench_args),
             "bought_in_session": fill_base_all > EPS,
             # Pre-market / after-hours move of the positions that traded then (vs the last close).
             "ext_pnl": ext_pnl if ext_sessions else None,

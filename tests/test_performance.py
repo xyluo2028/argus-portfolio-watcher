@@ -54,6 +54,41 @@ def test_sell_proceeds_leave_the_portfolio():
     assert pts[1].ret == pytest.approx(0.2)  # (600 + 600 proceeds) / 1000 - 1
 
 
+def test_buy_at_the_close_that_rose_from_its_fill_never_lowers_the_day():
+    # B-174 (r023): a buy stamped 16:00 ET is end-of-session money, so the day's return is the gain,
+    # its fill-to-close move included, over what was invested when the session began.
+    closes = {"X": {D[0]: 100, D[1]: 110}, "Y": {D[1]: 99}}
+    held = [T(1, "BUY", "X", at(D[0]), 10, 100)]
+    alone = compute_series(held, D[:2], closes)
+    pts = compute_series([*held, T(2, "BUY", "Y", at(D[1]), 5, 90)], D[:2], closes, {D[0]: 500, D[1]: 520}, "SPY")
+    assert alone[1].ret == pytest.approx(0.10)
+    assert pts[1].ret == pytest.approx((10 * 10 + 5 * 9) / 1000)  # not 145 / (1000 + 450)
+    assert pts[1].flow_in == pytest.approx(450)
+    s = summarize(pts, inception=True)
+    assert s["twr_pct"] >= summarize(alone, inception=True)["twr_pct"]
+    assert s["benchmark_pct"] == pytest.approx(4.0)  # the benchmark's own close to close
+    # A buy at its closing price changes nothing.
+    flat = compute_series([*held, T(2, "BUY", "Y", at(D[1]), 5, 99)], D[:2], closes)
+    assert flat[1].ret == pytest.approx(alone[1].ret)
+
+
+def test_sell_at_the_close_is_an_end_of_session_flow_too():
+    # The mirror: the shares sold count from the prior close to their fill, over the session's start.
+    closes = {"X": {D[0]: 100, D[1]: 110}}
+    txns = [T(1, "BUY", "X", at(D[0]), 10, 100), T(2, "SELL", "X", at(D[1]), 4, 105)]
+    pts = compute_series(txns, D[:2], closes)
+    assert pts[1].ret == pytest.approx((6 * 10 + 4 * 5) / 1000)
+
+
+def test_buys_bigger_than_the_session_start_join_the_base():
+    # One $100 share left, then $1000 bought at the close: measured over the start alone that buy's
+    # 1% would read as a 10% day, so the fills join the base.
+    closes = {"X": {D[0]: 100, D[1]: 100}, "Y": {D[1]: 101}}
+    txns = [T(1, "BUY", "X", at(D[0]), 1, 100), T(2, "BUY", "Y", at(D[1]), 10, 100)]
+    pts = compute_series(txns, D[:2], closes)
+    assert pts[1].ret == pytest.approx(1110 / 1100 - 1)
+
+
 def test_dividend_counts_as_return():
     closes = {"X": {D[0]: 100, D[1]: 100}}
     txns = [T(1, "BUY", "X", at(D[0]), 10, 100), T(2, "DIVIDEND", "X", at(D[1]), amount=10)]
