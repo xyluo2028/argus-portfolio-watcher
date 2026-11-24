@@ -67,7 +67,8 @@ def test_summary_day_pnl_uses_cost_for_lots_bought_in_quote_session(argus):
     assert row["day_pnl"] == pytest.approx(10 * (110 - 100) + 5 * (110 - 104))
     assert row["unrealized_pnl"] == pytest.approx(15 * 110 - (500 + 520))
     assert row["weight_pct"] == pytest.approx(100)
-    assert s["totals"]["day_pnl_pct"] == pytest.approx(130 / (1650 - 130) * 100)
+    # The day's buy is end-of-session money (B-174): its fill-to-close gain counts, its cost isn't in the base.
+    assert s["totals"]["day_pnl_pct"] == pytest.approx(130 / (10 * 100) * 100)
     assert row["change_pct"] == pytest.approx(130 / (10 * 100 + 5 * 104) * 100)  # Day % on Day P&L's base
 
 
@@ -172,7 +173,7 @@ def test_sell_after_the_close_at_a_post_market_price_leaves_the_session_alone(ar
     day = 10 * (319.38 - 320) + 8 * (319.38 - 330)
     assert row["qty"] == 4 and row["day_pnl"] == pytest.approx(day)
     assert s["totals"]["day_pnl"] == pytest.approx(day)
-    assert s["totals"]["day_pnl_pct"] == pytest.approx(day / (10 * 320 + 8 * 330) * 100)
+    assert s["totals"]["day_pnl_pct"] == pytest.approx(day / (10 * 320) * 100)  # the session's buy: B-174
     assert row["ext_pnl"] == pytest.approx(4 * (317 - 319.38))  # the 14 sold aren't held after hours
     # Next session: the 4 left count from Friday's close, and the 14 sold Friday night (Monday money) from
     # Friday's close to their fill, as the performance series' Monday step does (4*322 + 14*317 - 18*319.38).
@@ -227,7 +228,7 @@ def test_sell_in_the_session_counts_to_its_fill_like_the_performance_step(argus)
     # FIFO: the SPY sale takes 1.5 of the 4 old shares; the 1 bought today runs from its fill.
     day = 6 * (134.1125 - 146) + 2.5 * (689.81 - 715.87) + 1.5 * (702.521 - 715.87) + (689.81 - 700)
     assert s["totals"]["day_pnl"] == pytest.approx(day)
-    start = 6 * 146 + 4 * 715.87 + 700
+    start = 6 * 146 + 4 * 715.87  # the session's buy is end-of-session money, outside the base (B-174)
     assert s["totals"]["day_pnl_pct"] == pytest.approx(day / start * 100)
     spy = next(r for r in s["positions"] if r["symbol"] == "SPY")
     spy_day = 2.5 * (689.81 - 715.87) + 1.5 * (702.521 - 715.87) + (689.81 - 700)
@@ -240,6 +241,31 @@ def test_sell_in_the_session_counts_to_its_fill_like_the_performance_step(argus)
     pts = compute_series(txns, [d0, d1], {"NVDA": {d0: 146.0, d1: 125.53}, "SPY": {d0: 715.87, d1: 689.81}})
     step = pts[1].value + pts[1].flow_out - pts[1].flow_in - pts[0].value
     assert s["totals"]["day_pnl"] == pytest.approx(step)
+    assert s["totals"]["day_pnl_pct"] == pytest.approx(pts[1].ret * 100)
+
+
+def test_buy_at_the_close_is_end_of_session_money_for_the_day_and_the_benchmark(argus):
+    # B-174 (r023): NVDA bought 16:00 ET below its close. Day P&L keeps its fill-to-close move; Day % is
+    # over the session's starting value, as the performance step is; SPY's day is its close to close.
+    from argus.services.performance import compute_series
+    session_close = at(2026, 11, 23, 21)
+    q = {"SPY": Quote("SPY", 722.29, 689.81, None, 725, 700, session_close, "fake"),
+         "NVDA": Quote("NVDA", 165.05, 160.0, None, 166, 158, session_close, "fake")}
+    argus.portfolios.add_transactions("growth", [TxnInput("BUY", "SPY", at(2026, 11, 13, 21), 10, 700)])
+    before = argus.portfolios.summary("growth", q)["totals"]
+    argus.portfolios.add_transactions("growth", [TxnInput("BUY", "NVDA", session_close, 4.2627, 164.215)])
+    t = argus.portfolios.summary("growth", q)["totals"]
+    held = 10 * (722.29 - 689.81)
+    assert t["day_pnl"] == pytest.approx(held + 4.2627 * (165.05 - 164.215))
+    assert t["day_pnl_pct"] == pytest.approx(t["day_pnl"] / (10 * 689.81) * 100)
+    assert t["day_pnl_pct"] > before["day_pnl_pct"]  # a buy that rose to the close never lowers the day
+    assert t["bought_in_session"]
+    assert t["benchmark_day_pct"] == pytest.approx(q["SPY"].change_pct) == pytest.approx(before["benchmark_day_pct"])
+    d0, d1 = date(2026, 11, 20), date(2026, 11, 23)
+    txns = [SimpleNamespace(**(x | {"ts": datetime.fromisoformat(x["ts"])}))
+            for x in argus.portfolios.list_transactions("growth")]
+    pts = compute_series(txns, [d0, d1], {"SPY": {d0: 689.81, d1: 722.29}, "NVDA": {d1: 165.05}})
+    assert t["day_pnl_pct"] == pytest.approx(pts[1].ret * 100)
 
 
 def test_summary_without_quotes_leaves_market_fields_empty(argus):
