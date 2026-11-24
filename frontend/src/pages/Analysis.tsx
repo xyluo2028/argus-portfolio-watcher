@@ -2,10 +2,43 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { DividendsCard } from "../components/DividendsCard";
 import { RiskCard } from "../components/RiskCard";
-import { ALL, ApiError, api, type Drift, type Exposure, type SimResult, type SimTrade } from "../api";
+import { ALL, ApiError, api, type Concentration, type Drift, type Exposure, type SimResult, type SimTrade } from "../api";
 import { BarList, topN } from "../components/BarList";
 import { money, tone } from "../format";
 import { useSharedBy } from "../portfolioAccess";
+
+const TOPK_KEY = "argus.analysis.topk";
+const TOPK_STOPS = [5, 10, 20, 30];
+
+/** Weight of the K largest positions, K picked with a slider or the quick stops (remembered per browser). */
+function TopKTile({ c }: { c: Concentration }) {
+  const weights = c.weights_pct ?? [];
+  const n = weights.length;
+  const [k, setK] = useState(() => {
+    try { return Number(localStorage.getItem(TOPK_KEY)) || 5; } catch { return 5; }
+  });
+  const shown = Math.min(Math.max(k, 1), Math.max(n, 1));
+  const pick = (v: number) => {
+    setK(v);
+    try { localStorage.setItem(TOPK_KEY, String(v)); } catch { /* ignore */ }
+  };
+  if (!n) return <div className="tile"><div className="label">Top 5 positions</div><div className="value">{c.top5_pct.toFixed(1)}%</div></div>;
+  const total = weights.slice(0, shown).reduce((a, b) => a + b, 0);
+  return (
+    <div className="tile topk">
+      <div className="label">Top {shown} position{shown === 1 ? "" : "s"}</div>
+      <div className="value">{total.toFixed(1)}%</div>
+      <input type="range" min={1} max={n} step={1} value={shown} aria-label="How many of the largest positions"
+             onChange={(e) => pick(Number(e.target.value))} />
+      <div className="suggest">
+        {TOPK_STOPS.filter((s) => s < n).map((s) => (
+          <button key={s} type="button" aria-pressed={shown === s} onClick={() => pick(s)}>{s}</button>
+        ))}
+        <button type="button" aria-pressed={shown === n} onClick={() => pick(n)}>all {n}</button>
+      </div>
+    </div>
+  );
+}
 
 function ExposureSection({ portfolio }: { portfolio: string }) {
   const [e, setE] = useState<Exposure | null>(null);
@@ -18,7 +51,7 @@ function ExposureSection({ portfolio }: { portfolio: string }) {
     <>
       <section className="tiles" aria-label="Concentration">
         <div className="tile"><div className="label">Largest position</div><div className="value">{c.top1_pct.toFixed(1)}%</div></div>
-        <div className="tile"><div className="label">Top 5 positions</div><div className="value">{c.top5_pct.toFixed(1)}%</div></div>
+        <TopKTile c={c} />
         <div className="tile"><div className="label">Effective positions</div><div className="value">{c.effective_positions.toFixed(1)}</div>
           <div className="delta muted">of {c.positions} held (1 / HHI)</div></div>
         <div className="tile"><div className="label">Stocks / ETFs</div>

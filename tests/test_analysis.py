@@ -32,6 +32,12 @@ def test_concentration():
     assert c["top1_pct"] == 50 and c["hhi"] == pytest.approx(0.38) and c["effective_positions"] == pytest.approx(2.63, abs=0.01)
 
 
+def test_concentration_lists_every_weight_largest_first_for_any_top_k():
+    c = concentration([20, 50, 30])
+    assert c["weights_pct"] == [50, 30, 20]
+    assert sum(c["weights_pct"][:2]) == 80
+
+
 def test_drift_rows_trades_and_warnings():
     d = drift(ROWS, {"NVDA": 50, "XOM": 30, "TSLA": 10}, "symbol", tolerance_pp=2)
     rows = {r["key"]: r for r in d["rows"]}

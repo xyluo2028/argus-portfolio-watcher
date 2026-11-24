@@ -368,7 +368,10 @@ export interface NoteItem {
 export interface DueNote extends NoteItem { held: boolean; lists: string[] }
 
 export interface WeightRow { key: string; value: number; weight_pct: number }
-export interface Concentration { top1_pct: number; top5_pct: number; top10_pct: number; hhi: number; effective_positions: number; positions: number }
+export interface Concentration {
+  top1_pct: number; top5_pct: number; top10_pct: number; hhi: number; effective_positions: number; positions: number;
+  weights_pct?: number[];  // every position's weight, largest first
+}
 
 export interface Exposure {
   portfolio: string; total_value: number; by_type: WeightRow[]; by_sector_direct: WeightRow[];

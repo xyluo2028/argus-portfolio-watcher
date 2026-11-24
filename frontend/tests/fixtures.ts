@@ -25,7 +25,8 @@ const summary = {
     dividends_accrued: 0, position_count: 1, fully_priced: true, ext_pnl: null },
 };
 const days = Array.from({ length: 90 }, (_, i) => new Date(Date.UTC(2026, 6, i + 1)).toISOString().slice(0, 10));
-const concentration = { top1_pct: 100, top5_pct: 100, effective_positions: 1, positions: 1, hhi: 1 };
+const concentration = { top1_pct: 100, top5_pct: 100, effective_positions: 1, positions: 1, hhi: 1,
+  weights_pct: [12, 10, 9, 8, 7, 6, 6, 5, 5, 4, 4, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1] };
 const status = { built: true, building: false, fiscal_year: 2025, companies: 5000, fields: Object.fromEntries(
   ["market_cap", "revenue_growth_pct", "net_margin_pct", "roe_pct", "debt_to_equity"].map((key) =>
     [key, { label: key.replaceAll("_", " "), unit: key.endsWith("pct") ? "%" : "x" }])) };

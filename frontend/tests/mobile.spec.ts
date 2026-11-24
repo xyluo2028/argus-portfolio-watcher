@@ -123,6 +123,30 @@ test("the stock page adds to a watchlist in one tap, and its menu removes it or 
   await expect(menu).toBeHidden();
 });
 
+test("compare charts P/E, P/S and P/B as well as price", async ({ page }) => {
+  await page.goto("/compare?s=TEST,AAPL");
+  const metric = page.getByRole("group", { name: "What to compare" });
+  await metric.getByRole("button", { name: "P/E", exact: true }).tap();
+  await expect(page.getByRole("heading", { name: /P\/E \(TTM\)/ })).toBeVisible();
+  await expect(page.locator('[aria-label="Legend"]')).toContainText("18.0×");  // the fixture's ratio series
+  await metric.getByRole("button", { name: "P/B", exact: true }).tap();
+  await expect(page.getByText("No P/B history for TEST, AAPL (funds have none).")).toBeVisible();
+  await noPageOverflow(page);
+});
+
+test("analysis sums the top K positions, picked with a slider or a quick stop", async ({ page }) => {
+  await page.goto("/analysis");
+  const tile = page.locator(".tile.topk");
+  await expect(tile).toContainText("Top 5 positions");
+  await expect(tile).toContainText("46.0%");  // 12 + 10 + 9 + 8 + 7
+  await tile.getByRole("button", { name: "20", exact: true }).tap();
+  await expect(tile).toContainText("Top 20 positions");
+  await expect(tile).toContainText("95.0%");
+  await tile.getByRole("slider", { name: "How many of the largest positions" }).fill("3");
+  await expect(tile).toContainText("31.0%");
+  await noPageOverflow(page);
+});
+
 test("range changes show progress, recover from failure, and ignore an older response", async ({ page }) => {
   const control = controls.get(page)!;
   await page.goto("/t/TEST");

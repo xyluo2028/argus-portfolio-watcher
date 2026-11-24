@@ -28,7 +28,9 @@ def concentration(values: list[float]) -> dict:
     w = sorted((v / total for v in values), reverse=True)
     hhi = sum(x * x for x in w)
     return {"top1_pct": w[0] * 100, "top5_pct": sum(w[:5]) * 100, "top10_pct": sum(w[:10]) * 100,
-            "hhi": hhi, "effective_positions": 1 / hhi if hhi else None, "positions": len(w)}
+            "hhi": hhi, "effective_positions": 1 / hhi if hhi else None, "positions": len(w),
+            # Every position's weight, largest first: the Analysis page sums the top K for any K.
+            "weights_pct": [x * 100 for x in w]}
 
 
 def exposure(rows: list[dict], profiles: dict[str, dict]) -> dict:

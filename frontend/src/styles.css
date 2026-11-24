@@ -372,6 +372,8 @@ a.btn { text-decoration: none; display: inline-block; }
 .tile .label { font-size: 12px; color: var(--text-2); }
 .tile .value { font-size: 20px; font-weight: 600; margin-top: 2px; }
 .tile .delta { font-size: 12px; margin-top: 2px; }
+.topk input[type="range"] { width: 100%; margin: 6px 0 4px; accent-color: var(--accent); }
+.topk .suggest button[aria-pressed="true"] { border-style: solid; border-color: var(--accent); color: var(--text); }
 
 /* table */
 .table-wrap { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
