@@ -383,18 +383,29 @@ def with_staleness(row: dict, today: date) -> dict:
     return row | {"quarter_stale": stale} | (dict.fromkeys(QUARTER_FIGURES) if stale else {})
 
 
+def universe_symbol(raw: str) -> str:
+    """The universe keeps SEC's dash form for share classes (BRK-B), so BRK.B and BRK/B find it too."""
+    return raw.strip().upper().replace(".", "-").replace("/", "-")
+
+
 def screen(rows: list[dict], filters: dict[str, list], sort: str = "market_cap", descending: bool = True,
-           limit: int = 100, include_otc: bool = False, today: date | None = None) -> dict:
+           limit: int = 100, include_otc: bool = False, today: date | None = None, offset: int = 0,
+           symbols: list[str] | None = None) -> dict:
     """`filters`: {field: [min, max]} (either bound may be null). Rows missing a filtered field drop out,
     as do a stale quarter's figures (see with_staleness). `excluded_no_ttm` counts the rows dropped only
     for a quarter or TTM figure they lack because their latest quarter is stale or they have no TTM, so a
-    screen says how much of the universe it can't see."""
+    screen says how much of the universe it can't see. `symbols` keeps only those companies (dot or dash
+    share classes); `symbols_not_matched` lists the ones that didn't come back. Rows are the page
+    [offset, offset + limit) of the sorted matches; `truncated` says more matches lie beyond it."""
     unknown = [f for f in [*filters, sort] if f not in FIELDS]
     if unknown:
         raise ValueError(f"Unknown fields: {', '.join(unknown)}")
     today = today or datetime.now(UTC).date()
+    wanted = {universe_symbol(s) for s in symbols if s.strip()} if symbols else None
     hits, no_ttm = [], 0
     for r in rows:
+        if wanted is not None and r["symbol"] not in wanted:
+            continue
         r = with_staleness(r, today)
         if not include_otc and r.get("otc"):
             continue
@@ -407,7 +418,13 @@ def screen(rows: list[dict], filters: dict[str, list], sort: str = "market_cap",
         elif (r["quarter_stale"] or r.get("ttm_through") is None) and all(f in QUARTER_FIGURES and r.get(f) is None for f in fails):
             no_ttm += 1
     hits.sort(key=lambda r: (r.get(sort) is None, -(r.get(sort) or 0) if descending else (r.get(sort) or 0)))
-    return {"matches": len(hits), "excluded_no_ttm": no_ttm, "rows": hits[:limit]}
+    offset, limit = max(offset, 0), max(limit, 0)
+    page = hits[offset:offset + limit]
+    out = {"matches": len(hits), "excluded_no_ttm": no_ttm, "offset": offset, "limit": limit,
+           "truncated": offset > 0 or offset + len(page) < len(hits), "rows": page}
+    if wanted is not None:
+        out["symbols_not_matched"] = sorted(wanted - {r["symbol"] for r in hits})
+    return out
 
 
 class ScreenerService:

@@ -57,6 +57,8 @@ class ScreenBody(BaseModel):
     descending: bool = True
     limit: int = 100
     include_otc: bool = False
+    offset: int = 0
+    symbols: list[str] | None = None
 
 
 class ImportBody(BaseModel):
@@ -220,7 +222,8 @@ def create_app(argus: Argus | None = None, start_hub: bool = True) -> FastAPI:
 
     @app.post("/api/screener")
     async def screen(body: ScreenBody):
-        return await run(argus.screen_stocks, body.filters, body.sort, body.descending, body.limit, body.include_otc)
+        return await run(argus.screen_stocks, body.filters, body.sort, body.descending, body.limit, body.include_otc,
+                         body.offset, body.symbols)
 
     @app.post("/api/screener/rebuild")
     async def rebuild_screener():

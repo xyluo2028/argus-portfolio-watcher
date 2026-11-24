@@ -62,6 +62,27 @@ def test_screen_filters_sorts_and_skips_otc():
         sc.screen(rows, {"nope": [1, 2]})
 
 
+def test_screen_says_when_rows_are_truncated_and_pages_with_offset():
+    rows = _rows()
+    first = sc.screen(rows, {}, include_otc=True, limit=2)
+    assert (first["matches"], first["offset"], first["limit"], first["truncated"]) == (3, 0, 2, True)
+    assert [x["symbol"] for x in first["rows"]] == ["AAA", "BBB"]
+    rest = sc.screen(rows, {}, include_otc=True, limit=2, offset=2)
+    assert [x["symbol"] for x in rest["rows"]] == ["CCC"] and rest["offset"] == 2 and rest["truncated"]
+    assert sc.screen(rows, {}, include_otc=True, limit=3)["truncated"] is False
+    assert sc.screen(rows, {}, include_otc=True, offset=9)["rows"] == []
+
+
+def test_screen_symbols_find_dash_share_classes_from_a_dot():
+    tickers = [{"cik": 1, "ticker": "BRK-B", "name": "Berkshire"}, {"cik": 2, "ticker": "AAA", "name": "Alpha"}]
+    rows = sc.add_prices(sc.build_rows(tickers, {"revenue": {1: 100.0, 2: 50.0}}, {}, {}),
+                         {"BRK-B": {"market_cap": 1e12, "quote_type": "EQUITY"}, "AAA": {"market_cap": 1e9, "quote_type": "EQUITY"}})
+    for q in ("BRK.B", "brk-b", "BRK/B"):
+        r = sc.screen(rows, {}, symbols=[q, "NOPE"])
+        assert [x["symbol"] for x in r["rows"]] == ["BRK-B"] and r["symbols_not_matched"] == ["NOPE"]
+    assert "symbols_not_matched" not in sc.screen(rows, {})
+
+
 # Quarterly frames for an INCY-like company (cik 1): FY2025 looked great, the latest quarter swung to a
 # loss. Revenue in quarters 1-3 of 2026 and 2025 (and nothing for Q4: few companies file one).
 Q_FRAMES = {

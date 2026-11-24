@@ -56,6 +56,7 @@ from argus.symbols import is_plausible_symbol, normalize_symbol
 
 log = logging.getLogger("argus.app")
 FUND_RETRY_S = 15 * 60
+SCREEN_MAX_ROWS = 500  # rows per screener call; page through the rest with offset
 
 RETURN_MONTHS = {"1M": 1, "3M": 3, "6M": 6, "1Y": 12, "5Y": 60}
 # Momentum metric -> the chart range it is measured over, so the stock page's card and chart agree.
@@ -1446,21 +1447,25 @@ class Argus:
                                                     for k, (l, u) in screener_mod.FIELDS.items()}}
 
     def screen_stocks(self, filters: dict[str, list] | None = None, sort: str = "market_cap", descending: bool = True,
-                      limit: int = 100, include_otc: bool = False) -> dict:
+                      limit: int = 100, include_otc: bool = False, offset: int = 0,
+                      symbols: list[str] | None = None) -> dict:
         """Screen US companies on SEC fundamentals (latest calendar year, latest quarter, TTM) and live market caps.
         `filters`: {field: [min, max]} with null for an open bound; see screener_status()["fields"].
+        At most SCREEN_MAX_ROWS rows per call: `truncated`, `offset` and `limit` say which page came back.
         The first call starts building the universe in the background (`building`)."""
         status = self.screener.status()
         if not status["built"]:
             self._screener_job()
-            return {"status": self.screener_status(), "matches": 0, "rows": []}
+            return {"status": self.screener_status(), "matches": 0, "offset": offset, "limit": min(limit, SCREEN_MAX_ROWS),
+                    "truncated": False,
+                    "rows": []}
         if status["stale"]:
             self._screener_job()
         elif status["prices_stale"]:
             self._screener_job(prices_only=True)
         try:
-            result = screener_mod.screen(self.screener.load()["rows"], filters or {}, sort, descending, min(limit, 500),
-                                         include_otc)
+            result = screener_mod.screen(self.screener.load()["rows"], filters or {}, sort, descending,
+                                         min(limit, SCREEN_MAX_ROWS), include_otc, offset=offset, symbols=symbols)
         except ValueError as e:
             raise ArgusError("INVALID_ARG", str(e), hint=f"Fields: {', '.join(screener_mod.FIELDS)}") from e
         return {"status": self.screener_status(), **result}
