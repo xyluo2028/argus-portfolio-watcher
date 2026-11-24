@@ -44,7 +44,8 @@ INSTANT = {"assets": "Assets", "liabilities": "Liabilities", "equity": "Stockhol
            "current_assets": "AssetsCurrent", "current_liabilities": "LiabilitiesCurrent",
            "cash": "CashAndCashEquivalentsAtCarryingValue", "long_term_debt": "LongTermDebtNoncurrent"}
 OTC_CODES = {"PNK", "OQX", "OQB", "OTC", "OBB", "OEM", "OGM"}  # Yahoo exchange codes for OTC markets
-QUARTERLY = ("revenue", "operating_income", "net_income")  # the flows summed into TTM figures
+# The flows summed into TTM figures. Diluted EPS's sum only vetoes a P/E TTM on a TTM loss per share (B-192).
+QUARTERLY = ("revenue", "operating_income", "net_income", "eps_diluted")
 FUNDAMENTALS_MAX_AGE_S = 7 * 24 * 3600
 PRICES_MAX_AGE_S = 4 * 3600
 
@@ -72,7 +73,7 @@ PERIODS = {"revenue": "fy", "revenue_growth_pct": "fy", "net_income": "fy", "ear
 # Withheld from a row whose latest quarter is stale (see screen): every figure of that quarter (and its
 # year-ago companion) and the TTM figures built on it, which would otherwise pass for current.
 QUARTER_FIGURES = ("revenue_q", "revenue_q_prev", "revenue_growth_q_yoy_pct", "ttm_through", "revenue_ttm", "net_income_ttm", "operating_margin_ttm_pct",
-                   "roe_ttm_pct", "pe_ttm")
+                   "roe_ttm_pct", "pe_ttm", "eps_diluted_ttm")
 
 
 def _div(a, b):
@@ -100,7 +101,8 @@ def _plausible_income(income, revenue):
 
 
 def attributable_income(net_income: dict[int, dict], profit_loss: dict[int, dict], nci: dict[int, dict],
-                        eps_diluted: dict[int, dict] | None = None, diluted_shares: dict[int, dict] | None = None) -> dict[int, float]:
+                        eps_diluted: dict[int, dict] | None = None, diluted_shares: dict[int, dict] | None = None,
+                        consolidated: set[int] | None = None) -> dict[int, float]:
     """Each company's net income attributable to the parent for one period, from its NetIncomeLoss,
     ProfitLoss (consolidated, NCI included) and NCI-share frames ({cik: {"val", "accn"}}). NetIncomeLoss
     is preferred, as on the statements, except when it came from another filing than ProfitLoss and is
@@ -114,8 +116,13 @@ def attributable_income(net_income: dict[int, dict], profit_loss: dict[int, dict
     partnership's units, exchangeable into common shares and counted in diluted EPS and market cap, so
     its P/E needs consolidated income. When diluted EPS x diluted weighted shares (the income diluted EPS
     is computed on) matches ProfitLoss, ProfitLoss is kept (QSR's CY2025: 2.35 x 457M = 1,074M against
-    ProfitLoss 1,075M and 776M after NCI; Cheniere's: 24.13 x 220.3M = 5,316M against 6,794M and 5,330M)."""
-    eps_diluted, diluted_shares = eps_diluted or {}, diluted_shares or {}
+    ProfitLoss 1,075M and 776M after NCI; Cheniere's: 24.13 x 220.3M = 5,316M against 6,794M and 5,330M).
+    Where this period's EPS frames can't tell (eps_basis), the company's usual basis decides: `consolidated`,
+    from build, holds those whose EPS shows ProfitLoss in more of the periods it uses than the parent's share
+    (B-192: ESRT's matched ProfitLoss in one quarter, the others were a preferred dividend off both and fell
+    to the parent's share, so its TTM mixed the two: 13.0M where its quarters add up to 1.5M)."""
+    consolidated = consolidated or set()
+    basis = eps_basis(profit_loss, nci, eps_diluted or {}, diluted_shares or {})
     out = {cik: f["val"] for cik, f in net_income.items() if f["val"] is not None}
     for cik, f in profit_loss.items():
         pl, share = f["val"], (nci.get(cik) or {}).get("val") or 0
@@ -123,12 +130,29 @@ def attributable_income(net_income: dict[int, dict], profit_loss: dict[int, dict
             continue
         ni = net_income.get(cik)
         if cik not in out or (share and ni.get("accn") != f.get("accn") and abs(out[cik] - pl) < abs(share) / 2):
-            out[cik] = pl - share
-            eps, shares = (eps_diluted.get(cik) or {}).get("val"), (diluted_shares.get(cik) or {}).get("val")
-            # Within a tenth of the NCI share, and only when EPS's cent rounding can tell them apart
-            # (a 2M NCI at 500M shares can't): looser, preferred dividends and rounding flip ~80 companies.
-            if share and eps is not None and shares and max(abs(eps * shares - pl), 0.005 * shares) < abs(share) / 10:
-                out[cik] = pl
+            out[cik] = pl if basis.get(cik, cik in consolidated) else pl - share
+    return out
+
+
+def eps_basis(profit_loss: dict[int, dict], nci: dict[int, dict], eps_diluted: dict[int, dict],
+              diluted_shares: dict[int, dict]) -> dict[int, bool]:
+    """Which income diluted EPS is computed on in this period's frames, where they tell: True when diluted
+    EPS x diluted weighted shares matches ProfitLoss (B-188: the minority's units are exchangeable into
+    common and counted in the shares, so P/E needs consolidated income), False when it matches ProfitLoss
+    less the NCI share (the parent's share, as usual)."""
+    out = {}
+    for cik, f in profit_loss.items():
+        pl, share = f["val"], (nci.get(cik) or {}).get("val") or 0
+        eps, shares = (eps_diluted.get(cik) or {}).get("val"), (diluted_shares.get(cik) or {}).get("val")
+        if pl is None or not share or eps is None or not shares:
+            continue
+        # Within a tenth of the NCI share, and only when EPS's cent rounding can tell them apart
+        # (a 2M NCI at 500M shares can't): looser, preferred dividends and rounding flip ~80 companies.
+        err, tol = max(abs(eps * shares - pl), 0.005 * shares), abs(share) / 10
+        if err < tol:
+            out[cik] = True
+        elif max(abs(eps * shares - (pl - share)), 0.005 * shares) < tol:
+            out[cik] = False
     return out
 
 
@@ -322,8 +346,8 @@ def build_rows(tickers: list[dict], annual: dict[str, dict[int, float]], prior: 
             "quarter_derived": bool(lq.get("derived")),
             "revenue_q": lq.get("revenue"), "revenue_q_prev": lq.get("revenue_prev"),
             "revenue_growth_q_yoy_pct": _growth(lq.get("revenue"), lq.get("revenue_prev")),
-            "ttm_through": _quarter_label(lq["period"]) if any(v is not None for v in ttm.values()) else None,
-            "revenue_ttm": ttm["revenue"], "net_income_ttm": ttm["net_income"],
+            "ttm_through": _quarter_label(lq["period"]) if any(ttm[k] is not None for k in ("revenue", "operating_income", "net_income")) else None,
+            "revenue_ttm": ttm["revenue"], "net_income_ttm": ttm["net_income"], "eps_diluted_ttm": ttm["eps_diluted"],
             "operating_margin_ttm_pct": _pct(ttm["operating_income"], ttm["revenue"]),
             "roe_ttm_pct": _pct(ttm["net_income"], i.get("equity")) if (i.get("equity") or 0) > 0 else None,
         })
@@ -339,7 +363,9 @@ def add_prices(rows: list[dict], quotes: dict[str, dict]) -> list[dict]:
         r = r | {"price": q.get("price"), "market_cap": mcap, "exchange": q.get("exchange"),
                  "otc": q.get("exchange_code") in OTC_CODES, "quote_type": q.get("quote_type"),
                  "pe": _div(mcap, r["net_income"]) if (r.get("net_income") or 0) > 0 else None,
-                 "pe_ttm": _div(mcap, r.get("net_income_ttm")) if (r.get("net_income_ttm") or 0) > 0 else None,
+                 # No P/E on a TTM loss per share either (B-192: ESRT's -0.01 TTM diluted EPS)
+                 "pe_ttm": _div(mcap, r.get("net_income_ttm")) if (r.get("net_income_ttm") or 0) > 0
+                 and (r.get("eps_diluted_ttm") is None or r["eps_diluted_ttm"] > 0) else None,
                  "ps": _div(mcap, r["revenue"]) if (r.get("revenue") or 0) > 0 else None,
                  "pb": _div(mcap, r["equity"]) if (r.get("equity") or 0) > 0 else None,
                  "fcf_yield_pct": _pct(r.get("fcf"), mcap)}
@@ -454,10 +480,44 @@ class ScreenerService:
                         span[cik] = (nii[cik].get("start"), nii[cik].get("end"))
             return out
 
+        recent = []  # the three most recent calendar quarters, newest first ("CY2026Q3")
+        y, q = today.year, (today.month - 1) // 3  # the quarter before the current one
+        for _ in range(3):
+            if q == 0:
+                y, q = y - 1, 4
+            recent.append(f"CY{y}Q{q}")
+            q -= 1
+        # Those quarters and the same ones a year earlier: latest-quarter growth and, with the
+        # year, TTM flows (any quarters of the year after `year` are among them).
+        periods = [*recent, *(f"CY{int(p[2:6]) - 1}{p[6:]}" for p in recent)]
+        # Plus the quarters in between and the three before the oldest: the other quarters of any
+        # fiscal year closing in one of `periods`, to derive its fourth quarter from.
+        idx = sorted(_quarter_index(p) for p in periods)
+        support = [p for i in range(idx[0] - 3, idx[-1]) if (p := _period(i)) not in periods]
+
+        income_frames: dict[str, tuple] = {}
+
+        def income_inputs(period: str) -> tuple:
+            if period not in income_frames:
+                income_frames[period] = (*(self.sec.frame(c, "USD", period) for c in (NET_INCOME, PROFIT_LOSS, NCI)),
+                                         self.sec.frame(EPS_DILUTED, "USD-per-shares", period),
+                                         self.sec.frame(DILUTED_SHARES, "shares", period))
+            return income_frames[period]
+
+        # Each company's usual basis across the years and quarters used, for the periods whose EPS can't
+        # tell (B-192): consolidated when more of them show the minority's units in the share count.
+        votes: dict[int, int] = {}
+        for period in [f"CY{year - 1}", f"CY{year}", f"CY{year + 1}", *periods, *support]:
+            _, pl, nci, eps_f, shares = income_inputs(period)
+            for cik, units in eps_basis(pl, nci, eps_f, shares).items():
+                votes[cik] = votes.get(cik, 0) + (1 if units else -1)
+        consolidated = {cik for cik, v in votes.items() if v > 0}
+
         def net_income(period: str) -> dict[int, float]:
-            return attributable_income(*(self.sec.frame(c, "USD", period) for c in (NET_INCOME, PROFIT_LOSS, NCI)),
-                                       self.sec.frame(EPS_DILUTED, "USD-per-shares", period),
-                                       self.sec.frame(DILUTED_SHARES, "shares", period))
+            return attributable_income(*income_inputs(period), consolidated=consolidated)
+
+        def eps(period: str) -> dict[int, float]:
+            return {cik: f["val"] for cik, f in income_inputs(period)[3].items() if f["val"] is not None}
 
         annual, prior, nxt = {}, {}, {}  # nxt: the fiscal years after `year` that have already closed
         progress(f"annual figures, calendar {year}")
@@ -470,26 +530,15 @@ class ScreenerService:
         prior_operating = best(ANNUAL["operating_income"], f"CY{year - 1}")
         nxt["operating_income"] = best(ANNUAL["operating_income"], f"CY{year + 1}")
         nxt["net_income"] = net_income(f"CY{year + 1}")
+        for d, y_ in ((annual, year), (prior, year - 1), (nxt, year + 1)):
+            d["eps_diluted"] = eps(f"CY{y_}")
 
-        recent = []  # the three most recent calendar quarters, newest first ("CY2026Q3")
-        y, q = today.year, (today.month - 1) // 3  # the quarter before the current one
-        for _ in range(3):
-            if q == 0:
-                y, q = y - 1, 4
-            recent.append(f"CY{y}Q{q}")
-            q -= 1
         progress("latest quarters")
-        # Those quarters and the same ones a year earlier: latest-quarter growth and, with the
-        # year, TTM flows (any quarters of the year after `year` are among them).
         flows = {"revenue": lambda p: revenue(p, q_ends.setdefault(p, {})), "operating_income": lambda p: best(ANNUAL["operating_income"], p),
-                 "net_income": net_income}
-        periods = [*recent, *(f"CY{int(p[2:6]) - 1}{p[6:]}" for p in recent)]
-        # Plus the quarters in between and the three before the oldest: the other quarters of any
-        # fiscal year closing in one of `periods`, to derive its fourth quarter from.
-        idx = sorted(_quarter_index(p) for p in periods)
-        support = [p for i in range(idx[0] - 3, idx[-1]) if (p := _period(i)) not in periods]
+                 "net_income": net_income, "eps_diluted": eps}
         frames = {k: {p: fetch(p) for p in [*periods, *support]} for k, fetch in flows.items()}
-        years = {year - 1: {"revenue": prior["revenue"], "operating_income": prior_operating, "net_income": prior["net_income"]},
+        years = {year - 1: {"revenue": prior["revenue"], "operating_income": prior_operating, "net_income": prior["net_income"],
+                            "eps_diluted": prior["eps_diluted"]},
                  year: annual, year + 1: nxt}
         derived = derive_fiscal_q4(frames, years, spans, set(periods), q_ends)
         for p, by_cik in derived.items():
