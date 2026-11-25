@@ -207,6 +207,11 @@ def create_app(argus: Argus | None = None, start_hub: bool = True) -> FastAPI:
                              hint="Sign in in the web UI, or use `argus key` / `argus user passwd` on the server.")
         return p
 
+    def actor(request: Request) -> str:
+        """Who a change is recorded as: "api" for a Bearer key or token (bots, scripts), "ui" for the
+        web UI's sign-in cookie. MCP and the CLI record their own ("mcp", "cli")."""
+        return "api" if credentials({k.lower(): v for k, v in request.headers.items()})[0] else "ui"
+
     # -- market ----------------------------------------------------------------
     @app.get("/api/market-status")
     async def market_status():
@@ -259,8 +264,8 @@ def create_app(argus: Argus | None = None, start_hub: bool = True) -> FastAPI:
         return await run(argus.valuation, symbol, dict(hub.quotes))
 
     @app.put("/api/valuation/{symbol}")
-    async def save_valuation(symbol: str, body: ValuationBody):
-        return {"saved": await run(argus.save_valuation, symbol, body.inputs, "ui")}
+    async def save_valuation(request: Request, symbol: str, body: ValuationBody):
+        return {"saved": await run(argus.save_valuation, symbol, body.inputs, actor(request))}
 
     @app.get("/api/profile/{symbol}")
     async def company_profile(symbol: str, refresh: bool = False):
@@ -275,8 +280,8 @@ def create_app(argus: Argus | None = None, start_hub: bool = True) -> FastAPI:
         return await run(argus.peers, symbol, metrics)
 
     @app.put("/api/peers/{symbol}")
-    async def set_peers(symbol: str, body: PeersBody):
-        await run(argus.set_peers, symbol, body.peers, "ui")
+    async def set_peers(request: Request, symbol: str, body: PeersBody):
+        await run(argus.set_peers, symbol, body.peers, actor(request))
         return await run(argus.peers, symbol)
 
     @app.get("/api/fundamentals/{symbol}")
@@ -302,24 +307,24 @@ def create_app(argus: Argus | None = None, start_hub: bool = True) -> FastAPI:
         return await run(argus.portfolios.list_portfolios)
 
     @app.delete("/api/portfolios/{ref}")
-    async def delete_portfolio(ref: str, dry_run: bool = True, confirm: str | None = None):
-        return await run(argus.delete_portfolio, ref, confirm, dry_run, "ui")
+    async def delete_portfolio(request: Request, ref: str, dry_run: bool = True, confirm: str | None = None):
+        return await run(argus.delete_portfolio, ref, confirm, dry_run, actor(request))
 
     @app.post("/api/portfolios", status_code=201)
-    async def create_portfolio(body: PortfolioBody):
-        return await run(argus.portfolios.create_portfolio, body.name, body.benchmark, "ui")
+    async def create_portfolio(request: Request, body: PortfolioBody):
+        return await run(argus.portfolios.create_portfolio, body.name, body.benchmark, actor(request))
 
     @app.get("/api/portfolios/{ref}/shares")
     async def portfolio_shares(ref: str):
         return await run(argus.portfolios.shares, ref)
 
     @app.put("/api/portfolios/{ref}/shares/{username}")
-    async def share_portfolio(ref: str, username: str):
-        return await run(argus.portfolios.share, ref, username, "ui")
+    async def share_portfolio(request: Request, ref: str, username: str):
+        return await run(argus.portfolios.share, ref, username, actor(request))
 
     @app.delete("/api/portfolios/{ref}/shares/{username}")
-    async def unshare_portfolio(ref: str, username: str):
-        return await run(argus.portfolios.unshare, ref, username, "ui")
+    async def unshare_portfolio(request: Request, ref: str, username: str):
+        return await run(argus.portfolios.unshare, ref, username, actor(request))
 
     @app.get("/api/portfolios/{ref}")
     async def portfolio(ref: str, lots: bool = False):
@@ -334,20 +339,20 @@ def create_app(argus: Argus | None = None, start_hub: bool = True) -> FastAPI:
         return await run(argus.portfolios.list_transactions, ref, symbol, include_deleted)
 
     @app.post("/api/portfolios/{ref}/transactions")
-    async def add_transaction(ref: str, body: TxnBody):
+    async def add_transaction(request: Request, ref: str, body: TxnBody):
         item = TxnInput(type=body.type, symbol=body.symbol, ts=parse_ny_datetime(body.date), qty=body.qty,
                         price=body.price, fee=body.fee, amount=body.amount, note=body.note,
                         external_id=body.idempotency_key)
-        return await run(argus.portfolios.add_transactions, ref, [item], "ui", body.dry_run)
+        return await run(argus.portfolios.add_transactions, ref, [item], actor(request), body.dry_run)
 
     @app.patch("/api/transactions/{txn_id}")
-    async def edit_transaction(txn_id: int, body: TxnEditBody):
+    async def edit_transaction(request: Request, txn_id: int, body: TxnEditBody):
         return await run(argus.portfolios.edit_transaction, txn_id, body.qty, body.price, body.fee,
-                         parse_ny_datetime(body.date) if body.date else None, body.note, "ui", body.dry_run)
+                         parse_ny_datetime(body.date) if body.date else None, body.note, actor(request), body.dry_run)
 
     @app.delete("/api/transactions/{txn_id}")
-    async def delete_transaction(txn_id: int, dry_run: bool = False):
-        return await run(argus.portfolios.delete_transaction, txn_id, "ui", dry_run)
+    async def delete_transaction(request: Request, txn_id: int, dry_run: bool = False):
+        return await run(argus.portfolios.delete_transaction, txn_id, actor(request), dry_run)
 
     # -- watchlist & compare ------------------------------------------------------
     @app.get("/api/watchlists")
@@ -359,12 +364,12 @@ def create_app(argus: Argus | None = None, start_hub: bool = True) -> FastAPI:
         return await run(argus.watchlist, name, dict(hub.quotes))
 
     @app.post("/api/watchlists/{name}")
-    async def watchlist_add(name: str, body: WatchBody):
-        return await run(argus.watchlists.add, body.symbols, body.note, name, "ui")
+    async def watchlist_add(request: Request, name: str, body: WatchBody):
+        return await run(argus.watchlists.add, body.symbols, body.note, name, actor(request))
 
     @app.delete("/api/watchlists/{name}/{symbol}")
-    async def watchlist_remove(name: str, symbol: str):
-        return await run(argus.watchlists.remove, [symbol], name, "ui")
+    async def watchlist_remove(request: Request, name: str, symbol: str):
+        return await run(argus.watchlists.remove, [symbol], name, actor(request))
 
     @app.get("/api/compare")
     async def compare(symbols: str, fields: str | None = None, full: bool = False):
@@ -392,26 +397,26 @@ def create_app(argus: Argus | None = None, start_hub: bool = True) -> FastAPI:
                 "kinds": {k: {"label": v.label, "unit": v.unit} for k, v in KINDS.items()}}
 
     @app.post("/api/alerts", status_code=201)
-    async def create_alert(body: AlertBody):
-        return await run(argus.alerts.create, body.symbol, body.kind, body.threshold, body.note, "ui")
+    async def create_alert(request: Request, body: AlertBody):
+        return await run(argus.alerts.create, body.symbol, body.kind, body.threshold, body.note, actor(request))
 
     @app.patch("/api/alerts/{alert_id}")
-    async def toggle_alert(alert_id: int, active: bool):
-        return await run(argus.alerts.set_active, alert_id, active, "ui")
+    async def toggle_alert(request: Request, alert_id: int, active: bool):
+        return await run(argus.alerts.set_active, alert_id, active, actor(request))
 
     @app.get("/api/notes")
     async def notes(symbol: str | None = None, include_archived: bool = False):
         return await run(argus.notes.list, symbol, include_archived)
 
     @app.post("/api/notes", status_code=201)
-    async def add_note(body: NoteBody):
+    async def add_note(request: Request, body: NoteBody):
         review = date.fromisoformat(body.review_on) if body.review_on else None
-        return await run(argus.notes.add, body.symbol, body.text, body.kind, review, "ui")
+        return await run(argus.notes.add, body.symbol, body.text, body.kind, review, actor(request))
 
     @app.patch("/api/notes/{note_id}")
-    async def update_note(note_id: int, body: NotePatch):
+    async def update_note(request: Request, note_id: int, body: NotePatch):
         review = date.fromisoformat(body.review_on) if body.review_on else None
-        return await run(argus.notes.update, note_id, body.text, review, body.clear_review, body.archived, "ui")
+        return await run(argus.notes.update, note_id, body.text, review, body.clear_review, body.archived, actor(request))
 
     # -- analysis -------------------------------------------------------------------
     @app.get("/api/watchlists/{name}/fundamentals")
@@ -455,8 +460,8 @@ def create_app(argus: Argus | None = None, start_hub: bool = True) -> FastAPI:
         return await run(argus.drift, ref, level, tolerance_pp, dict(hub.quotes))
 
     @app.put("/api/portfolios/{ref}/targets")
-    async def put_targets(ref: str, body: TargetsBody):
-        return await run(argus.set_targets, ref, body.level, body.weights, body.dry_run, "ui")
+    async def put_targets(request: Request, ref: str, body: TargetsBody):
+        return await run(argus.set_targets, ref, body.level, body.weights, body.dry_run, actor(request))
 
     @app.post("/api/portfolios/{ref}/simulate")
     async def simulate(ref: str, body: SimBody):
