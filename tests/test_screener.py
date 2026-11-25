@@ -380,6 +380,57 @@ def test_no_pe_ttm_on_a_ttm_loss_per_share():
     assert [r["pe_ttm"] for r in sc.add_prices(rows, quotes)] == [None, None, 20.0, 20.0]
 
 
+def test_a_stray_profit_against_a_loss_per_share_takes_the_reports_loss():
+    """B-195: NetIncomeLoss from a proxy (another filing than diluted EPS, which only the reports carry) that
+    is a profit where EPS x diluted shares is a loss gives way to that loss; a profit the EPS filing itself
+    shows stands. $M and M shares."""
+    def f(vals, accn="10-K"):
+        return {cik: {"val": v, "accn": accn} for cik, v in vals.items()}
+    # 1: HLIT, the proxy's 1.216 against the 10-K's -0.38 x 114.182; 2: BILL-like, the 10-K's ProfitLoss
+    # shows the proxy's profit too (diluted EPS negative from a convertible's numerator adjustment);
+    # 3: LYV-like, ProfitLoss less NCI in the 10-K matches it (redeemable NCI accretion); 4: LBRA-like,
+    # profit and loss per share in the same filing; 5: ODYS-like, shares tagged in thousands; 6: a loss
+    # where EPS shows a profit; 7: EPS without a filing to compare
+    ni = f({1: 1.216, 2: 23.8, 3: 496.0, 5: 17.035, 6: -11.2, 7: 5.0}, "DEF 14A") | f({4: 65.8})
+    pl, nci = f({2: 23.8, 3: 690.7}), f({3: 194.7})
+    eps = f({1: -0.38, 2: -0.07, 3: -0.24, 4: -0.01, 5: -1.07, 6: 0.25}) | {7: {"val": -1.0}}
+    shares = f({1: 114.182, 2: 103.9, 3: 231.8, 4: 968.0, 5: 0.0159, 6: 45.0, 7: 10.0})
+    out = sc.attributable_income(ni, pl, nci, eps, shares)
+    assert out[1] == pytest.approx(-43.38916) and out[5] == pytest.approx(-17.013)
+    assert {k: out[k] for k in (2, 3, 4, 6, 7)} == {2: 23.8, 3: 496.0, 4: 65.8, 6: -11.2, 7: 5.0}
+
+
+def test_build_takes_the_reports_loss_over_a_proxys_profit(tmp_path):
+    """B-195: HLIT's screener row had the proxy's +$1.2M FY and +$9.3M TTM (P/E 870) for a -$43.3M year."""
+    from datetime import date
+
+    class Sec(_FakeSec):
+        def frame(self, concept, unit, period):
+            if period == "CY2025" and concept == "NetIncomeLoss":
+                return {1: {"val": 200.0, "end": "2025-12-31", "accn": "proxy"}}
+            if period == "CY2025" and (concept, unit) == ("EarningsPerShareDiluted", "USD-per-shares"):
+                return {1: {"val": -0.6, "end": "2025-12-31", "accn": "10-K"}}
+            if period == "CY2025" and (concept, unit) == ("WeightedAverageNumberOfDilutedSharesOutstanding", "shares"):
+                return {1: {"val": 400.0, "end": "2025-12-31", "accn": "10-K"}}
+            return super().frame(concept, unit, period)
+
+    svc = sc.ScreenerService(tmp_path, Sec(), _FakeYahoo())
+    svc.build(today=date(2026, 11, 17))
+    row = svc.load()["rows"][0]
+    # TTM -240 + (40 + 50 - 180) - (45 + 55 + 60)
+    assert row["net_income"] == pytest.approx(-240) and row["net_income_ttm"] == pytest.approx(-490)
+    assert row["pe"] is None and row["pe_ttm"] is None and row["eps_diluted"] == -0.6
+
+
+def test_no_pe_on_a_loss_per_share():
+    """B-195: a profit the statements show, but a loss for common shareholders (preferred dividends,
+    redeemable NCI accretion: LYV, COHR), gets no P/E, like a TTM loss per share (B-192)."""
+    rows = [{"symbol": s, "net_income": 10.0, "revenue": 100.0, "equity": 50.0, "fcf": None,
+             "eps_diluted": eps} for s, eps in (("A", -0.24), ("B", 0.0), ("C", 0.5), ("D", None))]
+    quotes = {s: {"market_cap": 200.0} for s in "ABCD"}
+    assert [r["pe"] for r in sc.add_prices(rows, quotes)] == [None, None, 20.0, 20.0]
+
+
 def test_eps_decides_the_period_before_the_usual_basis():
     """B-192: a company's usual basis (`consolidated`) only fills the periods its EPS can't tell."""
     def f(vals):
