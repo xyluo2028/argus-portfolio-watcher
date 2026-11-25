@@ -152,10 +152,20 @@ def attributable_income(net_income: dict[int, dict], profit_loss: dict[int, dict
     Where this period's EPS frames can't tell (eps_basis), the company's usual basis decides: `consolidated`,
     from build, holds those whose EPS shows ProfitLoss in more of the periods it uses than the parent's share
     (B-192: ESRT's matched ProfitLoss in one quarter, the others were a preferred dividend off both and fell
-    to the parent's share, so its TTM mixed the two: 13.0M where its quarters add up to 1.5M)."""
-    consolidated = consolidated or set()
-    basis = eps_basis(profit_loss, nci, eps_diluted or {}, diluted_shares or {})
+    to the parent's share, so its TTM mixed the two: 13.0M where its quarters add up to 1.5M).
+
+    Last, a profit from another filing than diluted EPS, where EPS x diluted weighted shares is a loss, is
+    replaced by that loss (B-195). EPS only comes from the reports, so the profit is a stray fact SEC frames
+    served as the latest filed: a proxy table printing the net loss as a positive amount or another
+    measure altogether (HLIT's CY2025 frame is its DEF 14A's +1.2M, its 10-K's EPS -0.38 x 114.2M = the
+    statements' -43.3M; BYND, STEM, UPLD, MYSZ, GWAV likewise). A profit EPS's own filing shows (as the
+    figure itself or as ProfitLoss, less any NCI share) stands, as on the statements: a loss per share can
+    come from preferred dividends or redeemable NCI accretion (LYV, COHR); add_prices gives such a row no
+    P/E. A loss where EPS shows a profit stands too."""
+    consolidated, eps_diluted, diluted_shares = consolidated or set(), eps_diluted or {}, diluted_shares or {}
+    basis = eps_basis(profit_loss, nci, eps_diluted, diluted_shares)
     out = {cik: f["val"] for cik, f in net_income.items() if f["val"] is not None}
+    source = {cik: net_income[cik].get("accn") for cik in out}  # the filing each figure came from
     for cik, f in profit_loss.items():
         pl, share = f["val"], (nci.get(cik) or {}).get("val") or 0
         if pl is None:
@@ -163,6 +173,17 @@ def attributable_income(net_income: dict[int, dict], profit_loss: dict[int, dict
         ni = net_income.get(cik)
         if cik not in out or (share and ni.get("accn") != f.get("accn") and abs(out[cik] - pl) < abs(share) / 2):
             out[cik] = pl if basis.get(cik, cik in consolidated) else pl - share
+            source[cik] = f.get("accn")
+    for cik, v in out.items():
+        e, s = eps_diluted.get(cik) or {}, diluted_shares.get(cik) or {}
+        if v > 0 and (e.get("val") or 0) < 0 and s.get("val") and e.get("accn") and source[cik] and e["accn"] != source[cik]:
+            f = profit_loss.get(cik) or {}
+            pl, share = f.get("val"), (nci.get(cik) or {}).get("val") or 0
+            if f.get("accn") == e["accn"] and pl is not None and min(abs(v - pl), abs(v - pl + share)) <= abs(v) / 100:
+                continue  # EPS's own filing shows the same profit (BILL's ProfitLoss, LYV's ProfitLoss less NCI)
+            x = e["val"] * s["val"]
+            # Shares tagged in thousands (ODYS: -1.07 x 15,900 = -17,013 against the proxy's 17.0M)
+            out[cik] = next((x * f for f in (1e3, 1e6) if 0.8 < -x * f / v < 1.25), x)
     return out
 
 
@@ -364,7 +385,7 @@ def build_rows(tickers: list[dict], annual: dict[str, dict[int, float]], prior: 
             "symbol": t["ticker"], "name": t["name"], "cik": cik,
             "revenue": a.get("revenue"), "revenue_prev": p.get("revenue"), "revenue_unreliable": odd,
             "revenue_growth_pct": _growth(a.get("revenue"), p.get("revenue")),
-            "net_income": a.get("net_income"), "net_income_prev": p.get("net_income"),
+            "net_income": a.get("net_income"), "net_income_prev": p.get("net_income"), "eps_diluted": a.get("eps_diluted"),
             "earnings_growth_pct": _growth(a.get("net_income"), p.get("net_income")),
             "gross_margin_pct": _pct(a.get("gross_profit"), a.get("revenue")),
             "operating_margin_pct": _pct(a.get("operating_income"), a.get("revenue")),
@@ -394,8 +415,10 @@ def add_prices(rows: list[dict], quotes: dict[str, dict]) -> list[dict]:
     for r in rows:
         q = quotes.get(r["symbol"]) or {}
         mcap = q.get("market_cap")
-        pe = _div(mcap, r["net_income"]) if (r.get("net_income") or 0) > 0 else None
-        # No P/E on a TTM loss per share either (B-192: ESRT's -0.01 TTM diluted EPS)
+        # No P/E on a loss per share either (B-192: ESRT's -0.01 TTM diluted EPS; B-195: LYV's profit
+        # is the parent's, but redeemable NCI accretion leaves common shareholders a loss)
+        pe = _div(mcap, r["net_income"]) if (r.get("net_income") or 0) > 0 \
+            and (r.get("eps_diluted") is None or r["eps_diluted"] > 0) else None
         pe_ttm = _div(mcap, r.get("net_income_ttm")) if (r.get("net_income_ttm") or 0) > 0 \
             and (r.get("eps_diluted_ttm") is None or r["eps_diluted_ttm"] > 0) else None
         # Without revenue, a profit above the whole market cap is a mis-scaled figure build_rows couldn't
