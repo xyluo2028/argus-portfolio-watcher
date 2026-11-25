@@ -51,6 +51,58 @@ def test_build_rows_rejects_net_income_in_thousands():
     assert estc["net_income_prev"] is None and estc["earnings_growth_pct"] is None
 
 
+def test_net_income_without_revenue_is_checked_against_eps_and_balance_sheet():
+    """B-047: with no revenue for B-005's check, net income 1000x off either way got through (RCMT's
+    $16.3B on a $228M market cap, BANR's $195,382 at a $2.5B bank). EPS x diluted shares rescales it,
+    the balance sheet bounds it, and a proxy's net loss shown as a positive amount takes EPS's sign."""
+    names = ["RCMT", "BANR", "MDLN", "REAL", "CYTK", "PLRX", "DYN", "ENLV", "GOOD"]
+    tickers = [{"cik": i, "ticker": s, "name": s} for i, s in enumerate(names, 1)]
+    annual = {"net_income": {1: 16_334_000_000.0, 2: 195_382.0, 3: 1_157_000_000_000.0, 4: 41_799_000_000.0,
+                             5: -785_000_000.0, 6: 149_300_000.0, 7: -446.2, 8: 1_235_528_000.0, 9: 1_075_000_000.0},
+              "eps_diluted": {1: 2.14, 2: 5.64, 3: -0.01, 4: -0.70, 5: -6.54, 6: -2.43, 7: -1.9, 8: 25.48, 9: 2.35},
+              # CYTK-like: shares tagged in thousands, so EPS x shares alone would shrink a genuine loss 1000x
+              "diluted_shares": {1: 7_635_740.0, 2: 34_656_802.0, 3: 810e6, 4: 116_512_265.0, 5: 120_000.0,
+                                 6: 61_366_887.0, 7: 100e6, 8: 48_498_891.0, 9: 457e6}}
+    prior = {"net_income": {1: 13_327_000_000.0, 2: 168_898.0}, "eps_diluted": {1: 1.75, 2: 4.90},
+             "diluted_shares": {1: 7_600_000.0, 2: 34_500_000.0}}
+    instant = {"assets": {1: 133e6, 2: 18e9, 3: 40e9, 4: 404e6, 5: 1.3e9, 6: 170e6, 7: 1.2e9, 9: 25e9},
+               "equity": {1: 53e6, 2: 2.13e9, 3: 11.8e9, 4: -354e6, 5: 500e6, 6: 127e6, 7: 930e6, 9: 3.9e9}}
+    caps = {"RCMT": 228e6, "BANR": 2.55e9, "MDLN": 52e9, "REAL": 1.4e9, "CYTK": 8e9, "PLRX": 39e6, "DYN": 3.3e9,
+            "ENLV": 2.2e6, "GOOD": 34.6e9}
+    rows = {r["symbol"]: r for r in sc.add_prices(sc.build_rows(tickers, annual, prior, instant),
+                                                  {s: {"market_cap": c, "quote_type": "EQUITY"} for s, c in caps.items()})}
+    rcmt, banr = rows["RCMT"], rows["BANR"]
+    assert (rcmt["net_income"], rcmt["net_income_prev"]) == pytest.approx((16_334_000, 13_327_000))  # too large
+    assert rcmt["pe"] == pytest.approx(228e6 / 16_334_000) and rcmt["roe_pct"] == pytest.approx(16_334_000 / 53e6 * 100)
+    assert (banr["net_income"], banr["net_income_prev"]) == pytest.approx((195_382_000, 168_898_000))  # too small
+    assert banr["pe"] == pytest.approx(2.55e9 / 195_382_000)
+    mdln = rows["MDLN"]  # 29x its assets and EPS can't explain it: dropped
+    assert mdln["net_income"] is None and mdln["pe"] is None and mdln["roe_pct"] is None
+    assert rows["REAL"]["net_income"] == pytest.approx(-41_799_000) and rows["REAL"]["pe"] is None
+    assert rows["CYTK"]["net_income"] == -785_000_000.0
+    assert rows["PLRX"]["net_income"] == -149_300_000.0 and rows["PLRX"]["pe"] is None
+    assert rows["DYN"]["net_income"] is None  # -$446 at a $1.2B company, no EPS to rescale by
+    # EPS matches and there's no balance sheet, but a profit 560x the market cap gets no P/E
+    assert rows["ENLV"]["net_income"] == 1_235_528_000.0 and rows["ENLV"]["pe"] is None
+    good = rows["GOOD"]
+    assert good["net_income"] == 1_075_000_000.0 and good["pe"] == pytest.approx(34.6e9 / 1.075e9)
+
+
+def test_ttm_net_income_without_revenue_is_checked_too():
+    # RCMT-like: the year is rescaled before TTM adds the quarters since; a TTM anchored on a later
+    # fiscal year with the same 1000x figure is rescaled on its own.
+    tickers = [{"cik": 1, "ticker": "RCMT", "name": "RCM"}, {"cik": 2, "ticker": "NXT", "name": "Next"}]
+    annual = {"net_income": {1: 16_334_000_000.0, 2: 10e6}, "eps_diluted": {1: 2.14, 2: 1.0},
+              "diluted_shares": {1: 7_635_740.0, 2: 10e6}}
+    instant = {"assets": {1: 133e6, 2: 50e6}, "equity": {1: 53e6, 2: 20e6}}
+    quarters = {1: {"period": "CY2026Q3", "revenue": 70e6, "net_income_delta": 1_231_000.0, "eps_diluted_delta": 0.23},
+                2: {"period": "CY2026Q3", "revenue": 30e6, "net_income_delta": 1e6, "eps_diluted_delta": 0.1,
+                    "ttm_base": {"revenue": None, "operating_income": None, "net_income": 12e9, "eps_diluted": 1.2}}}
+    rows = {r["symbol"]: r for r in sc.build_rows(tickers, annual, {}, instant, quarters, 2025)}
+    assert rows["RCMT"]["net_income_ttm"] == pytest.approx(17_565_000)
+    assert rows["NXT"]["net_income_ttm"] == pytest.approx(12_001_000)
+
+
 def test_screen_filters_sorts_and_skips_otc():
     rows = _rows()
     r = sc.screen(rows, {"market_cap": [500, None]}, sort="market_cap")

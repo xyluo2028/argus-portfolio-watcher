@@ -89,13 +89,45 @@ def _growth(now, before):
     return (now / before - 1) * 100 if now is not None and before not in (None, 0) and before > 0 else None
 
 
-def _plausible_income(income, revenue):
-    """Net income, or None when it is under 0.1% of revenue in size. SEC frames serve each company's
+def _plausible_income(income, revenue, eps=None, shares=None, size=None):
+    """Net income, rescaled or None when its scale is implausible. SEC frames serve each company's
     latest-filed fact, and for NetIncomeLoss that is often the proxy statement's pay-versus-performance
     table, tagged in the filer's presentation units (thousands or millions) as if they were dollars:
-    a figure 1000x or 1e6x too small. The frames API doesn't say which filing a fact came from, so
-    reject on scale; a genuine near-breakeven year loses its (meaningless anyway) P/E and growth."""
+    a figure 1000x or 1e6x too small, or as large when the filer's scale is off the other way (B-047:
+    RCMT's $16.3B on a $228M market cap). The frames API doesn't say which filing a fact came from, so
+    judge on scale. Under 0.1% of revenue in size, it's dropped (a genuine near-breakeven year loses its
+    meaningless P/E and growth). With no revenue to check against (banks, REITs, pre-revenue companies:
+    B-005's guard let BANR's $195,382 through), or over twice revenue, it is checked by
+    _income_by_scale against diluted EPS x shares and the company's `size`."""
     if income is not None and revenue and abs(income) < abs(revenue) / 1000:
+        return None
+    if revenue is None or (income is not None and abs(income) > 2 * abs(revenue)):
+        return _income_by_scale(income, eps, shares, size)
+    return income
+
+
+def _income_by_scale(income, eps, shares, size):
+    """Net income checked against the company's `size` (the larger of total assets and equity, in size)
+    and diluted EPS x diluted weighted shares (the income EPS is computed on). A profit over the whole
+    balance sheet, a loss over ten times it, or either under 0.1% of it, 1000x or 1e6x off EPS x shares,
+    is rescaled; EPS x shares alone can't tell, as some filers tag shares in thousands (CYTK's $785M loss
+    would shrink to $785K), and cash-burning companies often lose more than their assets. Then
+    it's dropped when still under 0.001% or over 10x `size`: no real year earns or loses ten times a
+    company's balance sheet. And it's made a loss when EPS x shares shows the same figure as one: a
+    proxy table showing a net loss as a positive amount (PLRX's -$149M as +$149M; the other way round,
+    it's usually EPS that lost its sign, so a loss stands)."""
+    if income is None:
+        return None
+    if eps and shares and income:
+        r = income / (eps * shares)
+        scale = next((x for f in (1e3, 1e6) for x in (f, 1 / f) if x / 2 < abs(r) < 2 * x), None)
+        if scale and size and ((income > size or abs(income) > 10 * size) if scale > 1 else abs(income) < size / 1000):
+            income /= scale
+        elif scale:
+            scale = None
+        if r < 0 and income > 0 and (scale or 0.8 < -r < 1.25):
+            income = -income
+    if size and not size / 1e5 <= abs(income) <= 10 * size:
         return None
     return income
 
@@ -303,8 +335,10 @@ def build_rows(tickers: list[dict], annual: dict[str, dict[int, float]], prior: 
             continue
         p = {k: v.get(cik) for k, v in prior.items()}
         i = {k: v.get(cik) for k, v in instant.items()}
-        a["net_income"] = _plausible_income(a.get("net_income"), a.get("revenue"))
-        p["net_income"] = _plausible_income(p.get("net_income"), p.get("revenue") or a.get("revenue"))
+        size = max((abs(v) for v in (i.get("assets"), i.get("equity")) if v), default=None)
+        a["net_income"] = _plausible_income(a.get("net_income"), a.get("revenue"), a.get("eps_diluted"), a.get("diluted_shares"), size)
+        p["net_income"] = _plausible_income(p.get("net_income"), p.get("revenue") or a.get("revenue"),
+                                            p.get("eps_diluted"), p.get("diluted_shares"), size)
         fcf = a["cfo"] - (a.get("capex") or 0) if a.get("cfo") is not None else None
         rev = a.get("revenue")
         # Profit more than twice revenue (mark-to-market gains, a mis-tagged revenue line): margins
@@ -320,7 +354,7 @@ def build_rows(tickers: list[dict], annual: dict[str, dict[int, float]], prior: 
             a = a | {"revenue": None, "gross_profit": None, "operating_income": None}
         base = lq.get("ttm_base", a)  # the newest closed fiscal year
         ttm = {k: base[k] + lq[f"{k}_delta"] if base.get(k) is not None and f"{k}_delta" in lq else None for k in QUARTERLY}
-        ttm["net_income"] = _plausible_income(ttm["net_income"], ttm["revenue"])
+        ttm["net_income"] = _plausible_income(ttm["net_income"], ttm["revenue"], ttm["eps_diluted"], a.get("diluted_shares"), size)
         if ttm["revenue"] is not None and ttm["revenue"] < (lq.get("revenue_q_max_ttm") or 0):
             odd = True  # twelve months can't be less than one of their quarters: tags mixed across periods
             ttm = dict.fromkeys(QUARTERLY)
@@ -360,12 +394,18 @@ def add_prices(rows: list[dict], quotes: dict[str, dict]) -> list[dict]:
     for r in rows:
         q = quotes.get(r["symbol"]) or {}
         mcap = q.get("market_cap")
+        pe = _div(mcap, r["net_income"]) if (r.get("net_income") or 0) > 0 else None
+        # No P/E on a TTM loss per share either (B-192: ESRT's -0.01 TTM diluted EPS)
+        pe_ttm = _div(mcap, r.get("net_income_ttm")) if (r.get("net_income_ttm") or 0) > 0 \
+            and (r.get("eps_diluted_ttm") is None or r["eps_diluted_ttm"] > 0) else None
+        # Without revenue, a profit above the whole market cap is a mis-scaled figure build_rows couldn't
+        # prove wrong (B-047: ENLV's $1.2B, EPS to match, on a $2M company) or a one-off gain; a P/E
+        # under 1 misleads either way, and topped every P/E sort.
+        pe = None if pe is not None and pe < 1 and r.get("revenue") is None else pe
+        pe_ttm = None if pe_ttm is not None and pe_ttm < 1 and r.get("revenue_ttm") is None else pe_ttm
         r = r | {"price": q.get("price"), "market_cap": mcap, "exchange": q.get("exchange"),
                  "otc": q.get("exchange_code") in OTC_CODES, "quote_type": q.get("quote_type"),
-                 "pe": _div(mcap, r["net_income"]) if (r.get("net_income") or 0) > 0 else None,
-                 # No P/E on a TTM loss per share either (B-192: ESRT's -0.01 TTM diluted EPS)
-                 "pe_ttm": _div(mcap, r.get("net_income_ttm")) if (r.get("net_income_ttm") or 0) > 0
-                 and (r.get("eps_diluted_ttm") is None or r["eps_diluted_ttm"] > 0) else None,
+                 "pe": pe, "pe_ttm": pe_ttm,
                  "ps": _div(mcap, r["revenue"]) if (r.get("revenue") or 0) > 0 else None,
                  "pb": _div(mcap, r["equity"]) if (r.get("equity") or 0) > 0 else None,
                  "fcf_yield_pct": _pct(r.get("fcf"), mcap)}
@@ -549,6 +589,8 @@ class ScreenerService:
         nxt["net_income"] = net_income(f"CY{year + 1}")
         for d, y_ in ((annual, year), (prior, year - 1), (nxt, year + 1)):
             d["eps_diluted"] = eps(f"CY{y_}")
+        for d, y_ in ((annual, year), (prior, year - 1)):  # to check net income without revenue
+            d["diluted_shares"] = {cik: f["val"] for cik, f in income_inputs(f"CY{y_}")[4].items() if f["val"] is not None}
 
         progress("latest quarters")
         flows = {"revenue": lambda p: revenue(p, q_ends.setdefault(p, {})), "operating_income": lambda p: best(ANNUAL["operating_income"], p),
