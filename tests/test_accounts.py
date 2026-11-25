@@ -202,6 +202,27 @@ def test_api_keys_cannot_mint_keys_or_change_the_password(argus, client):
     assert client.delete("/api/account/keys/1", headers=auth).status_code == 403
 
 
+def test_changes_record_api_for_a_key_and_ui_for_the_sign_in_cookie(argus, client):
+    # B-198: a bot's API-key writes were recorded as made in the web UI.
+    argus.accounts.create("me", PW)
+    key = {"Authorization": f"Bearer {argus.accounts.create_key('me', 'bot')['key']}"}
+    alert = {"symbol": "AAPL", "kind": "price_above", "threshold": 300}
+    note = {"symbol": "AAPL", "text": "thesis"}
+    assert client.post("/api/alerts", json=alert, headers=key).json()["created_by"] == "api"
+    assert client.post("/api/notes", json=note, headers=key).json()["created_by"] == "api"
+    client.post("/api/portfolios", json={"name": "paper"}, headers=key)
+    txn = {"type": "BUY", "symbol": "AAPL", "qty": 1, "price": 200, "date": "2026-01-05"}
+    assert client.post("/api/portfolios/paper/transactions", json=txn, headers=key).status_code == 200
+    assert [t["source"] for t in client.get("/api/portfolios/paper/transactions", headers=key).json()] == ["api"]
+
+    _login(client)
+    assert client.post("/api/alerts", json=alert).json()["created_by"] == "ui"
+    assert client.post("/api/notes", json=note).json()["created_by"] == "ui"
+    with session_scope(argus.engine) as s:
+        actors = {(r.entity, r.actor) for r in s.query(AuditLog).filter(AuditLog.entity.in_(["alert", "note"]))}
+    assert actors == {("alert", "api"), ("note", "api"), ("alert", "ui"), ("note", "ui")}
+
+
 def test_manage_your_own_keys_and_password_from_the_ui(argus, client):
     argus.accounts.create("me", PW)
     _login(client)
