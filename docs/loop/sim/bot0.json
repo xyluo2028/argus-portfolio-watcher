@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-11-24T02:46:11.871071+00:00",
+ "created_at": "2026-11-25T02:39:32.212207+00:00",
  "tables": {
   "portfolio": [
    {
@@ -173,6 +173,22 @@
     "external_id": "sim-2026-11-23-BUY-NVDA-4.2627",
     "deleted": false,
     "created_at": "2026-11-24T02:18:06.615801+00:00"
+   },
+   {
+    "id": 11,
+    "portfolio_id": 1,
+    "type": "BUY",
+    "symbol": "INTU",
+    "qty": 2.8563,
+    "price": 280.0732,
+    "fee": 0.0,
+    "amount": 0.0,
+    "ts": "2026-11-24T21:00:00+00:00",
+    "note": "Starter 8.5%: post-report base held above 270 for 3 sessions, relative strength on 11-24 (+1.4% vs NDX -2.0%), P/E TTM ~15 (0th pct), fwd ~10.4. Thesis note 14; exit close < 262.",
+    "source": "ui",
+    "external_id": "sim-2026-11-24-BUY-INTU-2.8563",
+    "deleted": false,
+    "created_at": "2026-11-25T02:16:13.474608+00:00"
    }
   ],
   "target": [],
@@ -327,6 +343,28 @@
     "active": true,
     "created_by": "cli",
     "created_at": "2026-11-24T02:18:15.941142+00:00"
+   },
+   {
+    "id": 9,
+    "account_id": 1,
+    "symbol": "INTU",
+    "kind": "price_below",
+    "threshold": 262.0,
+    "note": "INTU thesis exit (note 14)",
+    "active": true,
+    "created_by": "ui",
+    "created_at": "2026-11-25T02:16:15.276462+00:00"
+   },
+   {
+    "id": 10,
+    "account_id": 1,
+    "symbol": "INTU",
+    "kind": "price_above",
+    "threshold": 300.0,
+    "note": "INTU reclaimed 11-20 high: consider adding to ~10% (note 14)",
+    "active": true,
+    "created_by": "ui",
+    "created_at": "2026-11-25T02:16:15.289518+00:00"
    }
   ],
   "alert_event": [
@@ -495,6 +533,18 @@
     "created_by": "cli",
     "created_at": "2026-11-24T02:18:06.348875+00:00",
     "updated_at": "2026-11-24T02:18:06.348880+00:00"
+   },
+   {
+    "id": 14,
+    "account_id": 1,
+    "symbol": "INTU",
+    "kind": "thesis",
+    "text": "Starter ~$800 (8.5% of account) at the 11-24 mid 280.07 (close 279.42). Why: note 9's condition is met: after the FQ1 report drop (-12.8% on 11-20 to 270.44, Credit Karma guidance cut), INTU held a base above 270 for three sessions (lows 269.33 / 272.26 / 270.70) and rose +1.4% on 11-24 while the Nasdaq 100 fell 2.0% and XLK 3.3%. Valuation in Argus: P/E TTM ~15.3 (screener) / 15.9 (stock page), 0th percentile of its own history (band min 18.9, median 56); forward P/E ~10.4; FY27 EPS consensus 22.95 (barely moved in 7 days after the report), FY28 25.89. Revenue +12% YoY in FQ1 (4.35B), op margin TTM ~28%, ROE TTM ~26%. Analysts 34, median target 339.5 (+21%). Risks I accept: software multiple compression, AI disruption narrative, 0q EPS cut 19 times in 30 days, insiders net sellers (118 sales / 2 buys in 1y), adds to software exposure (ADBE). Exit: close below 262 (3% under the post-report low 269.33), or next-quarter revenue growth below 8% YoY. Add toward ~10% if it reclaims 300 (11-20 high). Review 2026-12-08.",
+    "review_on": "2026-12-08",
+    "archived": false,
+    "created_by": "ui",
+    "created_at": "2026-11-25T02:16:08.205119+00:00",
+    "updated_at": "2026-11-25T02:16:08.205123+00:00"
    }
   ],
   "peer_list": [],
@@ -511,12 +561,12 @@
    },
    {
     "symbol": "INTU",
-    "name": null,
+    "name": "INTUIT INC",
     "exchange": null,
-    "type": null,
-    "sector": null,
-    "industry": null,
-    "updated_at": "2026-11-16T02:14:45.483008+00:00"
+    "type": "Common Stock",
+    "sector": "Technology",
+    "industry": "Software - Application",
+    "updated_at": "2026-11-25T02:16:15.250831+00:00"
    },
    {
     "symbol": "LNG",

@@ -230,6 +230,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - reported by: multibagger r001, multibagger r002 (opening the status didn't start the build), multibagger r010
 - r004: still unbuilt ~3 min after start; first screen returned 0 matches without a "building" message (multibagger r004 #6)
 - r010: `GET /api/screener` returned `built:false, building:false, progress:null` ~3 min after restart during the startup build; `_warm_screener` builds outside the background job, so a screen run then starts a second build (multibagger r010 #3)
+- r024: universe still unbuilt at the start of the trader's round; breadth unavailable until it ran a screen (trader r024 #5)
 - status: open
 
 ### B-028 Compare: PEG mostly empty (no fallback to peg_ttm); no growth/margin defaults
@@ -364,11 +365,14 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - status: open
 
 ### B-047 Screener P/E still 1000x when the company has no revenue figure (BANR 12,784)
-- kind: bug · severity: medium
-- reported by: multibagger r002 (follow-up to B-005)
+- kind: bug · severity: high
+- reported by: multibagger r002 (follow-up to B-005), trader r024
 - evidence: BANR, DX and five others; the B-005 guard needs revenue, so banks/REITs slip through. BANR statements
   also have no revenue (bank: the screener sums net interest + non-interest income, statements don't; developer r002)
-- status: open
+- r024: the mirror case, net income 1000x too LARGE when revenue is null: RCMT net income $16.3B on a $228M market cap (ROE 30,844%, P/E 0.014), MDLN $1.16T, REAL $41.8B though loss-making; 83 rows with P/E < 1 (37 with null revenue) top the P/E and ROE sorts (rounds/024/trader.md #1)
+- acceptance: when revenue is null, a net income (FY, prev or TTM) that is implausible against the company's other values (market cap, equity, EPS × shares) is scaled or nulled, both ×1000 too small and too large; RCMT, MDLN and REAL get plausible or null net income/P/E/ROE; BANR-style ÷1000 rows likewise; the count of P/E < 1 rows drops sharply; correct rows (QSR, LNG, ESRT) are unchanged; unit tests for both directions
+- note (r024): new `_income_by_scale` check (EPS × shares plus a balance-sheet size test) rescales ×1000/×1e6, flips proxy-table sign errors, or drops; P/E guard for no-revenue rows whose profit exceeds market cap. RCMT $16.3B → $16.3M (P/E 14.0); MDLN → null; REAL → −$41.8M; BANR P/E 13,050 → 13.05; P/E < 1 rows 95 → 53 (non-OTC 83 → 46, null-revenue 42 → 0). Left: ~20 rows with revenue whose NI sign is opposite EPS × shares (MYSZ, UPLD, BYND, GWAV, STEM, LBRA), tracked under B-195
+- status: done (r024, bfb7671)
 
 ### B-049 Evening trades are dated the next (UTC) day in positions/transactions/notes but today in performance
 - kind: bug · severity: low
@@ -1373,6 +1377,34 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - reported by: trader r023
 - evidence: NVDA sold 11-20 at 134.11, re-bought 11-23; the exit cost $185 against holding and nothing in Argus shows it; the old thesis (note 8) and the new one (note 13) are unlinked (rounds/023/trader.md #6)
 - status: open
+
+### B-195 Screener row mixes bases: HLIT net income positive (P/E 870) while EPS and SEC statements show a loss
+- kind: bug · severity: medium
+- reported by: trader r024
+- evidence: HLIT screener net income +$1.2M FY, +$9.3M TTM → P/E 870, ROE positive; EPS TTM −0.30 and SEC statements show FY −$43.3M, TTM −$35.2M; looks like continuing-ops vs total net income (rounds/024/trader.md #2)
+- acceptance: the screener's net income uses the same concept as the statements/EPS (prefer total `NetIncomeLoss` over a continuing-ops tag, or pick per company consistently); HLIT shows a TTM loss and no P/E TTM; ROE follows; QSR/LNG/ESRT unchanged; unit test with both tags present
+- note (r024): cause was SEC frames serving the proxy statement's (DEF 14A) pay-versus-performance NetIncomeLoss, not a continuing-ops tag; a profit from a different filing than diluted EPS, where EPS × shares is a loss, is replaced by that loss; no FY P/E when FY diluted EPS ≤ 0. HLIT FY −$43.4M, TTM −$35.3M, no P/E; MYSZ, UPLD, BYND, GWAV, STEM now losses; P/E < 1 rows 53 → 41. Side effects: 43 rows lose FY P/E via the EPS rule (LYV, COHR, BILL, HPE); HLIT earnings growth −210%; BYND TTM EPS +32.91 against a TTM loss
+- status: done (r024, 790154a)
+
+### B-196 P/E TTM and its valuation-band percentile count one-off gains as earnings (GOOGL 14.6, "0th percentile")
+- kind: feature · severity: medium
+- reported by: trader r024
+- evidence: GOOGL Q2 net income $112B on $120B revenue (non-operating gain); forward EPS below TTM EPS; P/E 14.6 shown as the cheapest in its history (rounds/024/trader.md #3)
+- status: open
+
+### B-197 The provisional last-session history bar has `v: null` hours after the close
+- kind: ux · severity: low
+- reported by: trader r024
+- evidence: `argus history INTU --period 5d` last bar 2026-11-24 `provisional: true, v: null` about five hours after the close (rounds/024/trader.md #4)
+- status: open
+
+### B-198 Alerts created with an API key are recorded as `created_by: "ui"`
+- kind: bug · severity: low
+- reported by: trader r024
+- evidence: alerts 9 and 10, created through the API with bot0's key, show `created_by: "ui"` (rounds/024/trader.md #6)
+- acceptance: alerts (and other records with a source/created_by field) created through an API-key-authenticated request are recorded as `api` (or the CLI/MCP source when that client sets it), not `ui`; requests from the web UI still record `ui`; a test covers an API-key-created alert
+- note (r024): `actor(request)` in the API returns `api` for a Bearer header, `ui` for the sign-in cookie; 16 write routes (alerts, notes, transactions' `source`, watchlists, portfolios, targets, peers, valuation) use it; MCP keeps `mcp`, CLI `cli`. Not done: the UI labels only `mcp` as "Agent", so `api` alerts show "You" and Transactions shows the raw word "api"; future sim.py trades will carry source `api`
+- status: done (r024, bb7be82)
 
 ## Done
 ### B-134 When Yahoo's daily bar for the last completed session is missing, performance and earnings reactions use the previous close
