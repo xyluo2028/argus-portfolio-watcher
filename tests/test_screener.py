@@ -431,6 +431,38 @@ def test_no_pe_on_a_loss_per_share():
     assert [r["pe"] for r in sc.add_prices(rows, quotes)] == [None, None, 20.0, 20.0]
 
 
+def test_full_year_net_income_follows_the_sign_of_diluted_eps():
+    """B-200: a profit against a full-year loss per share (preferred dividends, redeemable NCI accretion)
+    passed margin and ROE screens: LYV +$496M at ROE 108.6% on EPS -0.24. The row takes EPS x diluted
+    shares, a loss against a profit per share goes, and TTM follows only where the year did."""
+    names = ["LYV", "COHR", "FMCC", "ODYS", "TMC", "NOSH", "AAPL", "ESRT"]
+    tickers = [{"cik": i, "ticker": s, "name": s} for i, s in enumerate(names, 1)]
+    annual = {"revenue": {1: 25.2e9, 2: 5.81e9, 3: 23e9, 4: 1e9, 5: 1e9, 6: 1e9, 7: 416e9, 8: 768e6},
+              "net_income": {1: 496e6, 2: 49.4e6, 3: 10.7e9, 4: 17e6, 5: -320e6, 6: 20e6, 7: 112e9, 8: 73e6},
+              "eps_diluted": {1: -0.24, 2: -0.52, 3: -0.02, 4: -1.07, 5: 0.83, 6: -0.5, 7: 7.46, 8: 0.25},
+              # ODYS-like shares in thousands; FMCC's 3.2B must not be read as thousands
+              "diluted_shares": {1: 231.8e6, 2: 154.8e6, 3: 3.234e9, 4: 15_900.0, 5: 330e6, 7: 15e9, 8: 290e6}}
+    prior = {"revenue": {1: 23e9}, "net_income": {1: 300e6}, "eps_diluted": {1: -0.5}, "diluted_shares": {1: 230e6}}
+    instant = {"equity": {1: 456.8e6, 2: 11.3e9, 7: 112e9, 8: 1e9}}
+    quarters = {c: {"period": "CY2026Q3", "net_income_delta": d, "eps_diluted_delta": e}
+                for c, d, e in ((1, -345e6, 0.07), (2, 914e6, 5.35), (8, -71.5e6, -0.26))}
+    rows = {r["symbol"]: r for r in sc.build_rows(tickers, annual, prior, instant, quarters, 2025)}
+    lyv, cohr = rows["LYV"], rows["COHR"]
+    assert lyv["net_income"] == pytest.approx(-0.24 * 231.8e6) and lyv["net_income_prev"] == pytest.approx(-115e6)
+    assert lyv["roe_pct"] < 0 and lyv["net_margin_pct"] < 0 and lyv["earnings_growth_pct"] is None
+    assert lyv["net_income_ttm"] == pytest.approx(-0.17 * 231.8e6) and lyv["roe_ttm_pct"] < 0
+    assert cohr["net_income"] == pytest.approx(-80.496e6) and cohr["roe_pct"] < 0
+    assert cohr["net_income_ttm"] == pytest.approx(963.4e6)  # TTM EPS +4.83 agrees: it stands
+    assert rows["FMCC"]["net_income"] == pytest.approx(-64.68e6)
+    assert rows["ODYS"]["net_income"] == pytest.approx(-17.013e6)
+    assert rows["TMC"]["net_income"] is None and rows["TMC"]["net_margin_pct"] is None
+    assert rows["NOSH"]["net_income"] is None  # no shares to turn EPS into income
+    assert rows["AAPL"]["net_income"] == 112e9
+    assert rows["ESRT"]["net_income"] == 73e6 and rows["ESRT"]["net_income_ttm"] == pytest.approx(1.5e6)
+    passing = {r["symbol"] for r in sc.screen(sc.add_prices(list(rows.values()), {}), {"roe_pct": [0, None]}, include_otc=True)["rows"]}
+    assert passing == {"AAPL", "ESRT"}
+
+
 def test_eps_decides_the_period_before_the_usual_basis():
     """B-192: a company's usual basis (`consolidated`) only fills the periods its EPS can't tell."""
     def f(vals):

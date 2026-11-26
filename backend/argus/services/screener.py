@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
@@ -130,6 +131,23 @@ def _income_by_scale(income, eps, shares, size):
     if size and not size / 1e5 <= abs(income) <= 10 * size:
         return None
     return income
+
+
+def _common_income(income, eps, shares):
+    """Net income on the same footing as diluted EPS: a full year whose income and EPS disagree in sign
+    (B-200). A profit against a loss per share is real but isn't common shareholders' (LYV's redeemable
+    NCI accretion, COHR's and HPE's preferred dividends, BILL's convertible adjustment): margins, ROE and
+    growth take EPS x diluted weighted shares instead, the income EPS is computed on, scaled by 1000 or
+    1e6 when shares are tagged in thousands or millions (the factor that brings it nearest the profit).
+    No scaling may make the share count over 10 billion (FMCC's -0.02 x 3.2B is -$65M, not -$65B, however
+    far it is from its $10.7B profit). Without shares, or a loss against a profit per share (usually one of
+    the two lost its sign, and which can't be told), it's None."""
+    if income is None or not eps or (income > 0) == (eps > 0):
+        return income
+    if income > 0 and shares:
+        x = eps * shares
+        return min((x * f for f in (1, 1e3, 1e6) if f == 1 or shares * f <= 1e10), key=lambda v: abs(math.log(-v / income)))
+    return None
 
 
 def attributable_income(net_income: dict[int, dict], profit_loss: dict[int, dict], nci: dict[int, dict],
@@ -360,6 +378,9 @@ def build_rows(tickers: list[dict], annual: dict[str, dict[int, float]], prior: 
         a["net_income"] = _plausible_income(a.get("net_income"), a.get("revenue"), a.get("eps_diluted"), a.get("diluted_shares"), size)
         p["net_income"] = _plausible_income(p.get("net_income"), p.get("revenue") or a.get("revenue"),
                                             p.get("eps_diluted"), p.get("diluted_shares"), size)
+        # The years' net income on EPS's footing for the row; TTM adds quarters to the year as filed
+        ni = _common_income(a["net_income"], a.get("eps_diluted"), a.get("diluted_shares"))
+        p["net_income"] = _common_income(p["net_income"], p.get("eps_diluted"), p.get("diluted_shares"))
         fcf = a["cfo"] - (a.get("capex") or 0) if a.get("cfo") is not None else None
         rev = a.get("revenue")
         # Profit more than twice revenue (mark-to-market gains, a mis-tagged revenue line): margins
@@ -376,6 +397,10 @@ def build_rows(tickers: list[dict], annual: dict[str, dict[int, float]], prior: 
         base = lq.get("ttm_base", a)  # the newest closed fiscal year
         ttm = {k: base[k] + lq[f"{k}_delta"] if base.get(k) is not None and f"{k}_delta" in lq else None for k in QUARTERLY}
         ttm["net_income"] = _plausible_income(ttm["net_income"], ttm["revenue"], ttm["eps_diluted"], a.get("diluted_shares"), size)
+        # and follows when the year had a profit against a loss per share too (LYV's NCI accretion runs on).
+        # TTM EPS alone is too noisy to decide (summed and derived quarters, splits).
+        if (a.get("net_income") or 0) > 0 and (a.get("eps_diluted") or 0) < 0 and (ttm["net_income"] or 0) > 0:
+            ttm["net_income"] = _common_income(ttm["net_income"], ttm["eps_diluted"], a.get("diluted_shares"))
         if ttm["revenue"] is not None and ttm["revenue"] < (lq.get("revenue_q_max_ttm") or 0):
             odd = True  # twelve months can't be less than one of their quarters: tags mixed across periods
             ttm = dict.fromkeys(QUARTERLY)
@@ -385,14 +410,14 @@ def build_rows(tickers: list[dict], annual: dict[str, dict[int, float]], prior: 
             "symbol": t["ticker"], "name": t["name"], "cik": cik,
             "revenue": a.get("revenue"), "revenue_prev": p.get("revenue"), "revenue_unreliable": odd,
             "revenue_growth_pct": _growth(a.get("revenue"), p.get("revenue")),
-            "net_income": a.get("net_income"), "net_income_prev": p.get("net_income"), "eps_diluted": a.get("eps_diluted"),
-            "earnings_growth_pct": _growth(a.get("net_income"), p.get("net_income")),
+            "net_income": ni, "net_income_prev": p.get("net_income"), "eps_diluted": a.get("eps_diluted"),
+            "earnings_growth_pct": _growth(ni, p.get("net_income")),
             "gross_margin_pct": _pct(a.get("gross_profit"), a.get("revenue")),
             "operating_margin_pct": _pct(a.get("operating_income"), a.get("revenue")),
-            "net_margin_pct": _pct(a.get("net_income"), a.get("revenue")),
+            "net_margin_pct": _pct(ni, a.get("revenue")),
             "fcf": fcf, "fcf_margin_pct": _pct(fcf, a.get("revenue")),
-            "roe_pct": _pct(a.get("net_income"), i.get("equity")) if (i.get("equity") or 0) > 0 else None,
-            "roa_pct": _pct(a.get("net_income"), i.get("assets")),
+            "roe_pct": _pct(ni, i.get("equity")) if (i.get("equity") or 0) > 0 else None,
+            "roa_pct": _pct(ni, i.get("assets")),
             "debt_to_equity": _div(i.get("liabilities"), i.get("equity")) if (i.get("equity") or 0) > 0 else None,
             "current_ratio": _div(i.get("current_assets"), i.get("current_liabilities")),
             "equity": i.get("equity"), "cash": i.get("cash"),
