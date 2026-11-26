@@ -565,3 +565,68 @@ def test_ttm_anchors_on_a_fiscal_year_closed_after_the_calendar_year():
     # A next year that closes after the latest quarter is ignored
     later = sc.latest_quarters(Q_FRAMES, RECENT, 2025, {1: "2025-12-31"}, None, nxt, {1: "2026-12-31"})
     assert sc.build_rows(TICKERS[:1], ANNUAL, PRIOR, INSTANT, later, 2025)[0]["revenue_ttm"] == pytest.approx(1120)
+
+
+def _wait(cond, timeout=5.0):
+    import time
+    end = time.monotonic() + timeout
+    while not cond():
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.01)
+
+
+def test_startup_builds_the_universe_in_the_job_a_screen_reuses(make_argus, monkeypatch):
+    """B-027: the live hub starts the build at startup, in the background job (building + progress show),
+    and a screen run meanwhile waits on that build instead of starting a second one."""
+    import asyncio
+    import threading
+    import time
+
+    import argus.live as live_mod
+
+    a = make_argus()
+    gate, calls = threading.Event(), []
+
+    def build(progress=lambda _: None):
+        calls.append(1)
+        progress("SEC ticker map")
+        gate.wait(5)
+        now = time.time()
+        a.screener._mem = {"rows": _rows(), "fundamentals_at": "x", "prices_at": "x", "fiscal_year": 2025,
+                           "fundamentals_ts": now, "prices_ts": now}
+    monkeypatch.setattr(a.screener, "build", build)
+    monkeypatch.setattr(a, "warm_caches", lambda: {})
+    monkeypatch.setattr(live_mod, "WARM_START_DELAY_S", 3600)
+
+    async def startup():  # the warm loop's first moments: the build starts before the warm-up delay
+        task = asyncio.create_task(live_mod.LiveHub(a)._warm_loop())
+        while not calls:
+            await asyncio.sleep(0.01)
+        task.cancel()
+    asyncio.run(startup())
+    _wait(lambda: a.screener_progress is not None)
+    st = a.screener_status()
+    assert (st["built"], st["building"], st["progress"]) == (False, True, "SEC ticker map")
+
+    r = a.screen_stocks()
+    assert r["status"]["building"] and r["rows"] == []
+    a.warm_screener()  # the full warm-up later on doesn't start another either
+    gate.set()
+    _wait(lambda: not a.job_running("screener"))
+    assert calls == [1]
+    assert a.screener_status()["built"] and a.screen_stocks()["matches"] > 0
+
+
+def test_a_fresh_cached_universe_is_loaded_without_a_build(make_argus, monkeypatch):
+    import json
+    import time
+
+    a = make_argus()
+    now = time.time()
+    a.screener.path.parent.mkdir(parents=True, exist_ok=True)
+    a.screener.path.write_text(json.dumps({"rows": _rows(), "fundamentals_at": "x", "prices_at": "x",
+                                           "fiscal_year": 2025, "fundamentals_ts": now, "prices_ts": now}))
+    monkeypatch.setattr(a.screener, "build", lambda *_: pytest.fail("rebuilt a fresh universe"))
+    a.warm_screener()
+    assert not a.job_running("screener") and a.screener_status()["built"]
+    assert a.screener.largest(5) == ["AAA", "CCC"]
