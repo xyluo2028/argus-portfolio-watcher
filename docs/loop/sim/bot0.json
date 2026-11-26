@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-11-25T02:39:32.212207+00:00",
+ "created_at": "2026-11-26T02:41:19.185939+00:00",
  "tables": {
   "portfolio": [
    {
@@ -238,6 +238,18 @@
    },
    {
     "watchlist_id": 1,
+    "symbol": "PEP",
+    "note": "11-25 screen (cap>=20B, P/E TTM 6-20, rev q>=5%, op margin TTM>=15%): PEP defensive but estimates being cut and median target below price; RCL above 50d/200d, fwd P/E 15",
+    "added_at": "2026-11-26T02:15:40.524060+00:00"
+   },
+   {
+    "watchlist_id": 1,
+    "symbol": "RCL",
+    "note": "11-25 screen (cap>=20B, P/E TTM 6-20, rev q>=5%, op margin TTM>=15%): PEP defensive but estimates being cut and median target below price; RCL above 50d/200d, fwd P/E 15",
+    "added_at": "2026-11-26T02:15:40.526334+00:00"
+   },
+   {
+    "watchlist_id": 1,
     "symbol": "TMUS",
     "note": null,
     "added_at": "2026-11-17T02:17:51.574578+00:00"
@@ -365,6 +377,17 @@
     "active": true,
     "created_by": "ui",
     "created_at": "2026-11-25T02:16:15.289518+00:00"
+   },
+   {
+    "id": 11,
+    "account_id": 1,
+    "symbol": "PEP",
+    "kind": "price_below",
+    "threshold": 135.0,
+    "note": "PEP back to its 50d (~134.5): re-look as a defensive starter if estimate cuts stop",
+    "active": true,
+    "created_by": "api",
+    "created_at": "2026-11-26T02:15:40.538199+00:00"
    }
   ],
   "alert_event": [
@@ -545,6 +568,18 @@
     "created_by": "ui",
     "created_at": "2026-11-25T02:16:08.205119+00:00",
     "updated_at": "2026-11-25T02:16:08.205123+00:00"
+   },
+   {
+    "id": 15,
+    "account_id": 1,
+    "symbol": "NVDA",
+    "kind": "note",
+    "text": "Hold, 11-25 round. NVDA traded down to 141.17 intraday (below my 145 exit) but closed 149.30 (-3.9%), so the close-based exit (note 13) did not trigger; the add condition (hold above 156.93 through PCE) failed, so no add. Governance risk is escalating per Research news: S&P considering a credit downgrade on key-man/governance risk, Congress chip crackdown headlines. Keep the 145 close exit; if it closes below 145 at the next session, sell all. Mid 145.77 is 2.4% below the close, so selling today would also have meant selling at the low end of a reversal day.",
+    "review_on": "2026-12-02",
+    "archived": false,
+    "created_by": "api",
+    "created_at": "2026-11-26T02:15:40.493092+00:00",
+    "updated_at": "2026-11-26T02:15:40.493096+00:00"
    }
   ],
   "peer_list": [],
@@ -603,6 +638,24 @@
     "sector": null,
     "industry": null,
     "updated_at": "2026-11-16T02:14:45.482079+00:00"
+   },
+   {
+    "symbol": "PEP",
+    "name": null,
+    "exchange": null,
+    "type": null,
+    "sector": null,
+    "industry": null,
+    "updated_at": "2026-11-26T02:15:40.525695+00:00"
+   },
+   {
+    "symbol": "RCL",
+    "name": null,
+    "exchange": null,
+    "type": null,
+    "sector": null,
+    "industry": null,
+    "updated_at": "2026-11-26T02:15:40.526875+00:00"
    },
    {
     "symbol": "SPY",

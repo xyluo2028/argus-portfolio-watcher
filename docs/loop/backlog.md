@@ -231,7 +231,10 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r004: still unbuilt ~3 min after start; first screen returned 0 matches without a "building" message (multibagger r004 #6)
 - r010: `GET /api/screener` returned `built:false, building:false, progress:null` ~3 min after restart during the startup build; `_warm_screener` builds outside the background job, so a screen run then starts a second build (multibagger r010 #3)
 - r024: universe still unbuilt at the start of the trader's round; breadth unavailable until it ran a screen (trader r024 #5)
-- status: open
+- r025: at 02:13 UTC `/api/screener` returned `built: false, building: false`; breadth missing and fear & greed used 5 of 7 parts until the trader's first screen (trader r025 #4)
+- acceptance (r025): after server start the universe build begins by itself in the background job (no screen needed); `GET /api/screener` reports `building: true` with progress while it runs, and a screen run during that build doesn't start a second one; once built, market-context breadth has no error; regression test that startup schedules the build and a concurrent screen request reuses it
+- note (r025): `warm_caches` built the universe inline as its last step, after a 60 s delay and the slow warm-up steps, outside the single-flight screener job. Now `warm_screener` loads a fresh cached universe or starts the screener job immediately at startup (and first after each close); a screen during the build reuses it. Cold start: `building:true` within 5 s, built with 5342 companies, market-context `errors:{}` with no screen
+- status: done (r025, ac7276c)
 
 ### B-028 Compare: PEG mostly empty (no fallback to peg_ttm); no growth/margin defaults
 - kind: ux · severity: low
@@ -457,6 +460,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r019: "Nvidia says it won't bring back Jensen Huang" scored positive; NVDA tone 11 positive / 0 negative on the day the founder-CEO's exit was confirmed (trader r019 #8)
 - r020: 8 of the latest 15 `/api/research/NVDA` news items are about other companies (Alphabet, Sandisk, Natera, Coupang…) and count toward its tone (trader r020 #6)
 - r023: `/api/research/META` 11 of 35 items mention Meta (Clariant/Ashland, NiobiumX, Snap, Amazon stories); NVDA 18 of 35; all count toward news_tone (rounds/023/trader.md #4)
+- r025: NVDA's three brief headlines are about the Dow, Vertex and CleanSpark; ~5 of the top 15 Research news items are about Nvidia (trader r025 #5)
 - status: open
 
 ### B-060 Screener rows have no sector or industry; no sector filter
@@ -1171,8 +1175,9 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-170 No alert for a close below the 50-day or 200-day moving average
 - kind: feature · severity: low
-- reported by: trader r017
+- reported by: trader r017, trader r025
 - evidence: two of the trader's exit rules are MA breaks; alerts only take price/percent conditions (rounds/017/trader.md #6)
+- r025: no "close below" alert at all: NVDA's intraday low 141.17 broke the 145 `price_below` level but the alert didn't fire and nothing shows whether or when it was checked; the trader's exits are close-based (rounds/025/trader.md #2)
 - status: open
 
 ### B-171 Market context's top-level date is Sunday 11-15 while its data is from Friday 11-13
@@ -1390,6 +1395,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - kind: feature · severity: medium
 - reported by: trader r024
 - evidence: GOOGL Q2 net income $112B on $120B revenue (non-operating gain); forward EPS below TTM EPS; P/E 14.6 shown as the cheapest in its history (rounds/024/trader.md #3)
+- r025: BYND net margin 124% / net income TTM +$314M on $253M revenue from a $548.7M gain on debt restructuring (`GainsLossesOnRestructuringOfDebt`) while diluted EPS is negative (programmer r025)
 - status: open
 
 ### B-197 The provisional last-session history bar has `v: null` hours after the close
@@ -1405,6 +1411,40 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - acceptance: alerts (and other records with a source/created_by field) created through an API-key-authenticated request are recorded as `api` (or the CLI/MCP source when that client sets it), not `ui`; requests from the web UI still record `ui`; a test covers an API-key-created alert
 - note (r024): `actor(request)` in the API returns `api` for a Bearer header, `ui` for the sign-in cookie; 16 write routes (alerts, notes, transactions' `source`, watchlists, portfolios, targets, peers, valuation) use it; MCP keeps `mcp`, CLI `cli`. Not done: the UI labels only `mcp` as "Agent", so `api` alerts show "You" and Transactions shows the raw word "api"; future sim.py trades will carry source `api`
 - status: done (r024, bb7be82)
+
+### B-199 BYND reverse split mixes EPS bases: EPS TTM +68.26, P/E 0.065, net margin 124% for a loss-maker
+- kind: bug · severity: high
+- reported by: trader r025
+- evidence: SEC quarterly diluted EPS −37.96, 72.70 (derived as annual − YTD across the split), −0.06, −0.06, −4.32; implied shares 2.6M / 5.6M / 475M / 475M / 19M; `/api/fundamentals` EPS TTM 68.26, P/E TTM 0.065; stock page P/E 0.1 and net margin 124.1%; screener EPS TTM +32.91 against net income TTM −$288M (rounds/025/trader.md #1)
+- acceptance: per-share figures are put on one share basis (the latest) before quarters are derived or summed, using the split ratio (from the split history or the implied share-count jump); a derived quarter isn't built by subtracting EPS from different bases; when the bases can't be reconciled, EPS TTM and P/E are null rather than wrong; BYND EPS TTM is negative with no P/E and no positive net margin; regression test with a reverse split between quarters
+- note (r025): diluted EPS now goes to the newest filing's share basis before quarters are derived or summed; derived fiscal Q4 is share-weighted; `eps_split_adjusted` lists applied splits. BYND EPS TTM +68.26 → −16.80, P/E null. Net margin 124% stays: it's a real $548.7M debt-restructuring gain in Q4 2025 (one-off, see B-196). Screener EPS TTM (+32.91) not changed: B-202. SOW GOOD and BRC EPS TTM flipped to negative
+- status: done (r025, 549f7f7)
+
+### B-200 Screener rows still mix net income and EPS signs (LYV net income $496M, ROE 108.6% with FY EPS −0.24)
+- kind: bug · severity: medium
+- reported by: trader r025
+- evidence: LYV net income +$496M, ROE 108.6%, FY diluted EPS −0.24; COHR +$49.4M with EPS −0.52; BILL +$23.8M with EPS −0.07; the rows still pass margin and ROE screens (rounds/025/trader.md #3; follows B-195, which only removed the P/E)
+- acceptance: when a screener row's full-year net income and full-year diluted EPS have opposite signs, net income is taken from a source consistent with EPS (the attributable-to-common figure or EPS × diluted shares) or set to null, and margin/ROE built from it follow; LYV, COHR and BILL no longer show positive net income or pass a positive-ROE/net-margin filter; regression test
+- note (r025): a FY profit against a loss per share becomes EPS × diluted shares (common shareholders' loss: NCI accretion, preferred dividends, convertible adjustments); without shares, or a loss against a profit per share, it's null; margin/ROE/ROA/growth follow; TTM follows only when the year was corrected. LYV +$496M → −$55.6M (ROE 108.6% → −12.2%), COHR +$49.4M → −$80.5M, BILL +$23.8M → −$7.3M; 77 rows changed; FY sign mismatches 63 → 0. 177 rows still have TTM net income and TTM EPS of opposite signs (TTM EPS unreliable there: KOPN, ALIT 72.96, SI 212.41): B-203
+- status: done (r025, cae6c2d)
+
+### B-201 An unknown URL renders a blank page (`/stock/BYND`)
+- kind: ux · severity: low
+- reported by: trader r025
+- evidence: `/stock/BYND` shows an empty body with no not-found message; the stock route is `/t/:symbol` (rounds/025/trader.md #6)
+- status: open
+
+### B-202 Screener EPS TTM mixes share bases across a reverse split (BYND +32.91)
+- kind: bug · severity: medium
+- reported by: trader r025, programmer r025
+- evidence: screener `eps_diluted_ttm` for BYND +32.91 is built from SEC frames that mix pre- and post-split EPS (1-for-30); the stock page is fixed by B-199 (−16.80) (rounds/025/trader.md #1)
+- status: open
+
+### B-203 Screener TTM net income and TTM EPS disagree in sign on 177 rows; TTM EPS looks unreliable (ALIT 72.96, SI 212.41)
+- kind: bug · severity: medium
+- reported by: programmer r025
+- evidence: after B-200, 177 screener rows have TTM net income and TTM diluted EPS of opposite signs; TTM EPS values like KOPN ≈ 0, ALIT 72.96, SI 212.41 suggest mixed bases or units (possibly related to B-202)
+- status: open
 
 ## Done
 ### B-134 When Yahoo's daily bar for the last completed session is missing, performance and earnings reactions use the previous close
