@@ -893,6 +893,7 @@ class Argus:
         held = sorted(self.held_positions())
         report: dict[str, object] = {"symbols": len(held)}
         steps = {
+            "screener": self.warm_screener,  # first: it only starts the background job
             "fundamentals": lambda: self.portfolio_fundamentals(ALL, wait=True),
             "dividends": lambda: self.dividend_histories(held),
             "earnings": lambda: self.earnings_overview(ALL),
@@ -900,7 +901,6 @@ class Argus:
             "history": self._warm_history,
             "risk": lambda: self.risk(ALL),  # long history for stress windows, and the factor data
             "market_context": self.market_context,
-            "screener": self._warm_screener,
         }
         for name, step in steps.items():
             try:
@@ -913,12 +913,16 @@ class Argus:
         log.info("caches warmed: %s", report)
         return report
 
-    def _warm_screener(self) -> None:
+    def warm_screener(self) -> None:
+        """Load the cached universe, or (re)build it in the same single-flight background job a screen
+        run uses: `building` and `progress` show while it runs and a screen meanwhile doesn't start a
+        second build (B-027). Building inline at the end of the warm-up left breadth and the screener
+        empty, and the status blank, for the whole warm-up."""
         st = self.screener.status()
         if not st["built"] or st["stale"]:
-            self.screener.build()
+            self._screener_job()
         elif st["prices_stale"]:
-            self.screener.refresh_prices()
+            self._screener_job(prices_only=True)
 
     def _warm_history(self) -> None:
         txns = self.portfolios.active_transactions(ALL)

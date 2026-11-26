@@ -191,6 +191,10 @@ class LiveHub:
 
     async def _warm_loop(self) -> None:
         """Warm the caches once at startup, then once after each session closes."""
+        try:  # the screener universe at once: it builds in its own background job (B-027)
+            await asyncio.to_thread(access.as_(access.SYSTEM, self.argus.warm_screener))
+        except Exception:  # noqa: BLE001
+            log.exception("screener warm-up failed")
         await asyncio.sleep(WARM_START_DELAY_S)
         while True:
             try:
