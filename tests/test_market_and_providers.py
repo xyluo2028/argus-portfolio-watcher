@@ -252,6 +252,61 @@ def test_sec_derives_fiscal_q4_eps():
     assert "2025-09-30" not in {p["period_end"] for p in build_financials(facts)["periods"]}
 
 
+def _split_facts(q2_comparative=True, slip=False):
+    """B-199: a 1-for-10 reverse split between Q2 and Q3 2026. The Q3 2026 10-Q restates its comparatives
+    on the new share count; the 10-K and the earlier 10-Qs stay on the old one."""
+    eps, shares, ni = [], [], []
+
+    def filing(accn, filed, form="10-Q", *periods):
+        for start, end, e, s in periods:
+            eps.append(_fact(start, end, e, form, filed) | {"accn": accn})
+            shares.append(_fact(start, end, s, form, filed) | {"accn": accn})
+            ni.append(_fact(start, end, e * s, form, filed) | {"accn": accn})
+    m = 1_000_000
+    filing("q1-25", "2025-05-01", "10-Q", ("2025-01-01", "2025-03-31", -1.0, 100 * m))
+    filing("q2-25", "2025-08-01", "10-Q", ("2025-04-01", "2025-06-30", -1.0, 100 * m),
+           ("2025-01-01", "2025-06-30", -2.0, 100 * m))
+    filing("q3-25", "2025-11-01", "10-Q", ("2025-07-01", "2025-09-30", -1.0, 100 * m),
+           ("2025-01-01", "2025-09-30", -3.0, 100 * m))
+    # A sixfold share issue in Q4: the plain difference of the year's and 9 months' EPS would be wrong.
+    filing("fy-25", "2026-02-15", "10-K", ("2025-01-01", "2025-12-31", -1.68, 250 * m))
+    filing("q1-26", "2026-05-01", "10-Q", ("2026-01-01", "2026-03-31", -0.2, 600 * m),
+           ("2025-01-01", "2025-03-31", -1.0, 100_000 if slip else 100 * m))  # shares in thousands: a slip
+    filing("q2-26", "2026-08-01", "10-Q", ("2026-04-01", "2026-06-30", -0.2, 600 * m),
+           *([("2025-04-01", "2025-06-30", -1.0, 100 * m)] if q2_comparative else []))
+    filing("q3-26", "2026-11-01", "10-Q", ("2026-07-01", "2026-09-30", -2.0, 60 * m),
+           ("2025-07-01", "2025-09-30", -10.0, 10 * m), ("2025-01-01", "2025-09-30", -30.0, 10 * m))
+    return {"facts": {"us-gaap": {"EarningsPerShareDiluted": {"units": {"USD/shares": eps}},
+                                  "WeightedAverageNumberOfDilutedSharesOutstanding": {"units": {"shares": shares}},
+                                  "NetIncomeLoss": {"units": {"USD": ni}}}}}
+
+
+def test_sec_eps_put_on_one_share_basis_across_a_reverse_split():
+    from argus.providers.sec_edgar import ttm_figures
+    fin = build_financials(_split_facts())
+    q = {p["period_end"]: p for p in fin["periods"]}
+    # Before: Q4 2025 = -1.68 (old basis) - (-30.00) (new) = +28.32, and EPS TTM +25.92 for a loss-maker.
+    # Now every figure is on the Q3 2026 basis (x10 for the older filings), and Q4 is weighted by shares:
+    # (-16.8 x 25M - -30 x 10M) / Q4's 69M or so shares.
+    assert q["2025-12-31"]["eps_diluted"] == pytest.approx(-1.73, abs=0.01)
+    assert q["2025-12-31"]["eps_diluted_derived"] == "annual_less_ytd"
+    assert [q[e]["eps_diluted"] for e in ("2026-09-30", "2026-06-30", "2026-03-31", "2025-09-30", "2025-03-31")] \
+        == [-2.0, -2.0, -2.0, -10.0, -10.0]
+    assert fin["eps_split_adjusted"] == [{"filed": "2026-11-01", "shares_ratio": 0.1, "eps_factor": 10.0}]
+    assert ttm_figures(fin)["eps_ttm"] == pytest.approx(-7.73, abs=0.01)
+    assert build_financials(_split_facts(), "annual")["periods"][0]["eps_diluted"] == -16.8
+
+    # A share count restated 1000-fold with its EPS unchanged is a unit slip, not a split:
+    slipped = build_financials(_split_facts(slip=True))
+    assert [p.get("eps_diluted") for p in slipped["periods"]] == [p.get("eps_diluted") for p in fin["periods"]]
+
+    # A filing that repeats no earlier period, with the split somewhere around it, can't be placed:
+    # its EPS goes, and with it EPS TTM, rather than being summed on the wrong basis.
+    lost = build_financials(_split_facts(q2_comparative=False))
+    assert "eps_diluted" not in {p["period_end"]: p for p in lost["periods"]}["2026-06-30"]
+    assert "eps_ttm" not in ttm_figures(lost)
+
+
 def _cash_flow_facts(ocf_ytd, capex_ytd):
     """Calendar-2025 10-Q YTD cash flow plus the 10-K year; Q4 is derived by differencing."""
     ends = ("2025-03-31", "2025-06-30", "2025-09-30", "2025-12-31")
