@@ -17,6 +17,7 @@ import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import date
+from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
 
@@ -71,6 +72,10 @@ CONCEPTS: tuple[Concept, ...] = (
 
 # Weighted diluted share count, for a fiscal Q4 the filer tags as a 3-month period.
 DILUTED_SHARES_TAGS = ("WeightedAverageNumberOfDilutedSharesOutstanding", "AdjustedWeightedAverageShares")
+BASIC_SHARES_TAGS = ("WeightedAverageNumberOfSharesOutstandingBasic",)
+# The same period's weighted share count restated by more than this between two filings is a stock split
+# (a 5-for-4 is 1.25); restatements for other reasons move it by a few percent at most.
+SPLIT_MIN_RATIO = 1.2
 
 ANNUAL_FORMS = {"10-K", "10-K/A", "20-F", "20-F/A", "40-F", "40-F/A"}
 # Financial reports. The same fact also turns up in proxy statements (DEF 14A), 8-Ks and registration
@@ -288,8 +293,11 @@ def build_financials(facts: dict, period: str = "quarterly", limit: int = 8, tod
     by_end: dict[date, dict] = {}
     units: dict[str, str] = {}
     withheld: dict[str, set[date]] = {}
+    basis = share_basis(facts)
     for concept in CONCEPTS:
         rows, unit = _pick_series(facts, concept)
+        if concept.field == "eps_diluted":
+            rows = _rebase(rows, basis, per_share=True)
         values = series_for(rows, period, concept.additive, concept.positive,
                             withheld.setdefault(concept.field, set()))
         if concept.fallback:
@@ -308,7 +316,7 @@ def build_financials(facts: dict, period: str = "quarterly", limit: int = 8, tod
             if end in by_end and field not in by_end[end]:
                 by_end[end].setdefault("withheld", []).append(field)
     if period == "quarterly":
-        _derive_q4_eps(facts, by_end, units)
+        _derive_q4_eps(facts, by_end, units, basis)
     periods = [by_end[e] for e in sorted(by_end, reverse=True)[:limit]]
     for p in periods:
         if p.get("operating_cash_flow") is not None and p.get("capex") is not None:
@@ -318,23 +326,117 @@ def build_financials(facts: dict, period: str = "quarterly", limit: int = 8, tod
                            ("net_income", "net_margin_pct")):
                 if p.get(f) is not None:
                     p[out] = p[f] / p["revenue"] * 100
+    splits = [{"filed": f, "shares_ratio": round(r, 4), "eps_factor": round(1 / r, 4)} for f, r in basis["splits"]]
     return {"company": facts.get("entityName"), "period": period, "units": units, "periods": periods,
+            **({"eps_split_adjusted": splits} if splits else {}),
             **freshness(periods[0]["period_end"] if periods else None, period, today)}
 
 
-def _derive_q4_eps(facts: dict, by_end: dict[date, dict], units: dict[str, str]) -> None:
-    """Fill diluted EPS for fiscal-Q4 quarters the 10-K reports only as a full year. Q4 net income over
-    a tagged 3-month diluted share count is closest to what the company would report; otherwise the
-    full year less the 9-month year-to-date figure (same filing basis, so a share split or IPO earlier
-    in the year doesn't skew it), else less the three reported quarters. Either is off by a cent or so
-    when the share count moves. `eps_diluted_derived` names the method; reported values stay as filed."""
+def _filing(r: dict) -> str:
+    return r.get("accn") or r.get("filed", "")
+
+
+def share_basis(facts: dict) -> dict:
+    """Each filing's share basis relative to the newest filing's, from the weighted share counts it
+    restates: a report repeats prior periods beside the new one, and after a split it repeats them on the
+    new share count. {"eps": {filing: factor}} turns a per-share figure filed there into today's shares
+    (x30 after a 1-for-30 reverse split), {"shares": {...}} a share count; "splits": [(filed, ratio)]
+    (ratio: new shares per old share). A share count restated without an EPS for a shared period moving
+    too is a unit slip (shares tagged in thousands), not a split. A filing that repeats no earlier
+    period has no evidence of its own: it takes the basis of the filing before it, unless a split falls
+    between that one and the next filing with evidence, when it can't be placed and lands in "unknown"
+    (its per-share figures go)."""
+    rows = []
+    for tags in (DILUTED_SHARES_TAGS, BASIC_SHARES_TAGS):
+        rows += _pick_series(facts, Concept("shares", tags, additive=False))[0]
+    eps_rows, _ = _pick_series(facts, next(c for c in CONCEPTS if c.field == "eps_diluted"))
+    filed: dict[str, str] = {}
+    counts: dict[str, dict[tuple, float]] = {}
+    eps: dict[str, dict[tuple, float]] = {}
+    for r in (*rows, *eps_rows):
+        if r.get("form", "") not in REPORT_FORMS:
+            continue
+        filed[_filing(r)] = max(filed.get(_filing(r), ""), r.get("filed", ""))
+    for src, into in ((rows, counts), (eps_rows, eps)):
+        for r in src:
+            if _filing(r) in filed and "start" in r and r["val"]:
+                into.setdefault(_filing(r), {})[(r["start"], r["end"])] = float(r["val"])
+    order = sorted(filed, key=lambda f: (filed[f], f))
+    level: dict[str, float] = {}
+    known: set[str] = set()
+    splits: list[tuple[str, float]] = []
+    for i, f in enumerate(order):
+        mine = counts.get(f, {})
+        # The newest earlier filing sharing a period, one with evidence of its own if there is one.
+        older = [g for g in reversed(order[:i]) if mine.keys() & counts.get(g, {}).keys()]
+        g = next((g for g in older if g in known), older[0] if older else None)
+        if g is None:
+            level[f] = level[order[i - 1]] if i else 1.0
+            if not i:
+                known.add(f)
+            continue
+        ratios = sorted(mine[k] / counts[g][k] for k in mine.keys() & counts[g].keys())
+        ratio = ratios[len(ratios) // 2]
+        # The largest EPS both filings report for one period, the least blurred by rounding to the cent.
+        both = sorted((min(abs(a), abs(b)), a / b) for k in eps.get(f, {}).keys() & eps.get(g, {}).keys()
+                      if (a := eps[f][k]) * (b := eps[g][k]) > 0)
+        if _same(ratio, 1.0) or not both or _same(both[-1][1], 1.0):
+            ratio = 1.0
+        elif abs((nice := float(Fraction(ratio).limit_denominator(100))) / ratio - 1) < 0.01:
+            ratio = nice  # weighted counts are rounded: 2,555,696 / 76,670,868 is a 1-for-30
+        level[f] = level[g] * ratio
+        known.add(f)
+        if not _same(level[f], level[order[i - 1]]):
+            splits.append((filed[f], level[f] / level[order[i - 1]]))
+    latest = level[order[-1]] if order else 1.0
+    unknown = set()
+    for i, f in enumerate(order):
+        if f in known:
+            continue
+        before = next((level[g] for g in reversed(order[:i]) if g in known), None)
+        after = next((level[g] for g in order[i + 1:] if g in known), None)
+        if before is not None and after is not None and not _same(before, after):
+            unknown.add(f)
+    return {"eps": {f: level[f] / latest for f in order}, "shares": {f: latest / level[f] for f in order},
+            "unknown": unknown, "splits": splits}
+
+
+def _same(a: float, b: float) -> bool:
+    return 1 / SPLIT_MIN_RATIO < a / b < SPLIT_MIN_RATIO
+
+
+def _rebase(rows: list[dict], basis: dict, per_share: bool) -> list[dict]:
+    """Rows restated on the newest filing's share basis (see share_basis); a filing whose basis can't be
+    placed drops out, so its figures can't be mixed with another basis."""
+    factors = basis["eps" if per_share else "shares"]
+    out = []
+    for r in rows:
+        f = _filing(r)
+        if f in basis["unknown"]:
+            continue
+        k = factors.get(f, 1.0)
+        out.append(r if k == 1.0 else {**r, "val": round(float(r["val"]) * k, 4)})
+    return out
+
+
+def _derive_q4_eps(facts: dict, by_end: dict[date, dict], units: dict[str, str], basis: dict | None = None) -> None:
+    """Fill diluted EPS for fiscal-Q4 quarters the 10-K reports only as a full year, every figure first
+    put on the newest filing's share basis (see share_basis). Q4 net income over a tagged 3-month diluted
+    share count is closest to what the company would report; otherwise the full year less the 9-month
+    year to date, each weighted by its diluted share count when both are tagged (BYND's share count went
+    up sixfold in Q4 2025: the plain difference of the two EPS turned a Q4 loss into a profit), else
+    less the three reported quarters. A Q4 share count the weighting puts at or below zero can't be
+    reconciled, and the quarter is left without EPS. `eps_diluted_derived` names the method."""
+    basis = basis or share_basis(facts)
     eps_rows, eps_unit = _pick_series(facts, next(c for c in CONCEPTS if c.field == "eps_diluted"))
+    eps_rows = _rebase(eps_rows, basis, per_share=True)
     if not eps_rows:
         return
     durations = _duration_rows(eps_rows)
     quarters = sorted((s, e, v) for (s, e), (v, _) in durations.items() if _is_quarter((e - s).days))
     share_rows, _ = _pick_series(facts, Concept("diluted_shares", DILUTED_SHARES_TAGS, additive=False))
-    q4_shares = {e: v for (s, e), (v, _) in _duration_rows(share_rows).items() if _is_quarter((e - s).days)}
+    shares = {k: v for k, (v, _) in _duration_rows(_rebase(share_rows, basis, per_share=False)).items()}
+    q4_shares = {e: v for (s, e), v in shares.items() if _is_quarter((e - s).days)}
     per_share_ok = units.get("net_income") is not None and eps_unit == f"{units['net_income']}/shares"
     for (start, end), (year_eps, form) in durations.items():
         p = by_end.get(end)
@@ -343,9 +445,19 @@ def _derive_q4_eps(facts: dict, by_end: dict[date, dict], units: dict[str, str])
             continue
         if per_share_ok and p.get("net_income") is not None and q4_shares.get(end):
             eps, method = p["net_income"] / q4_shares[end], "net_income_per_share"
-        elif ytd := next((v for (s, e), (v, _) in durations.items()
+        elif ytd := next(((e, v) for (s, e), (v, _) in durations.items()
                           if s == start and e < end and _is_quarter((end - e).days)), None):
-            eps, method = year_eps - ytd, "annual_less_ytd"
+            ytd_end, ytd_eps = ytd
+            ys, ts = shares.get((start, end)), shares.get((start, ytd_end))
+            if ys and ts:
+                days, ytd_days = (end - start).days, (ytd_end - start).days
+                q4 = (ys * days - ts * ytd_days) / (days - ytd_days)
+                if q4 <= 0:
+                    continue
+                eps = (year_eps * ys - ytd_eps * ts) / q4
+            else:
+                eps = year_eps - ytd_eps
+            method = "annual_less_ytd"
         else:
             # Q1-Q3 back to back from the fiscal year's start, leaving one quarter before its end.
             chain, edge = [], start
