@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -28,6 +29,7 @@ from argus.providers.base import ProviderError
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 FRAMES_MAX_AGE_S = 7 * 24 * 3600
 FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
+CONCEPT_URL = "https://data.sec.gov/api/xbrl/companyconcept/CIK{cik:010d}/us-gaap/{tag}.json"
 TICKERS_MAX_AGE_S = 7 * 24 * 3600
 FACTS_MAX_AGE_S = 24 * 3600
 FUND_TICKERS_URL = "https://www.sec.gov/files/company_tickers_mf.json"
@@ -39,6 +41,8 @@ NPORT_KEEP = 500  # holdings kept per fund (by weight); the rest only count towa
 # filing by months (KO's and NEE's Q2 2026 10-Qs were filed in July and still missing in October).
 STALE_QUARTER_DAYS = 135
 STALE_YEAR_DAYS = 365 + 100
+# SEC allows 10 requests a second; the screener's share-basis checks make hundreds in a row.
+MIN_REQUEST_INTERVAL_S = 0.12
 
 
 @dataclass(frozen=True)
@@ -81,6 +85,7 @@ BASIC_SHARES_TAGS = ("WeightedAverageNumberOfSharesOutstandingBasic",)
 # The same period's weighted share count restated by more than this between two filings is a stock split
 # (a 5-for-4 is 1.25); restatements for other reasons move it by a few percent at most.
 SPLIT_MIN_RATIO = 1.2
+SHARE_BASIS_VERSION = 1  # bump when share_basis changes, so cached bases are worked out again
 
 ANNUAL_FORMS = {"10-K", "10-K/A", "20-F", "20-F/A", "40-F", "40-F/A"}
 # Financial reports. The same fact also turns up in proxy statements (DEF 14A), 8-Ks and registration
@@ -95,13 +100,23 @@ class SecEdgarProvider:
         self._ua = user_agent
         self._cache_dir = cache_dir
         self._client = client or httpx.Client(timeout=20.0)
+        self._pace = threading.Lock()
+        self._last_request = 0.0
 
-    def _fetch_json(self, url: str, cache_name: str, max_age: int) -> dict:
-        cache = self._cache_dir / "sec" / cache_name if self._cache_dir else None
+    def _wait_turn(self) -> None:
+        with self._pace:
+            wait = self._last_request + MIN_REQUEST_INTERVAL_S - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            self._last_request = time.monotonic()
+
+    def _fetch_json(self, url: str, cache_name: str | None, max_age: int) -> dict:
+        cache = self._cache_dir / "sec" / cache_name if self._cache_dir and cache_name else None
         if cache and cache.exists() and time.time() - cache.stat().st_mtime < max_age:
             return json.loads(cache.read_text())
         if not self._ua:
             raise ProviderError("SEC EDGAR needs SEC_USER_AGENT in .env, e.g. 'argus you@example.com'.")
+        self._wait_turn()
         try:
             r = self._client.get(url, headers={"User-Agent": self._ua, "Accept-Encoding": "gzip"})
         except httpx.HTTPError as e:
@@ -119,6 +134,7 @@ class SecEdgarProvider:
     def _fetch_text(self, url: str, params: dict | None = None) -> str:
         if not self._ua:
             raise ProviderError("SEC EDGAR needs SEC_USER_AGENT in .env, e.g. 'argus you@example.com'.")
+        self._wait_turn()
         try:
             r = self._client.get(url, params=params, timeout=60.0,
                                  headers={"User-Agent": self._ua, "Accept-Encoding": "gzip"})
@@ -192,6 +208,29 @@ class SecEdgarProvider:
             raise
         return {int(r["cik"]): {"val": r["val"], "end": r.get("end"), "start": r.get("start"), "accn": r.get("accn")}
                 for r in data.get("data", [])}
+
+    def share_basis_for(self, cik: int, filings: set[str]) -> dict:
+        """share_basis for one company from its diluted EPS and weighted diluted share counts alone (two
+        small companyconcept requests instead of the whole companyfacts), as {"eps": {accn: factor},
+        "unknown": [accn]}. Cached for a week, unless a filing in `filings` is newer than the cache."""
+        cache = self._cache_dir / "sec" / "basis" / f"CIK{cik:010d}.json" if self._cache_dir else None
+        if cache and cache.exists() and time.time() - cache.stat().st_mtime < FRAMES_MAX_AGE_S:
+            got = json.loads(cache.read_text())
+            if got.get("v") == SHARE_BASIS_VERSION and filings <= got["eps"].keys() | set(got["unknown"]):
+                return got
+        tags = {}
+        for tag in ("EarningsPerShareDiluted", DILUTED_SHARES_TAGS[0]):
+            try:
+                tags[tag] = self._fetch_json(CONCEPT_URL.format(cik=cik, tag=tag), None, 0)
+            except ProviderError as e:
+                if "no XBRL" not in str(e):  # 404: the company never tagged it
+                    raise
+        basis = share_basis({"facts": {"us-gaap": tags}})
+        got = {"v": SHARE_BASIS_VERSION, "eps": basis["eps"], "unknown": sorted(basis["unknown"])}
+        if cache:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_text(json.dumps(got))
+        return got
 
     def get_financials(self, symbol: str, period: str = "quarterly", limit: int = 8) -> dict:
         cik = self.cik_for(symbol)
@@ -415,7 +454,23 @@ def share_basis(facts: dict) -> dict:
             ratio = nice  # weighted counts are rounded: 2,555,696 / 76,670,868 is a 1-for-30
         level[f] = level[g] * ratio
         known.add(f)
-        if not _same(level[f], level[order[i - 1]]):
+    # Filings on another basis than the filings either side of them, which agree, are an artifact, not a
+    # split and its reversal (B-202: CRC's 10-K and the 10-Q after it "confirmed" a 1e-6 split every
+    # year, undone by the next 10-Q; UPXI's and LSBK's 10-Qs likewise).
+    runs: list[list[str]] = []
+    for f in (f for f in order if f in known):
+        if runs and _same(level[f], level[runs[-1][0]]):
+            runs[-1].append(f)
+        else:
+            runs.append([f])
+    for before, run, after in zip(runs, runs[1:], runs[2:], strict=False):
+        if _same(level[before[0]], level[after[0]]):
+            for f in run:
+                level[f] = level[before[0]]
+    for i, f in enumerate(order):
+        if i and f not in known:
+            level[f] = level[order[i - 1]]
+        elif i and not _same(level[f], level[order[i - 1]]):
             splits.append((filed[f], level[f] / level[order[i - 1]]))
     latest = level[order[-1]] if order else 1.0
     unknown = set()

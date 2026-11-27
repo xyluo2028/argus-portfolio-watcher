@@ -369,7 +369,7 @@ def test_ttm_income_on_one_basis_and_no_pe_on_a_ttm_loss_per_share(tmp_path):
     row = svc.load()["rows"][0]
     # Every quarter consolidated, like the year (was 12.968: three quarters each year less their NCI)
     assert row["net_income_ttm"] == pytest.approx(1.508) and row["ttm_through"] == "Q3 2026"
-    assert row["eps_diluted_ttm"] == pytest.approx(-0.01) and row["pe_ttm"] is None
+    assert row["eps_diluted_ttm"] == pytest.approx(-0.01, abs=0.001) and row["pe_ttm"] is None  # share-weighted
     assert row["net_income"] == pytest.approx(72.98) and row["pe"] == pytest.approx(4000 / 72.98)
 
 
@@ -630,3 +630,98 @@ def test_a_fresh_cached_universe_is_loaded_without_a_build(make_argus, monkeypat
     a.warm_screener()
     assert not a.job_running("screener") and a.screener_status()["built"]
     assert a.screener.largest(5) == ["AAA", "CCC"]
+
+
+# BYND-like (B-202): a 1-for-30 reverse split restated only in the Q3 2026 10-Q. SEC frames serve each
+# period's latest-filed fact, so the year and Q1/Q2 2026 (and Q1/Q2 2025, restated in them) stay on the
+# old share count while Q3 2025 and Q3 2026 are on the new one. {period: (EPS, diluted shares, filing)}.
+SPLIT_FRAMES = {"CY2025": (-1.83, 180_919_958, "fy-25"), "CY2024": (-2.43, 66_004_815, "fy-25"),
+                "CY2025Q1": (-0.80, 76_194_916, "q1-26"), "CY2025Q2": (-0.42, 76_491_594, "q2-26"),
+                "CY2025Q3": (-37.96, 2_555_696, "q3-26"), "CY2026Q1": (-0.06, 455_272_616, "q1-26"),
+                "CY2026Q2": (-0.06, 591_868_891, "q2-26"), "CY2026Q3": (-4.32, 19_152_391, "q3-26")}
+# Each filing's facts as SEC's companyconcept serves them: (start, end, EPS, shares). Every filing repeats
+# a period an earlier one reported, which is how share_basis places it.
+SPLIT_FILINGS = {
+    ("fy-24", "10-K", "2025-02-26"): [("2024-01-01", "2024-12-31", -2.43, 66_004_815)],
+    ("q1-25", "10-Q", "2025-05-07"): [("2025-01-01", "2025-03-29", -0.80, 76_194_916)],
+    ("q2-25", "10-Q", "2025-08-06"): [("2025-03-30", "2025-06-28", -0.42, 76_491_594)],
+    ("q3-25", "10-Q", "2025-11-05"): [("2025-06-29", "2025-09-27", -1.27, 76_670_868)],
+    ("fy-25", "10-K", "2026-02-25"): [("2025-01-01", "2025-12-31", -1.83, 180_919_958),
+                                     ("2024-01-01", "2024-12-31", -2.43, 66_004_815)],
+    ("q1-26", "10-Q", "2026-05-06"): [("2026-01-01", "2026-03-28", -0.06, 455_272_616),
+                                     ("2025-01-01", "2025-03-29", -0.80, 76_194_916)],
+    ("q2-26", "10-Q", "2026-08-05"): [("2026-03-29", "2026-06-27", -0.06, 591_868_891),
+                                     ("2025-03-30", "2025-06-28", -0.42, 76_491_594)],
+    ("q3-26", "10-Q", "2026-11-04"): [("2026-06-28", "2026-09-26", -4.32, 19_152_391),
+                                     ("2025-06-29", "2025-09-27", -37.96, 2_555_696)],
+}
+
+
+def _split_sec(filings=SPLIT_FILINGS):
+    import httpx
+    from argus.providers.sec_edgar import SecEdgarProvider
+
+    def concept(request):
+        eps = "EarningsPerShareDiluted" in request.url.path
+        rows = [{"start": s, "end": e, "val": v if eps else n, "accn": accn, "form": form, "filed": filed}
+                for (accn, form, filed), facts in filings.items() for s, e, v, n in facts]
+        return httpx.Response(200, json={"units": {"USD/shares" if eps else "shares": rows}})
+    provider = SecEdgarProvider("argus test", client=httpx.Client(transport=httpx.MockTransport(concept)))
+
+    class Sec(_FakeSec):
+        def frame(self, concept, unit, period):
+            i = {"EarningsPerShareDiluted": 0, "WeightedAverageNumberOfDilutedSharesOutstanding": 1}.get(concept)
+            if i is not None:
+                got = SPLIT_FRAMES.get(period)
+                return {1: {"val": got[i], "end": None, "accn": got[2]}} if got else {}
+            return super().frame(concept, unit, period)
+
+        def share_basis_for(self, cik, filings):
+            return provider.share_basis_for(cik, filings)
+    return Sec()
+
+
+def test_ttm_eps_on_the_newest_share_basis_across_a_reverse_split(tmp_path):
+    svc = sc.ScreenerService(tmp_path, _split_sec(), _FakeYahoo())
+    svc.build(today=date(2026, 11, 17))
+    row = svc.load()["rows"][0]
+    # Was -1.83 + (-0.06 + 0.80) + (-0.06 + 0.42) + (-4.32 + 37.96) = +32.91, old and new shares mixed. On
+    # the Q3 2026 basis (x30 for the older filings), Q1-Q3 2026 sum to -7.92 and Q4 2025, weighted by its
+    # share count (sixfold the rest of the year's), is -8.56: -16.48, as the stock page's -16.80 near enough.
+    assert row["eps_diluted_ttm"] == pytest.approx(-16.48, abs=0.01)
+    assert row["eps_diluted"] == pytest.approx(-54.9)  # the year on today's shares too
+    assert row["pe_ttm"] is None
+    assert sc.rest_of_year_eps(-1.0, 100.0, []) == (pytest.approx(-1.0), pytest.approx(100.0))  # the year itself
+    # A year's share count below its quarters' (WTRG's 195M in a later filing against 276-282M) can't be
+    # their weighted average: the plain difference stands.
+    assert sc.rest_of_year_eps(5.69, 195.0, [(1.03, 276.0), (0.38, 281.0), (0.33, 282.0)]) == (pytest.approx(3.95), None)
+
+
+def test_ttm_eps_dropped_when_a_filings_share_basis_cant_be_placed(tmp_path):
+    # Without the Q1 and Q2 2025 10-Qs, nothing places the Q1 and Q2 2026 ones, and a split falls after them.
+    filings = {k: v for k, v in SPLIT_FILINGS.items() if k[0] not in ("q1-25", "q2-25")}
+    svc = sc.ScreenerService(tmp_path, _split_sec(filings), _FakeYahoo())
+    svc.build(today=date(2026, 11, 17))
+    row = svc.load()["rows"][0]
+    assert row["eps_diluted_ttm"] is None and row["eps_diluted"] == pytest.approx(-54.9)
+
+
+def test_share_basis_ignored_when_it_pulls_the_frames_share_counts_apart(tmp_path):
+    # ECHO-like: a restated comparative reads as a 1000-for-1 split of the 10-K's filing, but the frames'
+    # share counts agree (the Q2 2026 issue aside); rescaling would make them 1000x apart.
+    class Sec(_FakeSec):
+        def frame(self, concept, unit, period):
+            if concept == "EarningsPerShareDiluted" and period in SPLIT_FRAMES:
+                return {1: {"val": -0.5, "end": None, "accn": "fy-25" if period == "CY2025" else "q"}}
+            if concept == "WeightedAverageNumberOfDilutedSharesOutstanding" and period in SPLIT_FRAMES:
+                return {1: {"val": 130e6 if period == "CY2026Q2" else 100e6, "end": None,
+                            "accn": "fy-25" if period == "CY2025" else "q"}}
+            return super().frame(concept, unit, period)
+
+        def share_basis_for(self, cik, filings):
+            return {"eps": {"fy-25": 1000.0, "q": 1.0}, "unknown": []}
+
+    svc = sc.ScreenerService(tmp_path, Sec(), _FakeYahoo())
+    svc.build(today=date(2026, 11, 17))
+    row = svc.load()["rows"][0]
+    assert row["eps_diluted"] == -0.5 and row["eps_diluted_ttm"] == pytest.approx(-0.5)

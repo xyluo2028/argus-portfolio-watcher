@@ -24,7 +24,13 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-from argus.providers.sec_edgar import REVENUE_FALLBACK_TAGS, REVENUE_TAGS, STALE_QUARTER_DAYS
+from argus.providers.base import ProviderError
+from argus.providers.sec_edgar import (
+    REVENUE_FALLBACK_TAGS,
+    REVENUE_TAGS,
+    SPLIT_MIN_RATIO,
+    STALE_QUARTER_DAYS,
+)
 
 log = logging.getLogger("argus.screener")
 
@@ -264,9 +270,31 @@ def full_year(start: str | None, end: str | None) -> bool:
     return bool(start and end) and 330 <= (date.fromisoformat(end) - date.fromisoformat(start)).days <= 380
 
 
+def rest_of_year_eps(total: float, total_shares: float | None,
+                     parts: list[tuple[float, float | None]]) -> tuple[float, float | None]:
+    """Diluted EPS summed over a fiscal year's quarters other than `parts` [(EPS, diluted shares)], and
+    their share count: their net income (the year's less the parts') over their weighted shares (four
+    times the year's less the parts'), as the stock page derives a fiscal Q4 (B-199). The plain
+    difference of the EPS is wrong when the share count moves within the year (BYND's rose sixfold in
+    Q4 2025 and turned a Q4 loss into a profit), but it stands, with no share count, when counts are
+    missing, too far apart to be on one footing (shares tagged in thousands), or leave the rest under
+    half the smallest of them (a year's count that isn't the quarters' weighted average)."""
+    k = 4 - len(parts)
+    counts = [s for _, s in parts]
+    plain = total - sum(e for e, _ in parts), None
+    if k <= 0 or not total_shares or not all(counts):
+        return plain
+    low, high = min([total_shares, *counts]), max([total_shares, *counts])
+    shares = (4 * total_shares - sum(counts)) / k
+    if high > 100 * low or shares < low / 2:
+        return plain
+    return (total * total_shares - sum(e * s for e, s in parts)) / shares, shares
+
+
 def derive_fiscal_q4(frames: dict[str, dict[str, dict[int, float]]], annual: dict[int, dict[str, dict[int, float]]],
                      spans: dict[int, dict[int, tuple[str, str]]], targets: set[str],
-                     ends: dict[str, dict[int, str]] | None = None) -> dict[str, dict[int, str]]:
+                     ends: dict[str, dict[int, str]] | None = None,
+                     shares: dict[str, dict[int, float]] | None = None) -> dict[str, dict[int, str]]:
     """Fill in the fiscal fourth quarters SEC frames lack. Most companies file Q4 only inside the 10-K's
     full year, so a fiscal year ending in August-October leaves no frame for its calendar-aligned closing
     quarter (Apple's FY2026 to 26 Sep: CY2026Q3 is empty) and the latest quarter looks months old.
@@ -276,8 +304,10 @@ def derive_fiscal_q4(frames: dict[str, dict[str, dict[int, float]]], annual: dic
     end inside it on distinct dates (`ends`: revenue fact end dates; Costco's 16-week quarter leaves two
     fiscal quarters in one calendar frame and none in the next, so it gets no Q4), and never a negative
     quarter out of a positive year and quarters (B-178: a mis-tagged year). Fills `frames` in place for
-    the closing quarters in `targets`; returns {period: {cik: fiscal year end}} of the revenue ones."""
-    ends = ends or {}
+    the closing quarters in `targets`; returns {period: {cik: fiscal year end}} of the revenue ones.
+    `shares`: {period: {cik: weighted diluted shares}}; with the year's (`annual`'s "diluted_shares"),
+    Q4's diluted EPS is weighted by them (rest_of_year_eps) and Q4's count is filled in too."""
+    ends, shares = ends or {}, shares if shares is not None else {}
     derived: dict[str, dict[int, str]] = {}
     for fy, by_concept in annual.items():
         for cik, (start, end) in spans.get(fy, {}).items():
@@ -296,7 +326,14 @@ def derive_fiscal_q4(frames: dict[str, dict[str, dict[int, float]]], annual: dic
                 quarters = [f.get(p, {}).get(cik) for p in rest]
                 if total is None or cik in f.get(closing, {}) or any(v is None for v in quarters):
                     continue
-                q4 = total - sum(quarters)
+                if concept == "eps_diluted":
+                    year_shares = by_concept.get("diluted_shares", {}).get(cik)
+                    counts = [shares.get(p, {}).get(cik) for p in rest]
+                    q4, q4_shares = rest_of_year_eps(total, year_shares, list(zip(quarters, counts, strict=True)))
+                    if q4_shares is not None and cik not in shares.get(closing, {}):
+                        shares.setdefault(closing, {})[cik] = q4_shares
+                else:
+                    q4 = total - sum(quarters)
                 if q4 < 0 and total > 0 and all(v > 0 for v in quarters):
                     continue
                 f.setdefault(closing, {})[cik] = q4
@@ -308,7 +345,8 @@ def derive_fiscal_q4(frames: dict[str, dict[str, dict[int, float]]], annual: dic
 def latest_quarters(frames: dict[str, dict[str, dict[int, float]]], periods: list[str], fiscal_year: int,
                     fy_end: dict[int, str] | None = None, ends: dict[str, dict[int, str]] | None = None,
                     next_year: dict[str, dict[int, float]] | None = None, next_fy_end: dict[int, str] | None = None,
-                    derived: dict[str, dict[int, str]] | None = None) -> dict[int, dict]:
+                    derived: dict[str, dict[int, str]] | None = None,
+                    shares: dict[str, dict[int, float]] | None = None) -> dict[int, dict]:
     """Each company's latest quarter and what its TTM flows add to the fiscal year. `frames`:
     {concept: {"CY2026Q3": {cik: value}}} for the quarters in `periods` (newest first, calendar-aligned
     like the annual frames) and the same quarters a year earlier. The latest quarter is the newest one
@@ -321,8 +359,10 @@ def latest_quarters(frames: dict[str, dict[str, dict[int, float]]], periods: lis
     `next_year`/`next_fy_end`: the following fiscal year's flows and end, for the companies whose year
     after `fiscal_year` has closed by their latest quarter; TTM is anchored on it instead (`ttm_base`,
     else Microsoft's year to June 2025 is five quarters behind September 2026). `derived`: the quarters
-    derive_fiscal_q4 filled in, flagged on the row."""
-    rev, fy_end, ends = frames.get("revenue", {}), fy_end or {}, ends or {}
+    derive_fiscal_q4 filled in, flagged on the row. `shares` ({period: {cik: diluted shares}}): diluted
+    EPS's TTM is also given as the quarters since the year (`eps_diluted_now`) and the ones a year
+    before with their share counts (`eps_diluted_then`), for build_rows to weight (rest_of_year_eps)."""
+    rev, fy_end, ends, shares = frames.get("revenue", {}), fy_end or {}, ends or {}, shares or {}
     next_year, next_fy_end, derived = next_year or {}, next_fy_end or {}, derived or {}
     out: dict[int, dict] = {}
     for cik in set().union(*(rev.get(p, {}).keys() for p in periods)):
@@ -336,7 +376,7 @@ def latest_quarters(frames: dict[str, dict[str, dict[int, float]]], periods: lis
             ny, nq = _closing_quarter(next_fy_end[cik], fiscal_year + 1)
             if ny * 4 + nq <= y * 4 + q:
                 cy, cq = ny, nq
-                row["ttm_base"] = {k: next_year.get(k, {}).get(cik) for k in QUARTERLY}
+                row["ttm_base"] = {k: next_year.get(k, {}).get(cik) for k in (*QUARTERLY, "diluted_shares")}
         since = (y * 4 + q) - (cy * 4 + cq)  # quarters reported since the fiscal year closed
         in_year = [v for p, by_cik in rev.items() if p.startswith(f"CY{fiscal_year}Q") and (v := by_cik.get(cik)) is not None]
         if in_year:
@@ -350,6 +390,9 @@ def latest_quarters(frames: dict[str, dict[str, dict[int, float]]], periods: lis
                 vals = [(f.get(now, {}).get(cik), f.get(then, {}).get(cik)) for now, then in span]
                 if all(a is not None and b is not None for a, b in vals):
                     row[f"{concept}_delta"] = sum(a - b for a, b in vals)
+                    if concept == "eps_diluted":
+                        row["eps_diluted_now"] = sum(a for a, _ in vals)
+                        row["eps_diluted_then"] = [(b, shares.get(then, {}).get(cik)) for (_, b), (_, then) in zip(vals, span, strict=True)]
                     if concept == "revenue" and vals:
                         row["revenue_q_max_ttm"] = max(a for a, _ in vals)
         out[cik] = row
@@ -396,6 +439,9 @@ def build_rows(tickers: list[dict], annual: dict[str, dict[int, float]], prior: 
             a = a | {"revenue": None, "gross_profit": None, "operating_income": None}
         base = lq.get("ttm_base", a)  # the newest closed fiscal year
         ttm = {k: base[k] + lq[f"{k}_delta"] if base.get(k) is not None and f"{k}_delta" in lq else None for k in QUARTERLY}
+        if ttm["eps_diluted"] is not None and "eps_diluted_then" in lq:  # the year's other quarters weighted by shares
+            rest, _ = rest_of_year_eps(base["eps_diluted"], base.get("diluted_shares"), lq["eps_diluted_then"])
+            ttm["eps_diluted"] = lq["eps_diluted_now"] + rest
         ttm["net_income"] = _plausible_income(ttm["net_income"], ttm["revenue"], ttm["eps_diluted"], a.get("diluted_shares"), size)
         # and follows when the year had a profit against a loss per share too (LYV's NCI accretion runs on).
         # TTM EPS alone is too noisy to decide (summed and derived quarters, splits).
@@ -621,8 +667,26 @@ class ScreenerService:
         def net_income(period: str) -> dict[int, float]:
             return attributable_income(*income_inputs(period), consolidated=consolidated)
 
+        progress("share bases")
+        eps_periods = [f"CY{year - 1}", f"CY{year}", f"CY{year + 1}", *periods, *support]
+        basis = self._share_bases({p: income_inputs(p)[3] for p in eps_periods}, {p: income_inputs(p)[4] for p in eps_periods})
+
+        def rebased(period: str, i: int, per_share: bool) -> dict[int, float]:
+            """Diluted EPS (i=3) or weighted diluted shares (i=4) on each company's newest share basis."""
+            out = {}
+            for cik, f in income_inputs(period)[i].items():
+                b = basis.get(cik)
+                if f["val"] is None or (b and f.get("accn") in b["unknown"]):
+                    continue
+                k = b["eps"].get(f.get("accn"), 1.0) if b else 1.0
+                out[cik] = f["val"] * k if per_share else f["val"] / k
+            return out
+
         def eps(period: str) -> dict[int, float]:
-            return {cik: f["val"] for cik, f in income_inputs(period)[3].items() if f["val"] is not None}
+            return rebased(period, 3, per_share=True)
+
+        def shares(period: str) -> dict[int, float]:
+            return rebased(period, 4, per_share=False)
 
         annual, prior, nxt = {}, {}, {}  # nxt: the fiscal years after `year` that have already closed
         progress(f"annual figures, calendar {year}")
@@ -637,21 +701,22 @@ class ScreenerService:
         nxt["net_income"] = net_income(f"CY{year + 1}")
         for d, y_ in ((annual, year), (prior, year - 1), (nxt, year + 1)):
             d["eps_diluted"] = eps(f"CY{y_}")
-        for d, y_ in ((annual, year), (prior, year - 1)):  # to check net income without revenue
-            d["diluted_shares"] = {cik: f["val"] for cik, f in income_inputs(f"CY{y_}")[4].items() if f["val"] is not None}
+        for d, y_ in ((annual, year), (prior, year - 1), (nxt, year + 1)):  # to check net income without revenue
+            d["diluted_shares"] = shares(f"CY{y_}")
 
         progress("latest quarters")
         flows = {"revenue": lambda p: revenue(p, q_ends.setdefault(p, {})), "operating_income": lambda p: best(ANNUAL["operating_income"], p),
                  "net_income": net_income, "eps_diluted": eps}
         frames = {k: {p: fetch(p) for p in [*periods, *support]} for k, fetch in flows.items()}
+        q_shares = {p: shares(p) for p in [*periods, *support]}
         years = {year - 1: {"revenue": prior["revenue"], "operating_income": prior_operating, "net_income": prior["net_income"],
-                            "eps_diluted": prior["eps_diluted"]},
+                            "eps_diluted": prior["eps_diluted"], "diluted_shares": prior["diluted_shares"]},
                  year: annual, year + 1: nxt}
-        derived = derive_fiscal_q4(frames, years, spans, set(periods), q_ends)
+        derived = derive_fiscal_q4(frames, years, spans, set(periods), q_ends, q_shares)
         for p, by_cik in derived.items():
             q_ends.setdefault(p, {}).update(by_cik)
         next_fy_end = {cik: end for cik, (start, end) in spans[year + 1].items() if full_year(start, end)}
-        latest = latest_quarters(frames, recent, year, fy_end, q_ends, nxt, next_fy_end, derived)
+        latest = latest_quarters(frames, recent, year, fy_end, q_ends, nxt, next_fy_end, derived, q_shares)
 
         progress("latest balance sheets")
         quarters = [f"{p}I" for p in recent]  # their quarter-end instants
@@ -668,6 +733,39 @@ class ScreenerService:
                     "fundamentals_ts": time.time(), "rows": rows}
         self._save(universe)
         return self.refresh_prices(progress)
+
+    def _share_bases(self, eps: dict[str, dict[int, dict]], shares: dict[str, dict[int, dict]]) -> dict[int, dict]:
+        """Each company's share basis (SecEdgarProvider.share_basis_for) where a split could be mixed into
+        its figures (B-202): frames serve each period's latest-filed fact, so a reverse split restated
+        only in the newest 10-Q leaves the 10-K's year and older quarters on the old share count (BYND's
+        1-for-30: EPS TTM +32.91 for a loss-maker). Only companies whose diluted share counts across the
+        periods used differ by a split's worth between filings are looked up; on a failed lookup the
+        company's figures stay as filed. So do they when the basis doesn't bring those share counts
+        closer together: then the frames' facts aren't on the bases share_basis found for their filings
+        (ECHO's and VIP's restated comparatives read as 1000-for-1 splits beside share counts that agree)."""
+        facts: dict[int, list[tuple[str, float]]] = {}
+        filings: dict[int, set[str]] = {}
+        for period, by_cik in shares.items():
+            for cik, f in by_cik.items():
+                if (f["val"] or 0) > 0 and f.get("accn"):
+                    facts.setdefault(cik, []).append((f["accn"], f["val"]))
+            for cik, f in eps[period].items():
+                if f.get("accn"):
+                    filings.setdefault(cik, set()).add(f["accn"])
+        out = {}
+        for cik, got in facts.items():
+            counts = [v for _, v in got]
+            if len({a for a, _ in got}) < 2 or max(counts) < SPLIT_MIN_RATIO * min(counts):
+                continue
+            try:
+                basis = self.sec.share_basis_for(cik, filings.get(cik, set()))
+            except ProviderError as e:
+                log.warning("share basis for CIK %s: %s", cik, e)
+                continue
+            rebased = [v / basis["eps"].get(a, 1.0) for a, v in got if a not in basis["unknown"]]
+            if len(rebased) < 2 or max(rebased) / min(rebased) < max(counts) / min(counts):
+                out[cik] = basis
+        return out
 
     def refresh_prices(self, progress: Callable[[str], None] = lambda _: None) -> dict:
         u = self.load()
