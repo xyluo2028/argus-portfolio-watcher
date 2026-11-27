@@ -213,7 +213,9 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
         they're at least as recent as the providers' (so they match get_financials), else from the providers.
         So do eps_growth_yoy_pct (diluted EPS over those four quarters vs the four before) and
         eps_growth_q_yoy_pct (newest quarter vs a year earlier); with source "sec" a null one is not
-        meaningful (from a loss or a near-zero base, beyond ±1000%), not missing. pe_ttm is the current price ÷ that eps_ttm, with its source (null when EPS ≤ 0); the provider's
+        meaningful (from a loss or a near-zero base, beyond ±1000%), not missing. Net income is the parent's
+        share (noncontrolling interests excluded); where its TTM is a profit but eps_ttm a loss, net_margin_pct
+        is eps_ttm x mean diluted shares ÷ revenue (null without shares). pe_ttm is the current price ÷ that eps_ttm, with its source (null when EPS ≤ 0); the provider's
         P/E only when there's no EPS. beta is the provider's (5 years of monthly returns vs the S&P 500;
         `beta_basis` names source and window), not get_risk's 1-year daily beta vs SPY. Cached 24h; `sources` says which provider supplied each value. `sec` gives SEC's coverage:
         `latest_period` (newest quarter in SEC's XBRL data), its age, `stale` (older than ~135 days:

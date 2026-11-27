@@ -47,6 +47,7 @@ class Concept:
     tags: tuple[str, ...]  # tried in order across us-gaap then ifrs-full
     additive: bool = True  # EPS is not: YTD differencing doesn't apply (see _derive_q4_eps)
     fallback: tuple[str, ...] = ()  # only fill periods the chosen tag leaves empty
+    less: tuple[str, ...] = ()  # subtracted from a fallback fact where the same period is tagged
     # Positive in any going business, so a year smaller than one of its quarters, or a derived fiscal
     # Q4 below zero beside a positive year and 9 months, means a mis-tagged fact (see series_for).
     positive: bool = False
@@ -62,7 +63,11 @@ CONCEPTS: tuple[Concept, ...] = (
             positive=True),
     Concept("gross_profit", ("GrossProfit",), positive=True),
     Concept("operating_income", ("OperatingIncomeLoss", "ProfitLossFromOperatingActivities"), positive=True),
-    Concept("net_income", ("NetIncomeLoss", "ProfitLossAttributableToOwnersOfParent", "ProfitLoss")),
+    # The parent's share, as diluted EPS and the screener use (B-205). ProfitLoss is consolidated, the
+    # noncontrolling interests' share included, so it only fills periods NetIncomeLoss leaves empty, less
+    # that share where it's tagged; a company without NCI tags ProfitLoss alone, and it stands.
+    Concept("net_income", ("NetIncomeLoss", "ProfitLossAttributableToOwnersOfParent"), fallback=("ProfitLoss",),
+            less=("NetIncomeLossAttributableToNoncontrollingInterest", "ProfitLossAttributableToNoncontrollingInterests")),
     Concept("eps_diluted", ("EarningsPerShareDiluted", "DilutedEarningsLossPerShare"), additive=False),
     Concept("operating_cash_flow", ("NetCashProvidedByUsedInOperatingActivities",
                                     "CashFlowsFromUsedInOperatingActivities")),
@@ -298,10 +303,16 @@ def build_financials(facts: dict, period: str = "quarterly", limit: int = 8, tod
         rows, unit = _pick_series(facts, concept)
         if concept.field == "eps_diluted":
             rows = _rebase(rows, basis, per_share=True)
+        if concept.less:
+            # A proxy's pay-versus-performance NetIncomeLoss is consolidated (B-185: QSR's DEF 14A tags
+            # its ProfitLoss so): the reports' ProfitLoss less NCI fills those periods instead.
+            rows = [r for r in rows if r.get("form", "") in REPORT_FORMS or not r.get("form")]
         values = series_for(rows, period, concept.additive, concept.positive,
                             withheld.setdefault(concept.field, set()))
         if concept.fallback:
             spare, spare_unit = _pick_series(facts, Concept(concept.field, concept.fallback, concept.additive))
+            if concept.less:
+                spare = _less(spare, spare_unit, *_pick_series(facts, Concept(concept.field, concept.less)))
             if unit is None or spare_unit == unit:
                 unit = unit or spare_unit
                 values = series_for(spare, period, concept.additive, concept.positive) | values
@@ -317,6 +328,12 @@ def build_financials(facts: dict, period: str = "quarterly", limit: int = 8, tod
                 by_end[end].setdefault("withheld", []).append(field)
     if period == "quarterly":
         _derive_q4_eps(facts, by_end, units, basis)
+        # Tagged 3-month diluted weighted share counts, for income on EPS's footing (see ttm_figures).
+        share_rows, share_unit = _pick_series(facts, Concept("diluted_shares", DILUTED_SHARES_TAGS, additive=False))
+        for (start, end), (v, _) in _duration_rows(_rebase(share_rows, basis, per_share=False)).items():
+            if _is_quarter((end - start).days) and end in by_end and v > 0:
+                by_end[end]["diluted_shares"] = v
+                units.setdefault("diluted_shares", share_unit or "shares")
     periods = [by_end[e] for e in sorted(by_end, reverse=True)[:limit]]
     for p in periods:
         if p.get("operating_cash_flow") is not None and p.get("capex") is not None:
@@ -330,6 +347,18 @@ def build_financials(facts: dict, period: str = "quarterly", limit: int = 8, tod
     return {"company": facts.get("entityName"), "period": period, "units": units, "periods": periods,
             **({"eps_split_adjusted": splits} if splits else {}),
             **freshness(periods[0]["period_end"] if periods else None, period, today)}
+
+
+def _less(rows: list[dict], unit: str | None, minus: list[dict], minus_unit: str | None) -> list[dict]:
+    """rows with the same period's value in `minus` (deduped as _duration_rows does) taken off each."""
+    if not minus or minus_unit != unit:
+        return rows
+    off = _duration_rows(minus)
+    out = []
+    for r in rows:
+        k = (date.fromisoformat(r["start"]), date.fromisoformat(r["end"])) if "start" in r else None
+        out.append({**r, "val": float(r["val"]) - off[k][0]} if k in off else r)
+    return out
 
 
 def _filing(r: dict) -> str:
@@ -534,6 +563,14 @@ def ttm_figures(financials: dict) -> dict[str, float | None]:
                        ("net_income", "net_margin_pct"), ("operating_cash_flow", "ocf_margin_pct")):
             if units.get(f) == "USD" and all(p.get(f) is not None for p in last4):
                 out[key] = sum(p[f] for p in last4) / rev * 100
+        if (out.get("net_margin_pct") or 0) > 0 and units.get("eps_diluted") == "USD/shares" \
+                and all(p.get("eps_diluted") is not None for p in last4) and sum(p["eps_diluted"] for p in last4) < 0:
+            # A profit for the parent but a loss per share: common shareholders' income is a loss (LYV's
+            # redeemable NCI accretion, preferred dividends). As in the screener (B-200), the margin takes
+            # the income EPS is computed on, TTM EPS x the quarters' mean diluted shares, or none (B-205).
+            shares = [p["diluted_shares"] for p in last4 if p.get("diluted_shares")]
+            out["net_margin_pct"] = (sum(p["eps_diluted"] for p in last4) * sum(shares) / len(shares) / rev * 100
+                                     if shares else None)
         if fcf := ttm_free_cash_flow(financials):
             out["fcf_margin_pct"] = fcf[0] / rev * 100
             out.pop("ocf_margin_pct", None)
