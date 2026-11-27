@@ -803,6 +803,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r014: one stale DBC after-hours print (−$97) drives the after-hours P&L line on Sunday night
 - r015: TIP post-market −1.00% (single print) on a bond holiday while IEF +0.02%, TLT −0.06% (macro #7)
 - r016: a VCIT +0.70% after-hours print supplies ~$72 of $145 after-hours P&L
+- r026: on Thanksgiving night the Dashboard showed "After hours +$54.62" from Wednesday 8 pm prices with no date (trader r026 #6)
 - status: open
 
 ### B-109 Simulate prices trades at the 4 pm close during extended hours and doesn't say which price it used
@@ -883,6 +884,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - kind: feature · severity: medium
 - reported by: multibagger r009
 - evidence: TOST's FTC lawsuit reached the investor as two headlines; `research.news` has no summary field; no 8-K/10-Q list though Argus reads EDGAR (rounds/009/investor-multibagger.md #4)
+- r026: the trader's top recommendation: show filing status for holdings (unfiled/late 10-Q, NT 10-Q, new 8-Ks); NVDA reported 11-17 and its 10-Q is still not on EDGAR 10 days later with nothing in Argus saying so (trader r026 #4)
 - status: open
 
 ### B-122 Yahoo FCF beside an SEC OCF margin that implies twice the cash flow (HRMY $183M vs ~$355M)
@@ -1438,12 +1440,56 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - kind: bug · severity: medium
 - reported by: trader r025, programmer r025
 - evidence: screener `eps_diluted_ttm` for BYND +32.91 is built from SEC frames that mix pre- and post-split EPS (1-for-30); the stock page is fixed by B-199 (−16.80) (rounds/025/trader.md #1)
-- status: open
+- r026: screener still shows BYND EPS TTM +32.91 (trader r026 re-check)
+- acceptance: the screener's `eps_diluted_ttm` puts every quarter on the newest share basis (reusing B-199's detection) or nulls it when the basis can't be determined; BYND's screener EPS TTM is negative and within a few percent of the stock page's −16.80; report how many of B-203's 177 sign-disagreeing rows remain after the fix; test: a reverse-split fixture gives a consistent-basis TTM EPS
+- note: screener reuses B-199's `share_basis` (via per-concept SEC lookups for companies whose diluted shares differ >1.2x across frames), rescales frames, weights base-year/derived quarters by shares, nulls unplaceable filings; `share_basis` now ignores a split the next filing undoes (CRC stock-page EPS TTM 2.21 → −5.67). Live: BYND +32.91 → −16.48, ALIT 72.96 → −38.69; B-203 sign disagreements 177 → 85. First rebuild after restart ~10 min
+- status: done (r026, 9fbdc5d)
 
 ### B-203 Screener TTM net income and TTM EPS disagree in sign on 177 rows; TTM EPS looks unreliable (ALIT 72.96, SI 212.41)
 - kind: bug · severity: medium
 - reported by: programmer r025
 - evidence: after B-200, 177 screener rows have TTM net income and TTM diluted EPS of opposite signs; TTM EPS values like KOPN ≈ 0, ALIT 72.96, SI 212.41 suggest mixed bases or units (possibly related to B-202)
+- r026: after B-202, 85 rows remain (78 of the original 177); SI is a de-SPAC legacy-share basis (stock page −1.62, screener 212.41) blocked by the 100x share guard; RYTM, NEXT, ONDS, USPH, BW look like net-income scale or NCI/preferred issues in the TTM net income frames (programmer r026)
+- status: open
+
+### B-204 VIX gauge shows a non-session (Thanksgiving) bar as the previous session's close (26.80 vs 28.29)
+- kind: bug · severity: medium
+- reported by: trader r026
+- evidence: on 11-26 night `/api/market-context` `^VIX` last 26.8, `as_of` 2026-11-25, 1D −5.27%; `/api/history/^VIX` has an 11-25 bar (c 28.29) and an 11-26 bar (c 26.80) though 11-26 was a market holiday (Cboe overnight trading); fear & greed's volatility and term parts mix 11-26 VIX with 11-25 VIX3M (rounds/026/trader.md #1); related to B-159
+- acceptance: index/ETF daily bars dated on a non-NYSE-session day (weekend or NYSE holiday) are not used as a gauge's `last` and do not count as a session in market context; the VIX gauge on 11-26 night reads 28.29 dated 11-25 with its 11-25-vs-11-24 change; fear & greed's VIX and VIX/VIX3M parts use the same session date; tests: a VIX series with a holiday bar → gauge uses the last real-session bar; a normal series is unchanged
+- note: Yahoo stamped the ^VIX quote 11-26 (Cboe global hours) and `session_date()` filed it under 11-25; market context now drops non-NYSE-session bars and quotes for stocks/ETFs/indices (futures, FX, crypto unchanged). Live: VIX 26.8 (−5.27%) → 28.29 (+7.32%) as of 11-25; F&G 18.8 → 17.9. `/api/history/^VIX` still returns the 11-26 bar
+- status: done (r026, e13bb3a)
+
+### B-205 Stock page net margin includes noncontrolling interests: LYV +0.54% while EPS TTM is −0.22
+- kind: bug · severity: medium
+- reported by: trader r026
+- evidence: `/api/fundamentals/LYV` `net_margin_pct` +0.54 (sec) next to `eps_ttm` −0.22; the last four quarters' statement net income sums to +$151M while EPS sums to −0.22; the screener (B-200) says −$39.4M (rounds/026/trader.md #2)
+- acceptance: statements and fundamentals use net income attributable to the parent (`NetIncomeLoss`) in preference to consolidated `ProfitLoss` when both exist (falling back to `ProfitLoss` − NCI, then `ProfitLoss`); LYV's stock-page TTM net margin is negative and consistent in sign with EPS TTM and close to the screener's figure; companies without NCI are unchanged; test with an LYV-like fixture (ProfitLoss positive, NetIncomeLoss negative)
+- note: LYV already used `NetIncomeLoss`; the gap is redeemable-NCI accretion (EPS is on income to common). TTM net margin now follows B-200's rule (EPS TTM × mean diluted shares ÷ revenue when signs disagree; None without shares). Statement net income order is now NetIncomeLoss from report filings, then ProfitLoss − NCI, then ProfitLoss. Live: LYV +0.54% → −0.19%; QSR NI Q3 704M → 542M (margin 20.1% → 15.3%); BYND margin +124% → −120%; LNG, MSFT, AAPL unchanged
+- status: done (r026, 9db122b)
+
+### B-206 DCF defaults pair today's FCF with the 5-year median multiple (ADBE "284% undervalued")
+- kind: ux · severity: medium
+- reported by: trader r026
+- evidence: ADBE default exit multiple = 5y median P/FCF 25.5 against 8.6 today, fair value $893.50 vs $232.83 price; the math is right, the default misleads (rounds/026/trader.md #3)
+- status: open
+
+### B-207 Screener P/E TTM (market cap ÷ net income) differs from the stock page's price ÷ EPS and isn't labelled
+- kind: ux · severity: low
+- reported by: trader r026
+- evidence: ADBE 12.44 vs 12.99, LNG 20.30 vs 21.06 on the same EPS (rounds/026/trader.md #5)
+- status: open
+
+### B-208 "Coming up (next 14 days)" lists an event that already happened (INTU's 11-19 report)
+- kind: ux · severity: low
+- reported by: trader r026
+- evidence: Dashboard Coming up on 11-26 lists INTU earnings 11-19 (rounds/026/trader.md #7)
+- status: open
+
+### B-209 Sector drift treats "ETF" as a sector, so a sector target held through an ETF (XLV) can't be set
+- kind: ux · severity: low
+- reported by: trader r026
+- evidence: the sector drift table has an "ETF" row instead of look-through sectors (rounds/026/trader.md #8)
 - status: open
 
 ## Done

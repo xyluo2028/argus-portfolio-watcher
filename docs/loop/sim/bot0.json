@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-11-26T02:41:19.185939+00:00",
+ "created_at": "2026-11-27T03:23:06.215667+00:00",
  "tables": {
   "portfolio": [
    {
@@ -388,6 +388,17 @@
     "active": true,
     "created_by": "api",
     "created_at": "2026-11-26T02:15:40.538199+00:00"
+   },
+   {
+    "id": 12,
+    "account_id": 1,
+    "symbol": "XLV",
+    "kind": "price_below",
+    "threshold": 177.0,
+    "note": "XLV back to its 50d (~177.4): re-check the sector-tilt thesis (note 5)",
+    "active": true,
+    "created_by": "api",
+    "created_at": "2026-11-27T02:19:06.830584+00:00"
    }
   ],
   "alert_event": [

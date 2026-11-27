@@ -6,13 +6,13 @@ Play money, started with $10,000.00. Orders fill at the middle of the last US se
 
 | | |
 |---|---|
-| Account value | **$9,444.71** (-5.55% since the start) |
+| Account value | **$9,445.50** (-5.55% since the start) |
 | SPY over the same sessions | -4.99% |
-| Change since the previous session | −$6.54 |
+| Change since the previous session | −$5.75 |
 | Cash | $625.63 |
 | Invested (market value) | $8,813.71 |
 | Realized P&L | −$203.49 |
-| Dividends accrued, not yet recorded | $5.36 |
+| Dividends accrued, not yet recorded | $6.15 |
 | Trades so far | 11 |
 
 ## Positions
@@ -37,7 +37,7 @@ None.
 
 | Session | Account value | Return | SPY | Cash |
 |---|---:|---:|---:|---:|
-| 2026-11-25 | $9,444.71 | -5.55% | -4.99% | $625.63 |
+| 2026-11-25 | $9,445.50 | -5.55% | -4.99% | $625.63 |
 | 2026-11-24 | $9,451.25 | -5.49% | -4.72% | $625.63 |
 | 2026-11-23 | $9,436.78 | -5.63% | -4.25% | $1,425.60 |
 | 2026-11-20 | $9,221.81 | -7.78% | -8.56% | $2,125.60 |
