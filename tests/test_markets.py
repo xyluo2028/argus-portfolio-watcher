@@ -607,3 +607,44 @@ def test_quote_sessions_over_a_weekend_and_a_holiday():
     assert mc.quote_sessions(row("INDEX", "2026-11-27T18:00:00+00:00")) == (date(2026, 11, 27), date(2026, 11, 25))
     assert mc.quote_sessions(row("CRYPTOCURRENCY", "2026-10-25T01:00:00+00:00")) == (date(2026, 10, 25), date(2026, 10, 24))
     assert mc.quote_sessions({"quoteType": "INDEX"}) is None
+
+
+def _vix_series(end: date, n: int = 300) -> dict[date, float]:
+    from argus.market_calendar import sessions_between
+
+    days = sessions_between(end - timedelta(days=n * 2), end)[-n:]
+    return {d: 18.0 + (i % 17) * 0.5 for i, d in enumerate(days)}
+
+
+def test_vix_bar_on_a_holiday_is_not_a_session():
+    """B-204: Cboe's global trading hours give ^VIX a Thanksgiving bar (and a Thanksgiving quote);
+    the gauge and fear & greed stay on Wednesday's close, measured from Tuesday's."""
+    vix = _vix_series(date(2026, 11, 25)) | {date(2026, 11, 24): 26.86, date(2026, 11, 25): 28.29}
+    vix3m = {d: v * 0.95 for d, v in vix.items()} | {date(2026, 11, 25): 26.29}
+    holiday = {"^VIX": vix | {date(2026, 11, 26): 26.80}, "^VIX3M": vix3m}
+    quotes = [{"symbol": "^VIX", "quoteType": "INDEX", "regularMarketPrice": 26.8, "regularMarketPreviousClose": 28.29,
+               "regularMarketTime": _ts("2026-11-26T16:30:00+00:00")},
+              {"symbol": "^VIX3M", "quoteType": "INDEX", "regularMarketPrice": 26.29, "regularMarketPreviousClose": 25.47,
+               "regularMarketTime": _ts("2026-11-25T21:15:01+00:00")}]
+    out = mc.build(holiday, None, None, None, date(2026, 11, 26), quotes=quotes)
+    g = {x["symbol"]: x for x in out["gauges"]}["^VIX"]
+    assert g["last"] == 28.29 and g["as_of"] == "2026-11-25"
+    assert g["change"] == pytest.approx(28.29 - 26.86) and g["returns"]["1D"] == pytest.approx((28.29 / 26.86 - 1) * 100)
+    parts = {p["key"]: p["detail"] for p in out["fear_greed"]["components"]}
+    assert parts["volatility"].startswith("VIX 28.3,")
+    assert parts["term"].startswith(f"VIX ÷ 3-month VIX {28.29 / 26.29:.2f}")
+
+    # A normal series (no holiday bar, a session-day quote) comes out as before.
+    normal = {"^VIX": vix, "^VIX3M": vix3m}
+    quotes[0] |= {"regularMarketPrice": 28.29, "regularMarketPreviousClose": 26.86,
+                  "regularMarketTime": _ts("2026-11-25T21:15:00+00:00")}
+    same = mc.build(normal, None, None, None, date(2026, 11, 25), quotes=quotes)
+    assert (same["gauges"], same["fear_greed"]) == (out["gauges"], out["fear_greed"])
+    g = {x["symbol"]: x for x in mc.build(normal, None, None, None, date(2026, 11, 25))["gauges"]}["^VIX"]
+    assert g["last"] == 28.29 and g["as_of"] == "2026-11-25" and len(g["spark"]) == 63
+
+
+def test_off_calendar_symbols_keep_weekend_bars():
+    btc = {date(2026, 10, 23): 81000.0, date(2026, 10, 24): 81500.0, date(2026, 10, 25): 82000.0}
+    g = mc.build({"BTC-USD": btc}, None, None, None, date(2026, 10, 25))["gauges"][0]
+    assert g["as_of"] == "2026-10-25" and g["last"] == 82000.0
