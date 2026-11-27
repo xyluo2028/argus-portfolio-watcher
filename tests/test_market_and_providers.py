@@ -318,6 +318,25 @@ def _cash_flow_facts(ocf_ytd, capex_ytd):
     }}}
 
 
+def test_sec_share_basis_ignores_a_split_the_next_filing_undoes():
+    """B-202: CRC's 10-K tags a share count in millions and restates an EPS, which reads as a 1e-6 split
+    confirmed by the EPS move; the next 10-Q is back on units. A basis that flips back is an artifact."""
+    from argus.providers.sec_edgar import share_basis
+    eps, shares = [], []
+    for accn, filed, form, periods in (
+            ("q1-25", "2025-05-01", "10-Q", [("2025-01-01", "2025-03-31", -1.0, 100e6)]),
+            ("fy-25", "2026-02-15", "10-K", [("2025-01-01", "2025-12-31", -4.0, 100.0),
+                                            ("2025-01-01", "2025-03-31", -1.5, 100.0)]),
+            ("q1-26", "2026-05-01", "10-Q", [("2026-01-01", "2026-03-31", -1.0, 100e6),
+                                            ("2025-01-01", "2025-03-31", -1.0, 100e6)])):
+        for start, end, e, n in periods:
+            eps.append(_fact(start, end, e, form, filed) | {"accn": accn})
+            shares.append(_fact(start, end, n, form, filed) | {"accn": accn})
+    basis = share_basis({"facts": {"us-gaap": {"EarningsPerShareDiluted": {"units": {"USD/shares": eps}},
+                                               "WeightedAverageNumberOfDilutedSharesOutstanding": {"units": {"shares": shares}}}}})
+    assert basis["eps"] == {"q1-25": 1.0, "fy-25": 1.0, "q1-26": 1.0} and basis["splits"] == []
+
+
 def test_sec_ttm_free_cash_flow_sums_four_quarters():
     from argus.providers.sec_edgar import ttm_free_cash_flow
 
