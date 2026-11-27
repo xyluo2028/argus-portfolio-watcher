@@ -106,10 +106,33 @@ def quote_sessions(row: dict) -> tuple[date, date] | None:
     return (d, before[-1]) if before else None
 
 
+OFF_CALENDAR = ("FUTURE", "CURRENCY", "CRYPTOCURRENCY")  # quote types that trade outside NYSE sessions
+
+
+def nyse_calendar(symbol: str) -> bool:
+    """Stocks, ETFs and indices follow the NYSE calendar; futures, FX and crypto don't."""
+    return not symbol.endswith(("=F", "=X", "-USD"))
+
+
+def session_closes(closes: dict[date, float]) -> dict[date, float]:
+    """Only the bars dated on NYSE sessions. Cboe's global trading hours give ^VIX a bar on days the
+    stock market is shut (Thanksgiving), which would pass for a session and its close (B-204)."""
+    if not closes:
+        return closes
+    days = set(sessions_between(min(closes), max(closes)))
+    return {d: v for d, v in closes.items() if d in days}
+
+
 def with_quote(closes: dict[date, float], row: dict | None) -> dict[date, float]:
     """Daily closes ending with the quote: its price on its session and its previous close on the
     session before, replacing whatever the bars hold there (or fill in when a bar is missing)."""
     price = _num((row or {}).get("regularMarketPrice"))
+    t = (row or {}).get("regularMarketTime")
+    day = datetime.fromtimestamp(t, UTC).astimezone(NY).date() if isinstance(t, (int, float)) else None
+    if price and day and row.get("quoteType") not in OFF_CALENDAR and not sessions_between(day, day):
+        # An index quote stamped on a weekend or NYSE holiday is off-session trading (^VIX on Cboe's
+        # global hours), not that day's close nor the last session's: the bars stand (B-204).
+        return closes
     sessions = quote_sessions(row) if price else None
     if not sessions or (closes and sessions[0] < max(closes) - timedelta(days=5)):  # a stale quote
         return closes
@@ -291,7 +314,7 @@ def build(closes: dict[str, dict[date, float]], curve: dict[date, dict[str, floa
           fomc: list[dict] | None, events: list[dict] | None, today: date, stocks: dict | None = None,
           quotes: list[dict] | None = None) -> dict:
     rows = {r.get("symbol"): r for r in quotes or []}
-    closes = {s: with_quote(c, rows.get(s)) for s, c in closes.items()}
+    closes = {s: with_quote(session_closes(c) if nyse_calendar(s) else c, rows.get(s)) for s, c in closes.items()}
     gauges = []
     for sym, label, kind in GAUGES:
         c = closes.get(sym) or {}
