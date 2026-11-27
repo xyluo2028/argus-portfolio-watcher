@@ -662,6 +662,83 @@ def test_sec_ttm_margins_and_ocf_margin_without_capex():
     assert t["ocf_margin_pct"] == pytest.approx((312.931 + 40) / rev * 100)
 
 
+def _nci_facts(parent: bool = True, nci: bool = True, eps=(1.69, 1.05, -1.85, -1.11), shares=True):
+    """LYV-like quarters (millions): consolidated ProfitLoss positive over the year, the parent's
+    NetIncomeLoss after the minority's share still positive, but diluted EPS summing to a loss (redeemable
+    NCI accretion comes off common shareholders' income)."""
+    q = [("2025-10-01", "2025-12-31", 6313.5, -151.5, 50.6),
+         ("2026-01-01", "2026-03-31", 3793.0, -380.0, 9.1),
+         ("2026-04-01", "2026-06-30", 7666.9, 402.9, 108.4),
+         ("2026-07-01", "2026-09-30", 10105.0, 566.9, 119.0)]
+    g = {"Revenues": {"units": {"USD": [_fact(a, b, r) for a, b, r, _, _ in q]}},
+         "ProfitLoss": {"units": {"USD": [_fact(a, b, pl) for a, b, _, pl, _ in q]}},
+         "EarningsPerShareDiluted": {"units": {"USD/shares": [_fact(a, b, e) for (a, b, *_), e in zip(q, eps[::-1])]}}}
+    if nci:
+        g["NetIncomeLossAttributableToNoncontrollingInterest"] = {"units": {"USD": [_fact(a, b, n) for a, b, _, _, n in q]}}
+    if parent:
+        g["NetIncomeLoss"] = {"units": {"USD": [_fact(a, b, round(pl - n, 1)) for a, b, _, pl, n in q]}}
+    if shares:
+        g["WeightedAverageNumberOfDilutedSharesOutstanding"] = {"units": {"shares": [
+            _fact(a, b, s) for (a, b, *_), s in zip(q, (230.0, 232.4, 244.0, 256.4))]}}
+    return {"facts": {"us-gaap": g}}
+
+
+def test_sec_net_income_is_the_parents_share_and_margin_follows_eps():
+    """B-205: LYV's statements and stock page took net income attributable to the parent, but the TTM
+    net margin was +0.54% beside EPS TTM -0.22 (common shareholders' income is a loss)."""
+    from argus.providers.sec_edgar import ttm_figures
+
+    parent = [round(pl - n, 1) for pl, n in ((566.9, 119.0), (402.9, 108.4), (-380.0, 9.1), (-151.5, 50.6))]
+    fin = build_financials(_nci_facts(), "quarterly", 8)
+    assert [p["net_income"] for p in fin["periods"]] == pytest.approx(parent)  # NetIncomeLoss, not ProfitLoss
+    # No NetIncomeLoss: ProfitLoss less the minority's share; no NCI tagged either: ProfitLoss as filed.
+    assert [p["net_income"] for p in build_financials(_nci_facts(parent=False), "quarterly", 8)["periods"]] == \
+        pytest.approx(parent)
+    assert [p["net_income"] for p in build_financials(_nci_facts(parent=False, nci=False), "quarterly", 8)["periods"]] \
+        == pytest.approx([566.9, 402.9, -380.0, -151.5])
+    assert [p["diluted_shares"] for p in fin["periods"]] == [256.4, 244.0, 232.4, 230.0]
+    # QSR: NetIncomeLoss only in proxies (pay versus performance, consolidated), the 10-K and 10-Qs tag
+    # ProfitLoss and the NCI share: the year and its derived Q4 are the parent's.
+    qsr = {"facts": {"us-gaap": {
+        "NetIncomeLoss": {"units": {"USD": [_fact("2025-01-01", "2025-12-31", 1075, "DEF 14A")]}},
+        "ProfitLoss": {"units": {"USD": [_fact("2025-01-01", "2025-09-30", 920),
+                                         _fact("2025-01-01", "2025-12-31", 1075, "10-K")]}},
+        "NetIncomeLossAttributableToNoncontrollingInterest": {"units": {"USD": [
+            _fact("2025-01-01", "2025-09-30", 257), _fact("2025-01-01", "2025-12-31", 299, "10-K")]}}}}}
+    assert build_financials(qsr, "annual")["periods"][0]["net_income"] == 776
+    assert build_financials(qsr, "quarterly")["periods"][0]["net_income"] == 776 - 663
+
+    t = ttm_figures(fin)
+    rev = 6313.5 + 3793.0 + 7666.9 + 10105.0
+    assert sum(parent) > 0 and t["eps_ttm"] == pytest.approx(-0.22)
+    # A profit against a loss per share: EPS x mean diluted shares, negative like EPS.
+    assert t["net_margin_pct"] == pytest.approx(-0.22 * (256.4 + 244.0 + 232.4 + 230.0) / 4 / rev * 100)
+    # Without share counts it can't be put on EPS's footing: present as None, so no provider's stands in.
+    t = ttm_figures(build_financials(_nci_facts(shares=False), "quarterly", 8))
+    assert t["net_margin_pct"] is None and "net_margin_pct" in t
+    # EPS agreeing with the profit: the parent's net income over revenue, unchanged.
+    t = ttm_figures(build_financials(_nci_facts(eps=(1.69, 1.05, -1.25, -0.61)), "quarterly", 8))
+    assert t["net_margin_pct"] == pytest.approx(sum(parent) / rev * 100)
+
+
+def test_valuation_card_net_margin_follows_eps_sign(settings):
+    """B-205: the card's net margin agrees in sign with EPS TTM, and Finnhub's (the parent's share over
+    revenue, positive) doesn't fill in when SEC can't put it on EPS's footing."""
+    from argus.app import Argus
+    from argus.services.market import MarketService
+
+    st = dataclasses.replace(settings, sec_user_agent="argus test@example.com")
+    finnhub = _Fund("finnhub", {"net_margin_pct": 0.54})
+    sec = _FakeSec(_nci_facts())
+    a = Argus(st, market_factory=lambda engine, s: MarketService(engine, s, [], None, [finnhub], sec=sec))
+    out = a.fundamentals("LYV", ["net_margin_pct", "eps_ttm"])
+    assert out["metrics"]["net_margin_pct"] < 0 and out["metrics"]["eps_ttm"] < 0
+    assert out["sources"]["net_margin_pct"] == "sec"
+    sec.facts = _nci_facts(shares=False)
+    out = a.fundamentals("LYV", ["net_margin_pct"], refresh=True)
+    assert out["metrics"]["net_margin_pct"] is None and out["sources"]["net_margin_pct"] == "sec"
+
+
 def test_valuation_card_margins_and_fcf_margin_from_one_source(settings):
     """MSFT: Finnhub's margins ran a quarter behind the SEC revenue/EPS/FCF on the same card. HRMY/TOST:
     SEC tags no capex, so the card showed Yahoo FCF ÷ SEC revenue (19.0% vs ~37% OCF margin on SEC)."""

@@ -58,13 +58,14 @@ BATCH_FIRST_MIN = 5  # quote lookups at least this big go to a batch provider fi
 # Trailing figures SEC's quarters supply when they're at least as recent as the providers', so the
 # valuation card agrees with the quarterly statements (Yahoo's revenue and Finnhub's quarterly growth can
 # lag a 10-Q by weeks; Finnhub's margins and EPS growth too). fcf_ttm and fcf_margin_pct come from SEC whenever
-# it has them. An EPS growth SEC supplies as None is "not meaningful" (loss or near-zero base) and stays blank.
+# it has them. An EPS growth SEC supplies as None is "not meaningful" (loss or near-zero base) and stays blank,
+# and so does a net margin SEC can't put on EPS's footing (a profit against a loss per share, no share count).
 SEC_WINDOW_FIELDS = ("revenue_ttm", "eps_ttm", "revenue_growth_q_yoy_pct", "gross_margin_pct",
                      "operating_margin_pct", "net_margin_pct", "ocf_margin_pct", "eps_growth_yoy_pct",
                      "eps_growth_q_yoy_pct")
-SEC_NOT_MEANINGFUL = ("eps_growth_yoy_pct", "eps_growth_q_yoy_pct")
+SEC_NOT_MEANINGFUL = ("eps_growth_yoy_pct", "eps_growth_q_yoy_pct", "net_margin_pct")
 SEC_PERIOD_SLACK_DAYS = 7  # 52/53-week fiscal quarters end on slightly different dates
-FUNDAMENTALS_VERSION = 12  # bump to invalidate cached rows when merge rules change
+FUNDAMENTALS_VERSION = 13  # bump to invalidate cached rows when merge rules change
 
 log = logging.getLogger("argus.market")
 
