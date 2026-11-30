@@ -1506,6 +1506,8 @@ class Argus:
         errors = {k: e for k, (_, e) in got.items() if e}
         if events_note and "events" not in errors:
             errors["events"] = events_note
+        if out.get("calendar") is not None:  # shown on the calendar card itself, by the days it's about (B-135)
+            out["calendar"]["warning"] = events_note
         return out | {"errors": errors}
 
     RESEARCH_TTL_S = 3600

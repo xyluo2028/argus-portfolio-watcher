@@ -359,7 +359,8 @@ def test_economic_events_on_a_weekend_and_monday_start_on_friday(monkeypatch, tm
 
 def test_economic_events_retry_soon_when_today_is_missing(monkeypatch):
     asked = []
-    answers = {"2026-10-31": [{"gmt": "10:00", "country": US, "eventName": "Michigan Consumer Sentiment"}]}
+    answers = {"2026-10-29": [{"gmt": "08:30", "country": US, "eventName": "Durable Goods Orders"}],
+               "2026-10-31": [{"gmt": "10:00", "country": US, "eventName": "Michigan Consumer Sentiment"}]}
     now = [datetime(2026, 10, 29, 20, 0, tzinfo=UTC)]  # a Thursday; `date=10-30` came back empty
     _at(monkeypatch, now)
     p = MacroProvider(client=_nasdaq_client(answers, asked))
@@ -396,7 +397,8 @@ def test_economic_calendar_one_failed_day_costs_only_that_day(monkeypatch, tmp_p
     cpi = {"gmt": "08:30", "country": US, "eventName": "Core CPI", "actual": "0.3%"}
     ppi = {"gmt": "08:30", "country": US, "eventName": "PPI MoM"}
     answers = {"2026-11-11": [cpi], "2026-11-12": [{"gmt": "08:30", "country": US, "eventName": "Initial Jobless Claims"}],
-               "2026-11-14": [ppi]}
+               "2026-11-13": [{"gmt": "08:30", "country": US, "eventName": "Retail Sales"}], "2026-11-14": [ppi],
+               "2026-11-17": [{"gmt": "11:30", "country": US, "eventName": "3-Month Bill Auction"}]}
     now = [datetime(2026, 11, 12, 2, 30, tzinfo=UTC)]
     _at(monkeypatch, now)
     fail: set[str] = set()
@@ -438,6 +440,45 @@ def test_economic_calendar_every_day_failing_serves_the_kept_releases(monkeypatc
     assert note == "Nasdaq calendar: 8 of 8 days unavailable (403); showing saved releases"
 
 
+def test_economic_calendar_keeps_upcoming_days_nasdaq_drops(monkeypatch, tmp_path):
+    # Sunday 11-29, 20:30 EST (B-135): the week ahead as Nasdaq first served it, Wednesday's query empty.
+    nfp = {"gmt": "08:30", "country": US, "eventName": "Nonfarm Payrolls", "consensus": "92K"}
+    ism = {"gmt": "10:00", "country": US, "eventName": "ISM Manufacturing PMI", "consensus": "55.2"}
+    answers = {"2026-11-28": [{"gmt": "08:30", "country": US, "eventName": "Goods Trade Balance", "actual": "-149.50B"}],
+               "2026-12-01": [{"gmt": "09:45", "country": US, "eventName": "Chicago PMI"}],
+               "2026-12-02": [ism],
+               "2026-12-04": [{"gmt": "08:30", "country": US, "eventName": "Initial Jobless Claims"}],
+               "2026-12-05": [nfp]}
+    now = [datetime(2026, 11, 30, 1, 30, tzinfo=UTC)]
+    _at(monkeypatch, now)
+    rows, note = MacroProvider(client=_nasdaq_client(answers), cache_dir=tmp_path).economic_calendar(5)
+    assert ("2026-12-04", "Nonfarm Payrolls") in {(e["date"], e["event"]) for e in rows}
+    assert note == "Nasdaq calendar: no rows for Wed 12-02"  # never seen: named, not skipped
+
+    # After a restart Nasdaq answers only Tuesday's query, with a new consensus, and Thursday's.
+    for d in ("2026-11-28", "2026-12-01", "2026-12-05"):
+        answers[d] = []
+    answers["2026-12-02"] = [ism | {"consensus": "55.0"}]
+    p = MacroProvider(client=_nasdaq_client(answers), cache_dir=tmp_path)
+    rows, note = p.economic_calendar(5)
+    got = [(e["date"], e["event"], e["consensus"]) for e in rows]
+    assert got == [("2026-11-27", "Goods Trade Balance", None), ("2026-11-30", "Chicago PMI", None),
+                   ("2026-12-01", "ISM Manufacturing PMI", "55.0"),  # the day's newer answer replaces it, once
+                   ("2026-12-03", "Initial Jobless Claims", None), ("2026-12-04", "Nonfarm Payrolls", "92K")]  # kept
+    assert note == ("Nasdaq calendar: no rows for Wed 12-02; Fri 11-27, Mon 11-30, Fri 12-04 missing from the "
+                    "latest answer, showing rows saved earlier")
+
+    # A day with a gap is fetched again within the hour, not after 6 h.
+    asked = []
+    p._client = _nasdaq_client(answers, asked)
+    now[0] += timedelta(minutes=59)
+    p.economic_calendar(5)
+    assert not asked
+    now[0] += timedelta(minutes=2)
+    p.economic_calendar(5)
+    assert asked
+
+
 def test_market_context_reports_a_partial_calendar_plainly(make_argus, monkeypatch):
     a = make_argus()
     monkeypatch.setattr(a.screener, "largest", lambda n: [])
@@ -448,6 +489,7 @@ def test_market_context_reports_a_partial_calendar_plainly(make_argus, monkeypat
     out = a.market_context()
     assert out["errors"]["events"] == "Nasdaq calendar: 1 of 24 days unavailable (403)"
     assert out["calendar"]["all_count"] == 1  # the rows that did come back are shown
+    assert out["calendar"]["warning"] == out["errors"]["events"]  # also on the Markets calendar card (B-135)
 
 
 def _row(sym, price, prev, hi, lo, a50, a200, hi52, lo52):

@@ -521,7 +521,8 @@ export interface MarketContext {
   yield_curve: { as_of: string; spread_10y_2y: number | null; spread_10y_3m: number | null;
                  lines: { label: string; date: string; points: { tenor: string; yield: number | null }[] }[] } | null;
   calendar: { fomc: { date: string; days: string; month: string; projections: boolean }[];
-              events: EconEvent[]; all_events: EconEvent[]; all_count: number } | null;
+              events: EconEvent[]; all_events: EconEvent[]; all_count: number;
+              warning?: string | null } | null;
 }
 
 export interface ScreenerStatus {
