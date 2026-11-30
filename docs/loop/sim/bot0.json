@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-11-27T03:23:06.215667+00:00",
+ "created_at": "2026-11-30T02:49:51.831884+00:00",
  "tables": {
   "portfolio": [
    {
@@ -189,6 +189,22 @@
     "external_id": "sim-2026-11-24-BUY-INTU-2.8563",
     "deleted": false,
     "created_at": "2026-11-25T02:16:13.474608+00:00"
+   },
+   {
+    "id": 12,
+    "portfolio_id": 1,
+    "type": "BUY",
+    "symbol": "SPY",
+    "qty": 0.8282,
+    "price": 724.385,
+    "fee": 0.0,
+    "amount": 0.0,
+    "ts": "2026-11-27T21:00:00+00:00",
+    "note": "Partial SPY re-add with idle cash: breadth turned (60% of top 500 above 50d, 0 new lows, F&G 29 of 7 parts); price trigger 733 not yet met so no selling to fund it (thesis note)",
+    "source": "api",
+    "external_id": "sim-2026-11-27-BUY-SPY-0.8282",
+    "deleted": false,
+    "created_at": "2026-11-30T02:24:44.499920+00:00"
    }
   ],
   "target": [],
@@ -399,6 +415,17 @@
     "active": true,
     "created_by": "api",
     "created_at": "2026-11-27T02:19:06.830584+00:00"
+   },
+   {
+    "id": 13,
+    "account_id": 1,
+    "symbol": "SPY",
+    "kind": "price_below",
+    "threshold": 700.0,
+    "note": "SPY re-add invalidation (note 18): below 700 with weak breadth -> trim back to ~24%",
+    "active": true,
+    "created_by": "cli",
+    "created_at": "2026-11-30T02:25:05.686291+00:00"
    }
   ],
   "alert_event": [
@@ -591,6 +618,42 @@
     "created_by": "api",
     "created_at": "2026-11-26T02:15:40.493092+00:00",
     "updated_at": "2026-11-26T02:15:40.493096+00:00"
+   },
+   {
+    "id": 16,
+    "account_id": 1,
+    "symbol": "NVDA",
+    "kind": "note",
+    "text": "Hold, 11-27 half-day round. Closed 150.49 (+0.8%; range 145.39-151.98, never closed below my 145 exit). EDGAR still shows no 10-Q (due ~12-04, FQ3 ended 10-25) and no NT 10-Q; 8-Ks 11-11 and 11-22 are item 5.02 (officer changes: Huang out, then back). Huang testifies to Congress this week. Exit rule unchanged: sell all on a close below 145 or an NT 10-Q / missed 12-04 deadline.",
+    "review_on": "2026-12-04",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-11-30T02:17:21.663017+00:00",
+    "updated_at": "2026-11-30T02:17:21.663023+00:00"
+   },
+   {
+    "id": 17,
+    "account_id": 1,
+    "symbol": "SPY",
+    "kind": "note",
+    "text": "No re-add, 11-27 round. S&P +1.6% on the half day and +5.6% on the week (best of 2026), but SPY closed 728.32, below its 200d (733.3, Argus history) and far below its 50d (757.2); sectors above 50d 7/11 but VIX 23.8 and fear & greed 9 (partial). Rule stands: re-add the trimmed 1.5 shares on a close above 733 with breadth confirming. Cash 625 kept as dry powder before jobs (12-04) and FOMC (12-09).",
+    "review_on": "2026-12-04",
+    "archived": true,
+    "created_by": "cli",
+    "created_at": "2026-11-30T02:17:22.838484+00:00",
+    "updated_at": "2026-11-30T02:24:54.664112+00:00"
+   },
+   {
+    "id": 18,
+    "account_id": 1,
+    "symbol": "SPY",
+    "kind": "thesis",
+    "text": "Partial re-add of the trimmed core with idle cash, 11-27 round: buy ~0.83 sh (~$600) at the half-day mid. Note 12's second re-add trigger (breadth turns) is now met per Argus breadth once the universe built: 60.2% of the top 500 above their 50d, 59.4% above 200d, 419 adv / 79 dec, 14 new highs vs 0 lows; fear & greed 29 (7 of 7), up from single digits; S&P +5.6% on the week. The price trigger (close > 733 / 200d 733.3) is not met (728.32), so only idle cash goes in, nothing is sold to fund it; the remaining ~0.7 sh of the trim waits for a close above 733. SPY -> ~30% of the account (cap 50%). Invalidation: S&P closes back below 700 (11-20 low area ~690) with breadth under 40% above 50d -> trim back to ~24%.",
+    "review_on": "2026-12-11",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-11-30T02:24:44.158979+00:00",
+    "updated_at": "2026-11-30T02:24:44.158984+00:00"
    }
   ],
   "peer_list": [],

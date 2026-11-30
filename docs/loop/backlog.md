@@ -804,6 +804,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r015: TIP post-market −1.00% (single print) on a bond holiday while IEF +0.02%, TLT −0.06% (macro #7)
 - r016: a VCIT +0.70% after-hours print supplies ~$72 of $145 after-hours P&L
 - r026: on Thanksgiving night the Dashboard showed "After hours +$54.62" from Wednesday 8 pm prices with no date (trader r026 #6)
+- r027: Sunday night the Dashboard after-hours line shows Friday's post-market move with no date, desktop and 390 px (trader r027 #6)
 - status: open
 
 ### B-109 Simulate prices trades at the 4 pm close during extended hours and doesn't say which price it used
@@ -885,6 +886,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - reported by: multibagger r009
 - evidence: TOST's FTC lawsuit reached the investor as two headlines; `research.news` has no summary field; no 8-K/10-Q list though Argus reads EDGAR (rounds/009/investor-multibagger.md #4)
 - r026: the trader's top recommendation: show filing status for holdings (unfiled/late 10-Q, NT 10-Q, new 8-Ks); NVDA reported 11-17 and its 10-Q is still not on EDGAR 10 days later with nothing in Argus saying so (trader r026 #4)
+- r027: NVDA day 13 after its report, still no 10-Q and no NT 10-Q on EDGAR; its 8-K item 5.02 officer changes are invisible in Argus (trader r027 #5)
 - status: open
 
 ### B-122 Yahoo FCF beside an SEC OCF margin that implies twice the cash flow (HRMY $183M vs ~$355M)
@@ -941,11 +943,14 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-135 Upcoming economic-calendar rows disappear when Nasdaq's feed drops a day (payrolls 11-06 gone)
 - kind: bug · severity: medium
-- reported by: income r012, macro r012, macro r013, income r013, macro r015, income r015
+- reported by: income r012, macro r012, macro r013, income r013, macro r015, income r015, trader r027
 - evidence: Fri 11-06 payrolls was listed in r011; tonight Nasdaq returns no US rows for 11-06 and Markets jumps from Thu 11-05 to Tue 11-10 with no warning. Argus keeps previously seen rows only for past days (rounds/012/investor-income.md #3, investor-macro.md #3)
 - r013: payrolls 11-06 back, only because Nasdaq restored it; still no protection
 - r015: see B-156: one day's 403 now empties the whole calendar, kept rows included
-- status: open
+- r027: the calendar for the week of 11-30 has 7 rows: no ISM manufacturing, no payrolls, nothing on 11-30, 12-01, 12-02 or 12-04, and no error or warning; Argus's own headlines mention the coming jobs report (rounds/027/trader.md #3)
+- acceptance: when the economic-calendar feed returns no US rows for a weekday in the displayed future window (or a fetch fails), Argus keeps rows it saw earlier for that day and the calendar response carries a visible warning naming the missing days (shown on Markets); a day that was never seen is reported as missing rather than silently skipped; live: the 11-30 week either shows ISM/payrolls or warns which days have no data; test: a feed response missing a weekday → previously stored rows kept and a warning returned
+- note: mostly the feed: Nasdaq answers some dates (future ones too) with an empty 200 for hours; Argus kept rows only from the last session to today, treated empty as quiet, and backfilled only failed requests from memory. Now future days persist in `econ_releases.json` (newer rows replace a day's rows; missing days keep saved rows), every trading day without US rows is named in `calendar.warning` / `errors.events` and shown on the Markets calendar card, and a gappy fetch is retried within the hour. Live: ISM 12-01 shown with a warning naming 12-02..12-04 as never seen. Caveat: `data/` is fresh every loop session, so saved rows don't carry across rounds. Nasdaq date mix-ups (CPI on 12-09 instead of 12-10) remain
+- status: done (r027, 9413401)
 
 ### B-137 Stock page's Reported financials table stops before the quarter just reported
 - kind: ux · severity: medium
@@ -1490,6 +1495,34 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - kind: ux · severity: low
 - reported by: trader r026
 - evidence: the sector drift table has an "ETF" row instead of look-through sectors (rounds/026/trader.md #8)
+- status: open
+
+### B-210 VIX 1D change still uses the Thanksgiving bar (−11.16% shown, −15.84% actual)
+- kind: bug · severity: medium
+- reported by: trader r027
+- evidence: after B-204 the VIX gauge's `last` is right (23.81, dated 11-27) but `change` −2.99 is against the 11-26 holiday bar (26.80) instead of the 11-25 session close (28.29); the sparkline still plots the 11-26 bar (rounds/027/trader.md #1)
+- acceptance: market context computes every stock/ETF/index gauge's prior close, 1D change and sparkline from NYSE-session bars only (the same filter B-204 applies to `last`); on 11-27 night the VIX gauge reads 23.81 with change ≈ −4.48 (−15.8%) vs the 11-25 close 28.29, and its sparkline has no 11-26 point; fear & greed's VIX parts agree; futures/FX/crypto unchanged; test: a series with a holiday bar between two sessions → change is against the earlier session
+- note: the bar filter was fine; Yahoo's Black Friday ^VIX quote carried Cboe's Thanksgiving close as `regularMarketPreviousClose` and `with_quote` overwrote the 11-25 session close with it; now ignored when a non-session bar lies between the quote's session and the prior session. Live: VIX change −2.99 (−11.16%) → −4.48 (−15.84%), sparkline 26.80 → 28.29
+- status: done (r027, b6710dd)
+
+### B-211 Stock page mixes SEC and Finnhub profit figures with opposite signs (BYND operating margin +125%, ROE +28.9% next to net margin −120%)
+- kind: bug · severity: medium
+- reported by: trader r027
+- evidence: `/api/fundamentals/BYND` operating margin +125.37% (Finnhub), ROE +28.9%, ROA +57.9% while every SEC quarter has an operating loss and SEC net margin is −120%; LYV ROE +200% next to net margin −0.19% (rounds/027/trader.md #2)
+- acceptance: on the stock page/fundamentals, operating margin, ROE and ROA come from SEC statements (TTM) when SEC data exists, consistent with the SEC net margin; when only a third-party figure exists and its sign contradicts SEC net income/operating income it is dropped (null) rather than shown; BYND's operating margin, ROE and ROA are negative or null, LYV's ROE is not positive while its net margin is negative; companies like MSFT and AAPL change little; each figure's source is still labelled; regression test with a BYND-like fixture
+- note: B-178's year guard dropped a full year smaller than its 9 months, which is normal for a loss-maker, so BYND's Q4 operating income was withheld and Finnhub's +125% filled the gap; the guard now applies only when the 9 months were profitable. ROE/ROA now SEC TTM net income ÷ newest equity/total assets (null when equity ≤ 0); provider figures contradicting SEC signs are nulled. Live: BYND op margin +125.4% → −117.9%, ROE +28.9% → n/m, ROA +57.9% → −69.5%; LYV ROE +200% → −11.8%; MSFT ROE 33.2 → 30.3; AAPL 127.6 → 117.9. LYV op margin still Finnhub 3.23% (Q4 withheld by the guard; sign consistent)
+- status: done (r027, 8981a25)
+
+### B-212 Screener and breadth unavailable ~12 minutes after a restart; the banner says to press Build while a build runs
+- kind: perf · severity: medium
+- reported by: trader r027
+- evidence: `/api/screener` polled every minute 02:13–02:24 UTC; market-context breadth error says "Screener page → Build" while the startup build is already running; the trader's SPY decision flipped once breadth loaded (rounds/027/trader.md #4)
+- status: open
+
+### B-213 A half-day sim trade is stamped 21:00 UTC (4 pm ET), after the 1 pm early close
+- kind: bug · severity: low
+- reported by: trader r027
+- evidence: `trades_this_session[0].ts` 2026-11-27T21:00Z vs `market-status` `last_close` 18:00Z (rounds/027/trader.md #7); the fix is in `scripts/sim.py`, which the loop may not edit: for a human
 - status: open
 
 ## Done
