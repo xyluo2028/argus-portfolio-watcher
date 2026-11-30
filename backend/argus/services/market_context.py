@@ -123,9 +123,10 @@ def session_closes(closes: dict[date, float]) -> dict[date, float]:
     return {d: v for d, v in closes.items() if d in days}
 
 
-def with_quote(closes: dict[date, float], row: dict | None) -> dict[date, float]:
+def with_quote(closes: dict[date, float], row: dict | None, raw: dict[date, float] | None = None) -> dict[date, float]:
     """Daily closes ending with the quote: its price on its session and its previous close on the
-    session before, replacing whatever the bars hold there (or fill in when a bar is missing)."""
+    session before, replacing whatever the bars hold there (or fill in when a bar is missing).
+    `raw` is the bars before dropping non-session days (session_closes)."""
     price = _num((row or {}).get("regularMarketPrice"))
     t = (row or {}).get("regularMarketTime")
     day = datetime.fromtimestamp(t, UTC).astimezone(NY).date() if isinstance(t, (int, float)) else None
@@ -139,6 +140,10 @@ def with_quote(closes: dict[date, float], row: dict | None) -> dict[date, float]
     d, before = sessions
     out = {k: v for k, v in closes.items() if k <= before}
     prev = _num(row.get("regularMarketPreviousClose"))
+    if prev and any(before < k < d for k in raw or ()):
+        # The quote's previous close is an off-session bar's (^VIX's Thanksgiving close on Black
+        # Friday), not the last session's: that session's own bar stands (B-210).
+        prev = None
     if prev:
         out[before] = prev
     out[d] = price
@@ -314,7 +319,8 @@ def build(closes: dict[str, dict[date, float]], curve: dict[date, dict[str, floa
           fomc: list[dict] | None, events: list[dict] | None, today: date, stocks: dict | None = None,
           quotes: list[dict] | None = None) -> dict:
     rows = {r.get("symbol"): r for r in quotes or []}
-    closes = {s: with_quote(session_closes(c) if nyse_calendar(s) else c, rows.get(s)) for s, c in closes.items()}
+    closes = {s: with_quote(session_closes(c), rows.get(s), c) if nyse_calendar(s) else with_quote(c, rows.get(s))
+              for s, c in closes.items()}
     gauges = []
     for sym, label, kind in GAUGES:
         c = closes.get(sym) or {}
