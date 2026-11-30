@@ -62,7 +62,8 @@ function secQuarters(key: string, sec: SecCoverage | null | undefined): string[]
 // Figures that come from SEC's four quarters when current, else a provider: they always say which, so a
 // card mixing the two can't pass one source's figure off as the other's.
 const SEC_WINDOW = new Set(["revenue_ttm", "eps_ttm", "pe_ttm", "revenue_growth_q_yoy_pct", "gross_margin_pct",
-  "operating_margin_pct", "net_margin_pct", "ocf_margin_pct", "eps_growth_yoy_pct", "eps_growth_q_yoy_pct"]);
+  "operating_margin_pct", "net_margin_pct", "ocf_margin_pct", "eps_growth_yoy_pct", "eps_growth_q_yoy_pct", "roe_pct",
+  "roa_pct"]);
 // Latest quarter vs the same quarter a year earlier, rather than a four-quarter window.
 const QUARTER_YOY = new Set(["revenue_growth_q_yoy_pct", "eps_growth_q_yoy_pct"]);
 const LABELED_SOURCE = new Set([...SEC_WINDOW, "fcf_ttm", "fcf_margin_pct"]);

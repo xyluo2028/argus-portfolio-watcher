@@ -758,6 +758,79 @@ def test_valuation_card_net_margin_follows_eps_sign(settings):
     assert out["metrics"]["net_margin_pct"] is None and out["sources"]["net_margin_pct"] == "sec"
 
 
+def _loss_facts(year_op: bool = True, balance: bool = True):
+    """BYND-like quarters (millions): operating losses every quarter, fiscal Q4 only as the year less 9
+    months (the year's loss rightly bigger than the 9 months'), a net loss, negative equity."""
+    q = [("2025-07-01", "2025-09-30", 70.2, -98.1, -97.0), ("2026-01-01", "2026-03-31", 58.2, -41.1, -28.5),
+         ("2026-04-01", "2026-06-30", 68.8, -30.8, 16.4), ("2026-07-01", "2026-09-30", 64.5, -93.0, -82.8)]
+    ytd = [("2025-01-01", "2025-09-30", 200.0, -200.0, -300.0, "10-Q"),
+           ("2025-01-01", "2025-12-31", 261.6, -333.6, -400.0, "10-K")]
+    g = {tag: {"units": {"USD": [_fact(a, b, row[i]) for a, b, *row in q] +
+                         [_fact(a, b, row[i], form) for a, b, *row, form in ytd if year_op or tag != "OperatingIncomeLoss"
+                          or form != "10-K"]}}
+         for i, tag in enumerate(("Revenues", "OperatingIncomeLoss", "NetIncomeLoss"))}
+    if balance:
+        inst = lambda end, v: {"end": end, "val": v, "form": "10-Q", "filed": "2026-11-01"}  # noqa: E731
+        g["StockholdersEquity"] = {"units": {"USD": [inst("2025-12-31", -1.0), inst("2026-09-30", -6.6)]}}
+        g["Assets"] = {"units": {"USD": [inst("2025-12-31", 614.7), inst("2026-09-30", 435.4)]}}
+    return {"facts": {"us-gaap": g}}
+
+
+def test_sec_roe_roa_and_operating_margin_for_a_loss_maker():
+    """B-211: BYND's derived Q4 operating loss was withheld (a year below its 9 months looked mis-tagged),
+    so no SEC operating margin; ROE and ROA had no SEC figures at all."""
+    from argus.providers.sec_edgar import ttm_figures
+
+    fin = build_financials(_loss_facts(), "quarterly", 8)
+    assert fin["periods"][3]["operating_income"] == pytest.approx(-133.6) and "withheld" not in fin["periods"][3]
+    assert (fin["periods"][0]["equity"], fin["periods"][0]["total_assets"]) == (-6.6, 435.4)
+    t = ttm_figures(fin)
+    rev, ni = 64.5 + 68.8 + 58.2 + 61.6, -82.8 + 16.4 - 28.5 - 100.0
+    assert t["operating_margin_pct"] == pytest.approx((-93.0 - 30.8 - 41.1 - 133.6) / rev * 100)
+    assert t["net_margin_pct"] == pytest.approx(ni / rev * 100)
+    assert "roe_pct" in t and t["roe_pct"] is None  # a loss over negative equity isn't a return
+    assert t["roa_pct"] == pytest.approx(ni / 435.4 * 100)
+    # A positive year below a profitable 9 months is still a mis-tag (B-178).
+    fix = {"facts": {"us-gaap": {
+        "Revenues": {"units": {"USD": [_fact("2025-01-01", "2025-09-30", 900), _fact("2025-01-01", "2025-12-31", 1200, "10-K")]}},
+        "OperatingIncomeLoss": {"units": {"USD": [
+            _fact("2025-01-01", "2025-09-30", 300), _fact("2025-01-01", "2025-12-31", 90, "10-K")]}}}}}
+    assert build_financials(fix, "quarterly")["periods"][0]["withheld"] == ["operating_income"]
+
+
+def test_stock_page_profit_figures_agree_with_sec_in_sign(settings):
+    """B-211: BYND showed Finnhub's operating margin +125%, ROE +28.9% and ROA +57.9% beside an SEC net
+    margin of -120%. SEC's own figures win; a provider's that SEC can't replace and whose sign its income
+    contradicts is blanked, labelled as SEC's; a profitable company keeps the provider's."""
+    from argus.app import Argus
+    from argus.services.market import MarketService
+
+    st = dataclasses.replace(settings, sec_user_agent="argus test@example.com")
+    fields = ["operating_margin_pct", "net_margin_pct", "roe_pct", "roa_pct"]
+    finnhub = _Fund("finnhub", {"operating_margin_pct": 125.37, "roe_pct": 28.9, "roa_pct": 57.91, "roi_pct": 3.5})
+    sec = _FakeSec(_loss_facts())
+    a = Argus(st, market_factory=lambda engine, s: MarketService(engine, s, [], None, [finnhub], sec=sec))
+    out = a.fundamentals("BYND", fields)
+    m, src = out["metrics"], out["sources"]
+    assert m["operating_margin_pct"] < 0 and m["net_margin_pct"] < 0 and m["roa_pct"] < 0
+    assert m["roe_pct"] is None
+    assert all(src[f] == "sec" for f in fields)
+    # No SEC operating margin (a quarter missing) nor balance sheet: Finnhub's figures go, their sign
+    # contradicting every reported quarter's operating loss and the TTM net loss.
+    sec.facts = _loss_facts(year_op=False, balance=False)
+    out = a.fundamentals("BYND", fields + ["roi_pct"], refresh=True)
+    assert all(out["metrics"][f] is None and out["sources"][f] == "sec" for f in ("operating_margin_pct", "roe_pct",
+                                                                                     "roa_pct"))
+    assert out["metrics"]["roi_pct"] == 3.5  # not vetted: no SEC counterpart
+    # Profitable, no balance sheet in SEC's facts: Finnhub's ROE and ROA agree in sign and stand.
+    finnhub.data = {"roe_pct": 33.2, "roa_pct": 19.7}
+    sec.facts = _margin_facts()
+    out = a.fundamentals("MSFT", fields, refresh=True)
+    assert out["metrics"]["operating_margin_pct"] == pytest.approx(25) and out["sources"]["operating_margin_pct"] == "sec"
+    assert (out["metrics"]["roe_pct"], out["sources"]["roe_pct"]) == (33.2, "finnhub")
+    assert (out["metrics"]["roa_pct"], out["sources"]["roa_pct"]) == (19.7, "finnhub")
+
+
 def test_valuation_card_margins_and_fcf_margin_from_one_source(settings):
     """MSFT: Finnhub's margins ran a quarter behind the SEC revenue/EPS/FCF on the same card. HRMY/TOST:
     SEC tags no capex, so the card showed Yahoo FCF ÷ SEC revenue (19.0% vs ~37% OCF margin on SEC)."""

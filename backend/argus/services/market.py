@@ -59,13 +59,15 @@ BATCH_FIRST_MIN = 5  # quote lookups at least this big go to a batch provider fi
 # valuation card agrees with the quarterly statements (Yahoo's revenue and Finnhub's quarterly growth can
 # lag a 10-Q by weeks; Finnhub's margins and EPS growth too). fcf_ttm and fcf_margin_pct come from SEC whenever
 # it has them. An EPS growth SEC supplies as None is "not meaningful" (loss or near-zero base) and stays blank,
-# and so does a net margin SEC can't put on EPS's footing (a profit against a loss per share, no share count).
+# and so does a net margin SEC can't put on EPS's footing (a profit against a loss per share, no share count),
+# or an ROE over equity at or below zero. A provider's margin or return whose sign SEC's income contradicts
+# (Finnhub's +125% operating margin for BYND's operating losses, B-211) is blanked too.
 SEC_WINDOW_FIELDS = ("revenue_ttm", "eps_ttm", "revenue_growth_q_yoy_pct", "gross_margin_pct",
                      "operating_margin_pct", "net_margin_pct", "ocf_margin_pct", "eps_growth_yoy_pct",
-                     "eps_growth_q_yoy_pct")
-SEC_NOT_MEANINGFUL = ("eps_growth_yoy_pct", "eps_growth_q_yoy_pct", "net_margin_pct")
+                     "eps_growth_q_yoy_pct", "roe_pct", "roa_pct")
+SEC_NOT_MEANINGFUL = ("eps_growth_yoy_pct", "eps_growth_q_yoy_pct", "net_margin_pct", "roe_pct", "roa_pct")
 SEC_PERIOD_SLACK_DAYS = 7  # 52/53-week fiscal quarters end on slightly different dates
-FUNDAMENTALS_VERSION = 14  # bump to invalidate cached rows when merge rules change
+FUNDAMENTALS_VERSION = 15  # bump to invalidate cached rows when merge rules change
 
 log = logging.getLogger("argus.market")
 
@@ -636,9 +638,10 @@ class MarketService:
             periods = [m["_period_end"] for n, m in by_provider.items() if n != "sec" and m.get("_period_end")]
             if provider_ahead_of_sec(sec["_sec"]["latest_period"], periods):
                 # One window per figure family: the providers' newer quarter, not SEC's older one.
-                by_provider["sec"] = {k: v for k, v in sec.items() if k not in SEC_WINDOW_FIELDS} | {
+                by_provider["sec"] = {k: v for k, v in sec.items() if k not in (*SEC_WINDOW_FIELDS, "_signs")} | {
                     "_sec": sec["_sec"] | {"ttm_quarters": None}}
         names = [p.name for p in self.fundamentals_providers if p.name in by_provider]
+        signs = by_provider.get("sec", {}).get("_signs", {})
         metrics, sources = {}, {}
         for field in METRIC_FIELDS:
             order = sorted(names, key=lambda n: n != "yahoo") if field in PRICE_CURRENCY_FIELDS else names
@@ -646,6 +649,8 @@ class MarketService:
             for n in order:
                 v = by_provider[n].get(field)
                 if v is not None or (n == "sec" and field in SEC_NOT_MEANINGFUL and field in by_provider[n]):
+                    if n != "sec" and field in signs and v * signs[field] < 0:
+                        v, n = None, "sec"  # contradicted by SEC's income: blank, labelled as SEC's call
                     metrics[field], sources[field] = v, n
                     break
         if metrics and by_provider.get("sec", {}).get("_sec"):

@@ -26,14 +26,17 @@ const rel = (a: number | null | undefined, b: number | null | undefined) => (a !
 const peTtm = (m: Metrics, p: number | null | undefined) =>
   m.eps_ttm == null ? m.pe_ttm ?? null : m.eps_ttm > 0 ? (p ? p / m.eps_ttm : m.pe_ttm ?? null) : null;
 
-// EPS growth SEC's quarters could work out but that means nothing (from a loss, or a base near zero): the
-// API sends it as null rather than leaving it out, so no provider's figure takes its place.
-const SEC_NM_GROWTH = new Set(["eps_growth_yoy_pct", "eps_growth_q_yoy_pct"]);
+// EPS growth SEC's quarters could work out but that means nothing (from a loss, or a base near zero), a
+// net margin SEC can't put on EPS's footing, an ROE over negative equity, or a provider's margin or return
+// whose sign SEC's income contradicts: the API sends it as null rather than leaving it out, so no
+// provider's figure takes its place.
+const SEC_NM = new Set(["eps_growth_yoy_pct", "eps_growth_q_yoy_pct", "operating_margin_pct", "net_margin_pct",
+  "roe_pct", "roa_pct"]);
 
 /** A figure with no meaningful value (P/E on zero or negative EPS, EPS growth from a loss or near-zero
- * base): shown as "n/m", not left out. */
+ * base, ROE over negative equity): shown as "n/m", not left out. */
 export function notMeaningful(key: string, m: Metrics | undefined): boolean {
-  if (SEC_NM_GROWTH.has(key)) return !!m && key in m && m[key] === null;
+  if (SEC_NM.has(key)) return !!m && key in m && m[key] === null;
   return key === "pe_ttm" && m?.eps_ttm != null && m.eps_ttm <= 0;
 }
 
@@ -75,8 +78,10 @@ const DEFS: MetricDef[] = [
   { key: "fcf_margin_pct", short: "FCF margin", label: "FCF margin", kind: "pct", title: "Free cash flow ÷ revenue from one source: SEC's four quarters when it has capex, else one provider's FCF and revenue; blank rather than mixing sources" },
   // Stock page only, in FCF margin's place when SEC's filings tag no capex (not a dashboard column).
   { key: "ocf_margin_pct", short: "OCF margin", label: "Operating cash flow margin", kind: "pct", title: "Operating cash flow ÷ revenue over SEC's four quarters, shown because the filings don't report capex, so there's no FCF margin" },
-  { key: "roe_pct", short: "ROE", label: "Return on equity", kind: "pct" },
-  { key: "roa_pct", short: "ROA", label: "Return on assets", kind: "pct" },
+  { key: "roe_pct", short: "ROE", label: "Return on equity", kind: "pct",
+    title: "Net income over SEC's four quarters ÷ the newest quarter's equity (source: sec), else the data provider's; n/m at negative equity or when the provider's sign contradicts SEC's income" },
+  { key: "roa_pct", short: "ROA", label: "Return on assets", kind: "pct",
+    title: "Net income over SEC's four quarters ÷ the newest quarter's total assets (source: sec), else the data provider's; n/m when the provider's sign contradicts SEC's income" },
   { key: "roic_pct", short: "ROIC", label: "Return on invested capital", kind: "pct", title: "Operating profit after tax ÷ debt + equity (TTM)" },
   // momentum (to the latest close; price-relative ones use the live price)
   { key: "return_1w_pct", short: "1W", label: "1 week", kind: "signed", range: "5D" },

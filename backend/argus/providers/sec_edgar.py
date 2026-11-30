@@ -79,6 +79,10 @@ CONCEPTS: tuple[Concept, ...] = (
                       "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities")),
 )
 
+# Balance-sheet lines at each period end, for ROE and ROA beside the TTM income (as the screener's
+# roe_ttm_pct: the parent's equity, matching the parent's net income, and total assets at the newest end).
+INSTANTS = {"equity": ("StockholdersEquity", "EquityAttributableToOwnersOfParent"), "total_assets": ("Assets",)}
+
 # Weighted diluted share count, for a fiscal Q4 the filer tags as a 3-month period.
 DILUTED_SHARES_TAGS = ("WeightedAverageNumberOfDilutedSharesOutstanding", "AdjustedWeightedAverageShares")
 BASIC_SHARES_TAGS = ("WeightedAverageNumberOfSharesOutstandingBasic",)
@@ -290,9 +294,11 @@ def series_for(rows: list[dict], period: str, additive: bool, positive: bool = F
     year and year to date; the ends of the periods left empty that way go into `withheld`."""
     durations = _duration_rows(rows)
     if positive:
+        # Only against a profitable shorter period: a loss-maker's year is rightly below its 9 months
+        # (BYND's operating loss, B-211).
         for (start, end), (v, _) in list(durations.items()):
             if _is_year((end - start).days) and any(
-                    s >= start and e <= end and (s, e) != (start, end) and pv > v
+                    s >= start and e <= end and (s, e) != (start, end) and pv > v and pv > 0
                     for (s, e), (pv, _) in durations.items()):
                 del durations[(start, end)]
                 if withheld is not None:
@@ -365,6 +371,12 @@ def build_financials(facts: dict, period: str = "quarterly", limit: int = 8, tod
         for end in sorted(ends):
             if end in by_end and field not in by_end[end]:
                 by_end[end].setdefault("withheld", []).append(field)
+    for field, tags in INSTANTS.items():
+        rows, unit = _pick_series(facts, Concept(field, tags))
+        for end, v in _instant_rows(rows).items():
+            if end in by_end:
+                by_end[end][field] = v
+                units.setdefault(field, unit or "")
     if period == "quarterly":
         _derive_q4_eps(facts, by_end, units, basis)
         # Tagged 3-month diluted weighted share counts, for income on EPS's footing (see ttm_figures).
@@ -386,6 +398,18 @@ def build_financials(facts: dict, period: str = "quarterly", limit: int = 8, tod
     return {"company": facts.get("entityName"), "period": period, "units": units, "periods": periods,
             **({"eps_split_adjusted": splits} if splits else {}),
             **freshness(periods[0]["period_end"] if periods else None, period, today)}
+
+
+def _instant_rows(rows: list[dict]) -> dict[date, float]:
+    """A balance-sheet value per date: a financial report's copy over other filings, then the latest."""
+    best: dict[date, tuple[float, tuple[bool, str]]] = {}
+    for r in rows:
+        if "start" in r or "end" not in r:
+            continue
+        end, rank = date.fromisoformat(r["end"]), (r.get("form", "") in REPORT_FORMS, r.get("filed", ""))
+        if end not in best or rank > best[end][1]:
+            best[end] = (float(r["val"]), rank)
+    return {end: v for end, (v, _) in best.items()}
 
 
 def _less(rows: list[dict], unit: str | None, minus: list[dict], minus_unit: str | None) -> list[dict]:
@@ -607,8 +631,10 @@ def ttm_figures(financials: dict) -> dict[str, float | None]:
     or near-zero base, see eps_growth_pct) is present as None, so no provider's figure stands in for it.
     Without capex in
     every quarter there's no FCF margin; ocf_margin_pct (operating cash flow ÷ revenue) stands in, so
-    nothing divides another source's FCF by SEC revenue. A figure is left out when a quarter lacks it
-    or it isn't in US dollars (it sits beside prices)."""
+    nothing divides another source's FCF by SEC revenue. roe_pct and roa_pct take the net margin's
+    income over the newest quarter's equity and total assets. A figure is left out when a quarter lacks it
+    or it isn't in US dollars (it sits beside prices). `_signs` holds the signs of SEC's operating and
+    net income, for vetting a provider's figure where SEC has none of its own."""
     units, out = financials.get("units", {}), {}
     last4 = _last_four_quarters(financials)
     usd_rev = units.get("revenue") == "USD"
@@ -629,6 +655,25 @@ def ttm_figures(financials: dict) -> dict[str, float | None]:
         if fcf := ttm_free_cash_flow(financials):
             out["fcf_margin_pct"] = fcf[0] / rev * 100
             out.pop("ocf_margin_pct", None)
+        if "net_margin_pct" in out:
+            # On the net margin's footing, so the three agree in sign (B-211). Equity at or below zero
+            # makes ROE meaningless (a loss over negative equity reads as a positive return): None.
+            income = out["net_margin_pct"] * rev / 100 if out["net_margin_pct"] is not None else None
+            newest = last4[0]
+            if units.get("equity") == "USD" and newest.get("equity") is not None:
+                out["roe_pct"] = income / newest["equity"] * 100 if income is not None and newest["equity"] > 0 else None
+            if units.get("total_assets") == "USD" and newest.get("total_assets"):
+                out["roa_pct"] = income / newest["total_assets"] * 100 if income is not None else None
+    # Operating income's sign when each of the newest quarters reporting it (two or more) agrees, so a
+    # withheld quarter doesn't let a provider's opposite-signed margin through.
+    signs = {}
+    op = [p["operating_income"] for p in financials.get("periods", [])[:4] if p.get("operating_income") is not None]
+    if units.get("operating_income") == "USD" and len(op) >= 2 and (all(v < 0 for v in op) or all(v > 0 for v in op)):
+        signs["operating_margin_pct"] = 1 if op[0] > 0 else -1
+    if out.get("net_margin_pct"):
+        signs["roe_pct"] = signs["roa_pct"] = 1 if out["net_margin_pct"] > 0 else -1
+    if signs:
+        out["_signs"] = signs
     if last4 and units.get("eps_diluted") == "USD/shares" and all(p.get("eps_diluted") is not None for p in last4):
         out["eps_ttm"] = round(sum(p["eps_diluted"] for p in last4), 4)
     periods = financials.get("periods", [])
