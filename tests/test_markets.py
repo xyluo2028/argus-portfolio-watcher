@@ -648,3 +648,25 @@ def test_off_calendar_symbols_keep_weekend_bars():
     btc = {date(2026, 10, 23): 81000.0, date(2026, 10, 24): 81500.0, date(2026, 10, 25): 82000.0}
     g = mc.build({"BTC-USD": btc}, None, None, None, date(2026, 10, 25))["gauges"][0]
     assert g["as_of"] == "2026-10-25" and g["last"] == 82000.0
+
+
+def test_vix_change_after_a_holiday_bar_is_against_the_earlier_session():
+    """B-210: on Black Friday ^VIX's quote gives Thanksgiving's off-session close (26.80) as its
+    previous close; the 1D change, prior close and sparkline use Wednesday's session close (28.29)."""
+    vix = _vix_series(date(2026, 11, 25)) | {date(2026, 11, 24): 26.36, date(2026, 11, 25): 28.29}
+    bars = vix | {date(2026, 11, 26): 26.80, date(2026, 11, 27): 23.81}
+    quotes = [{"symbol": "^VIX", "quoteType": "INDEX", "regularMarketPrice": 23.81, "regularMarketPreviousClose": 26.80,
+               "regularMarketTime": _ts("2026-11-27T18:15:00+00:00")}]
+    out = mc.build({"^VIX": bars, "^VIX3M": {d: v * 0.95 for d, v in bars.items()}}, None, None, None,
+                   date(2026, 11, 27), quotes=quotes)
+    g = {x["symbol"]: x for x in out["gauges"]}["^VIX"]
+    assert g["last"] == 23.81 and g["as_of"] == "2026-11-27"
+    assert g["change"] == pytest.approx(23.81 - 28.29) and g["returns"]["1D"] == pytest.approx((23.81 / 28.29 - 1) * 100)
+    assert g["spark"][-3:] == [26.36, 28.29, 23.81] and 26.80 not in g["spark"]
+    assert {p["key"]: p for p in out["fear_greed"]["components"]}["volatility"]["detail"].startswith("VIX 23.8,")
+
+    # Without a holiday bar in between, the quote's previous close still replaces the bar's.
+    quotes[0] |= {"regularMarketPrice": 28.29, "regularMarketPreviousClose": 26.40,
+                  "regularMarketTime": _ts("2026-11-25T21:15:00+00:00")}
+    g = {x["symbol"]: x for x in mc.build({"^VIX": vix}, None, None, None, date(2026, 11, 25), quotes=quotes)["gauges"]}["^VIX"]
+    assert g["change"] == pytest.approx(28.29 - 26.40)
