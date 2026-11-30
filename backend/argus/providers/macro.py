@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from argus.market_calendar import session_before
+from argus.market_calendar import session_before, sessions_between
 from argus.providers.base import ProviderError
 
 log = logging.getLogger("argus.macro")
@@ -49,6 +49,9 @@ NY = ZoneInfo("America/New_York")
 # for a weekday today is retried soon rather than held for the usual 6 h.
 ECON_TTL_S = 6 * 3600
 ECON_RETRY_S = 10 * 60
+# Nasdaq also answers some dates with no rows at all, for hours, future days included (B-135): a fetch
+# missing a trading day is held for an hour rather than 6 h.
+ECON_GAP_S = 3600
 ECON_KEEP_DAYS = 7
 # Bumped when the way rows are dated changes, so rows kept under the old dating are dropped, not doubled.
 ECON_STORE_VERSION = 2
@@ -209,7 +212,9 @@ class MacroProvider:
         Rows from that session through today are every row seen for those days, kept across fetches and
         restarts (B-034). Each day is queried on its own and fails on its own (B-156): a failed day falls
         back to its last good answer in this process, the other days and the kept rows still come back,
-        and `note` says how many days Nasdaq didn't answer."""
+        and `note` says how many days Nasdaq didn't answer. Rows for days after today are kept too, a day's
+        rows replaced by the next answer that has any (B-135): a trading day Nasdaq answers with no rows keeps
+        the rows seen for it before, and `note` names it, saying whether earlier rows stand in."""
         clean = lambda v: (html.unescape(v or "").strip() or None)  # noqa: E731
 
         def day(d: date) -> list[dict] | str:
@@ -233,6 +238,8 @@ class MacroProvider:
         # releases and the last session's actuals are the ones to read (B-126).
         start = session_before(today)
         complete = [False]
+        gap = [False]
+        end = today + timedelta(days=days)
 
         def fetch():
             # From the query after the last session (that session's rows) to one past the last day, to
@@ -251,7 +258,7 @@ class MacroProvider:
             answers = self._nasdaq_days(queries, per_day)
             offset = self.nasdaq_offset(answers)
             for d, rows in answers:
-                if not start <= d <= today + timedelta(days=days):
+                if not start <= d <= end:
                     continue
                 for x in rows:
                     when, time_et = self.nasdaq_slot(d, x["gmt"], offset)
@@ -263,24 +270,46 @@ class MacroProvider:
                 log.warning("economic calendar: no rows for %s; per-query answers %s", today, [
                     (q.isoformat(), rows if isinstance(rows, str) else len(rows), rows[0]["eventName"] if rows and not isinstance(rows, str) else None)
                     for q, rows in zip(queries, got)])
-            note = None
+            notes = []
             if failed:
                 why = ", ".join(sorted(set(failed)))
-                note = f"Nasdaq calendar: {len(failed)} of {len(queries)} days unavailable ({why})"
+                notes.append(f"{len(failed)} of {len(queries)} days unavailable ({why})")
                 if len(failed) == len(queries):
-                    note += "; showing saved releases"
+                    notes[-1] += "; showing saved releases"
+            rows = self._keep_releases(out, start, today, end)
+            # A trading day with no US rows in this answer: Nasdaq lists something (bill auctions, Redbook,
+            # claims) on every one, so an empty day is a gap in the feed, not a quiet day.
+            fetched, shown = {e["date"] for e in out}, {e["date"] for e in rows}
+            missing = [d for d in sessions_between(start, end) if d.isoformat() not in fetched]
+            gap[0] = bool(missing)
+            if len(failed) == len(queries):
+                missing = []  # every day is missing: the note above says so
+            if missing:
+                label = lambda ds: ", ".join(d.strftime("%a %m-%d") for d in ds)  # noqa: E731
+                kept = [d for d in missing if d.isoformat() in shown]
+                none = [d for d in missing if d.isoformat() not in shown]
+                if none:
+                    notes.append(f"no rows for {label(none)}")
+                if kept:
+                    notes.append(f"{label(kept)} missing from the latest answer, showing rows saved earlier")
+            note = "Nasdaq calendar: " + "; ".join(notes) if notes else None
+            if note:
                 log.warning("economic calendar: %s", note)
-            return self._keep_releases(out, start, today), note
+            return rows, note
 
-        # A fetch with a failed day, or with no rows for a weekday today, is retried soon.
-        ttl = lambda _: ECON_TTL_S if complete[0] else ECON_RETRY_S  # noqa: E731
+        # A fetch with a failed day, or with no rows for a weekday today, is retried soon; one missing
+        # another trading day within the hour.
+        ttl = lambda _: ECON_RETRY_S if not complete[0] else ECON_GAP_S if gap[0] else ECON_TTL_S  # noqa: E731
         return self._memo(f"econ:{days}:{today.isoformat()}", ttl, fetch)
 
-    def _keep_releases(self, rows: list[dict], start: date, today: date) -> list[dict]:
-        """Merge the rows from `start` (the last session) through today into the kept store and return the
-        window with every row seen for those days: a later actual fills a blank, a row missing from this
-        fetch stays."""
+    def _keep_releases(self, rows: list[dict], start: date, today: date, end: date) -> list[dict]:
+        """Merge the rows from `start` (the last session) through `end` into the kept store and return the
+        window from the store. Through today, every row seen for a day: a later actual fills a blank, a row
+        missing from this fetch stays. After today, a day in this fetch replaces the day's kept rows (times
+        and consensus move before a release), and a day missing from it keeps them (B-135)."""
         recent = {(start + timedelta(days=i)).isoformat() for i in range((today - start).days + 1)}
+        window = {(start + timedelta(days=i)).isoformat() for i in range((end - start).days + 1)}
+        ahead = {e["date"] for e in rows if e["date"] in window - recent}
         # Nasdaq gives month-on-month and year-on-year rows the same name and time ("Core PCE Price
         # Index" twice at 08:30): the key counts repeats, in the order Nasdaq lists them.
         seen: dict[tuple, int] = {}
@@ -302,15 +331,19 @@ class MacroProvider:
                     except (OSError, ValueError, KeyError) as e:
                         log.warning("econ_releases.json unreadable, starting over: %s", e)
             store = self._releases
+            for k in [k for k, e in store.items() if e["date"] in ahead]:
+                del store[k]
             for e in rows:
-                if e["date"] in recent:
+                if e["date"] in ahead:
+                    store[key(e)] = dict(e)
+                elif e["date"] in recent:
                     k = key(e)
                     old = store.get(k, {})
                     store[k] = old | {f: v for f, v in e.items() if v is not None or f not in old}
             cutoff = (today - timedelta(days=ECON_KEEP_DAYS)).isoformat()
             for k in [k for k, e in store.items() if e["date"] < cutoff]:
                 del store[k]
-            kept = [dict(e) for e in store.values() if e["date"] in recent]
+            kept = [dict(e) for e in store.values() if e["date"] in window]
             if self._releases_path:
                 try:
                     self._releases_path.parent.mkdir(parents=True, exist_ok=True)
@@ -321,4 +354,4 @@ class MacroProvider:
                     log.warning("econ_releases.json not saved: %s", e)
         # By date, then clock time ("All Day" and "Tentative" first), as Nasdaq lists them.
         slot = lambda e: (e["date"], e["time_et"] if re.fullmatch(r"\d{2}:\d{2}", e["time_et"] or "") else "")  # noqa: E731
-        return sorted(kept, key=slot) + [e for e in rows if e["date"] > today.isoformat()]
+        return sorted(kept, key=slot)

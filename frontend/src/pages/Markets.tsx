@@ -64,13 +64,15 @@ export function Markets() {
   if (!m) return <p className="muted">Loading markets…</p>;
 
   const b = m.breadth;
+  // The calendar's own gaps are shown on its card, next to the days they're about (B-135).
+  const errors = Object.entries(m.errors).filter(([k]) => !(k === "events" && m.calendar?.warning));
   const byDate = new Map<string, EconEvent[]>();
   for (const e of (allEvents ? m.calendar?.all_events : m.calendar?.events) ?? []) byDate.set(e.date, [...(byDate.get(e.date) ?? []), e]);
 
   return (
     <div className="stack">
-      {Object.keys(m.errors).length > 0 && (
-        <div className="error">Some sources didn't answer: {Object.entries(m.errors).map(([k, v]) => `${k} (${v})`).join("; ")}</div>
+      {errors.length > 0 && (
+        <div className="error">Some sources didn't answer: {errors.map(([k, v]) => `${k} (${v})`).join("; ")}</div>
       )}
 
       <section className="gauges" aria-label="Market gauges">
@@ -174,6 +176,7 @@ export function Markets() {
               <span className="muted small"> (decision on the last day, 2:00 pm ET)</span>
             </p>
           )}
+          {m.calendar.warning && <div className="error" style={{ marginBottom: 8 }}>{m.calendar.warning}</div>}
           {(
             <div className="table-wrap">
               <table>
