@@ -215,7 +215,10 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
         eps_growth_q_yoy_pct (newest quarter vs a year earlier); with source "sec" a null one is not
         meaningful (from a loss or a near-zero base, beyond ±1000%), not missing. Net income is the parent's
         share (noncontrolling interests excluded); where its TTM is a profit but eps_ttm a loss, net_margin_pct
-        is eps_ttm x mean diluted shares ÷ revenue (null without shares). pe_ttm is the current price ÷ that eps_ttm, with its source (null when EPS ≤ 0); the provider's
+        is eps_ttm x mean diluted shares ÷ revenue (null without shares). roe_pct and roa_pct from SEC are
+        that TTM net income ÷ the newest quarter's equity / total assets (roe_pct null at equity ≤ 0); a
+        provider's operating margin, ROE or ROA whose sign SEC's operating or net income contradicts is
+        null with source "sec". pe_ttm is the current price ÷ that eps_ttm, with its source (null when EPS ≤ 0); the provider's
         P/E only when there's no EPS. beta is the provider's (5 years of monthly returns vs the S&P 500;
         `beta_basis` names source and window), not get_risk's 1-year daily beta vs SPY. Cached 24h; `sources` says which provider supplied each value. `sec` gives SEC's coverage:
         `latest_period` (newest quarter in SEC's XBRL data), its age, `stale` (older than ~135 days:
@@ -227,7 +230,7 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
     @_tool
     def get_financials(symbol: str, period: str = "quarterly", limit: int = 8) -> dict:
         """Reported financials from SEC EDGAR (revenue, gross/operating/net income and margins,
-        diluted EPS, operating cash flow, capex, free cash flow). period: quarterly | annual.
+        diluted EPS, operating cash flow, capex, free cash flow; equity and total_assets at period end). period: quarterly | annual.
         Quarters not filed separately (usually Q4) are derived from annual minus 9-month totals;
         such a quarter's diluted EPS carries `eps_diluted_derived` (the method used). Diluted EPS is on
         the newest filing's share basis: after a split, older filings' EPS is restated by the split
