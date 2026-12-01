@@ -584,6 +584,45 @@ def test_market_context_counts_the_largest_stocks(make_argus, monkeypatch):
     assert out["breadth"]["stocks"] is None and "screener" in out["errors"]["breadth"]
 
 
+def test_breadth_says_the_universe_is_building_rather_than_to_build_it(make_argus, monkeypatch):
+    """B-212: while the startup build runs, breadth says so with its stage and age, not "build it"."""
+    import threading
+    import time
+
+    a = make_argus()
+    monkeypatch.setattr(a.macro, "quote_rows", lambda *_a, **_k: [])
+    for name in ("closes", "treasury_curve", "fomc_meetings", "economic_calendar"):
+        monkeypatch.setattr(a.macro, name, lambda *_a, **_k: None)
+
+    idle = a.market_context()["errors"]["breadth"]  # nothing built, nothing running
+    assert "open the Screener page to build it" in idle and a.screener_status()["waiting"] == idle
+
+    gate, staged = threading.Event(), threading.Event()
+
+    def build(progress=lambda _: None):
+        progress("share bases")
+        staged.set()
+        gate.wait(5)
+    monkeypatch.setattr(a.screener, "build", build)
+    a.warm_screener()
+    try:
+        assert staged.wait(5)
+        msg = a.market_context()["errors"]["breadth"]
+        assert msg == "screener universe building (share bases), started under a minute ago"
+        a.screener_started = time.time() - 6 * 60 - 5
+        msg = a.market_context()["errors"]["breadth"]
+        assert msg == "screener universe building (share bases), started 6 min ago" and "build it" not in msg
+        st = a.screener_status()
+        assert st["building"] and st["waiting"] == msg and st["started_at"]
+    finally:
+        gate.set()
+    end = time.monotonic() + 5
+    while a.job_running("screener"):
+        assert time.monotonic() < end
+        time.sleep(0.01)
+    assert a.screener_status()["started_at"] is None
+
+
 def test_breadth_universe_is_the_largest_listed_companies(tmp_path):
     from argus.services.screener import ScreenerService
 

@@ -155,6 +155,7 @@ class Argus:
         self.macro = MacroProvider(cache_dir=self.settings.cache_dir)
         self.screener = screener_mod.ScreenerService(self.settings.cache_dir, self.market.sec, self.market.profile_provider)
         self.screener_progress: str | None = None
+        self.screener_started: float | None = None  # time.time() the running screener job started
         self._jobs: set[str] = set()  # background refreshes in flight (single-flight by name)
         self._jobs_lock = threading.Lock()
         self._research: dict[str, tuple[float, dict]] = {}  # symbol -> (monotonic time, bundle)
@@ -1439,16 +1440,31 @@ class Argus:
     def _screener_job(self, prices_only: bool = False) -> bool:
         def go():
             try:
+                self.screener_started = time.time()
                 set_progress = lambda msg: setattr(self, "screener_progress", msg)  # noqa: E731
                 (self.screener.refresh_prices if prices_only else self.screener.build)(set_progress)
             finally:
-                self.screener_progress = None
+                self.screener_progress = self.screener_started = None
         return self.run_background("screener", go)
 
+    def screener_waiting_note(self) -> str:
+        """Why a figure that needs the universe (breadth, the screener) has none: a build is running,
+        with its stage and how long it has run (a first build takes 10-15 minutes), or nothing has
+        built it yet. One wording for the API, the Markets banner and the Screener page (B-212)."""
+        started = self.screener_started
+        if self.job_running("screener"):
+            mins = int((time.time() - started) // 60) if started else 0
+            ago = f"started {mins} min ago" if mins else "started under a minute ago"
+            return f"screener universe building ({self.screener_progress or 'starting'}), {ago}"
+        return "needs the screener's universe, not built yet (open the Screener page to build it)"
+
     def screener_status(self) -> dict:
-        return self.screener.status() | {"building": self.job_running("screener"), "progress": self.screener_progress,
-                                         "fields": {k: {"label": l, "unit": u, "period": screener_mod.PERIODS.get(k)}
-                                                    for k, (l, u) in screener_mod.FIELDS.items()}}
+        st = self.screener.status()
+        return st | {"building": self.job_running("screener"), "progress": self.screener_progress,
+                     "started_at": datetime.fromtimestamp(self.screener_started, UTC).isoformat() if self.screener_started else None,
+                     "waiting": None if st["built"] else self.screener_waiting_note(),
+                     "fields": {k: {"label": l, "unit": u, "period": screener_mod.PERIODS.get(k)}
+                                for k, (l, u) in screener_mod.FIELDS.items()}}
 
     def screen_stocks(self, filters: dict[str, list] | None = None, sort: str = "market_cap", descending: bool = True,
                       limit: int = 100, include_otc: bool = False, offset: int = 0,
@@ -1485,7 +1501,7 @@ class Argus:
         def stocks():
             universe = self.screener.largest(context_mod.BREADTH_UNIVERSE)
             if not universe:
-                raise RuntimeError("needs the screener's universe (Screener page → Build)")
+                raise RuntimeError(self.screener_waiting_note())
             return context_mod.stock_breadth(self.macro.quote_rows(universe, context_mod.BREADTH_FIELDS))
         jobs = {"closes": lambda: self.macro.closes(context_mod.ALL_SYMBOLS, context_mod.HISTORY),
                 "quotes": lambda: self.macro.quote_rows(context_mod.ALL_SYMBOLS, context_mod.QUOTE_FIELDS, 60),

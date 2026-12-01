@@ -65,7 +65,9 @@ export function Markets() {
 
   const b = m.breadth;
   // The calendar's own gaps are shown on its card, next to the days they're about (B-135).
-  const errors = Object.entries(m.errors).filter(([k]) => !(k === "events" && m.calendar?.warning));
+  // Breadth waiting on a screener build that's running isn't a source failing: shown as a note (B-212).
+  const breadthBuilding = m.errors.breadth?.startsWith("screener universe building") ? m.errors.breadth : null;
+  const errors = Object.entries(m.errors).filter(([k]) => !(k === "events" && m.calendar?.warning) && !(k === "breadth" && breadthBuilding));
   const byDate = new Map<string, EconEvent[]>();
   for (const e of (allEvents ? m.calendar?.all_events : m.calendar?.events) ?? []) byDate.set(e.date, [...(byDate.get(e.date) ?? []), e]);
 
@@ -73,6 +75,9 @@ export function Markets() {
     <div className="stack">
       {errors.length > 0 && (
         <div className="error">Some sources didn't answer: {errors.map(([k, v]) => `${k} (${v})`).join("; ")}</div>
+      )}
+      {breadthBuilding && (
+        <div className="warn-box" role="status">Breadth (and the fear &amp; greed parts that use it) is waiting: {breadthBuilding}. A first build takes 10–15 minutes.</div>
       )}
 
       <section className="gauges" aria-label="Market gauges">
