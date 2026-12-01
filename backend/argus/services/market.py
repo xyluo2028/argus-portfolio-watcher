@@ -67,7 +67,7 @@ SEC_WINDOW_FIELDS = ("revenue_ttm", "eps_ttm", "revenue_growth_q_yoy_pct", "gros
                      "eps_growth_q_yoy_pct", "roe_pct", "roa_pct")
 SEC_NOT_MEANINGFUL = ("eps_growth_yoy_pct", "eps_growth_q_yoy_pct", "net_margin_pct", "roe_pct", "roa_pct")
 SEC_PERIOD_SLACK_DAYS = 7  # 52/53-week fiscal quarters end on slightly different dates
-FUNDAMENTALS_VERSION = 15  # bump to invalidate cached rows when merge rules change
+FUNDAMENTALS_VERSION = 16  # bump to invalidate cached rows when merge rules change
 
 log = logging.getLogger("argus.market")
 

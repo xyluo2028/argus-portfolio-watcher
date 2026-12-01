@@ -55,6 +55,10 @@ class Concept:
     # Positive in any going business, so a year smaller than one of its quarters, or a derived fiscal
     # Q4 below zero beside a positive year and 9 months, means a mis-tagged fact (see series_for).
     positive: bool = False
+    # A `positive` line a business can still lose money on in one quarter: a seasonal company's off
+    # quarter (LYV's fiscal Q4 is an operating loss every year), so its 10-K year rightly sits below its
+    # 9 months. A year from an annual report stands; only a year a 10-Q tags (B-178's FIX) is suspect.
+    trust_annual: bool = False
 
 
 # Revenue tags, shared with the screener. Revenue including assessed tax (sales taxes, VAT) is gross of
@@ -66,7 +70,8 @@ CONCEPTS: tuple[Concept, ...] = (
     Concept("revenue", (*REVENUE_TAGS, "Revenue"), fallback=REVENUE_FALLBACK_TAGS,  # "Revenue": ifrs-full
             positive=True),
     Concept("gross_profit", ("GrossProfit",), positive=True),
-    Concept("operating_income", ("OperatingIncomeLoss", "ProfitLossFromOperatingActivities"), positive=True),
+    Concept("operating_income", ("OperatingIncomeLoss", "ProfitLossFromOperatingActivities"), positive=True,
+            trust_annual=True),
     # The parent's share, as diluted EPS and the screener use (B-205). ProfitLoss is consolidated, the
     # noncontrolling interests' share included, so it only fills periods NetIncomeLoss leaves empty, less
     # that share where it's tagged; a company without NCI tags ProfitLoss alone, and it stands.
@@ -288,16 +293,19 @@ def _is_year(days: int) -> bool:
 
 
 def series_for(rows: list[dict], period: str, additive: bool, positive: bool = False,
-               withheld: set[date] | None = None) -> dict[date, float]:
+               withheld: set[date] | None = None, trust_annual: bool = False) -> dict[date, float]:
     """One value per period end. For a `positive` line, a year smaller than a shorter period inside it
     (a quarter or year to date) is dropped, and so is a quarter derived below zero from a positive
-    year and year to date; the ends of the periods left empty that way go into `withheld`."""
+    year and year to date; the ends of the periods left empty that way go into `withheld`. With
+    `trust_annual`, a year from an annual report is exempt (see Concept.trust_annual)."""
     durations = _duration_rows(rows)
+    trusted = {key for key, (_, form) in durations.items()
+               if trust_annual and form in ANNUAL_FORMS and _is_year((key[1] - key[0]).days)}
     if positive:
         # Only against a profitable shorter period: a loss-maker's year is rightly below its 9 months
         # (BYND's operating loss, B-211).
         for (start, end), (v, _) in list(durations.items()):
-            if _is_year((end - start).days) and any(
+            if (start, end) not in trusted and _is_year((end - start).days) and any(
                     s >= start and e <= end and (s, e) != (start, end) and pv > v and pv > 0
                     for (s, e), (pv, _) in durations.items()):
                 del durations[(start, end)]
@@ -316,11 +324,11 @@ def series_for(rows: list[dict], period: str, additive: bool, positive: bool = F
         for (start, end), (v, _) in durations.items():
             if (end - start).days <= 380:
                 by_start.setdefault(start, []).append((end, v))
-        for series in by_start.values():
+        for start, series in by_start.items():
             series.sort()
             for (e1, v1), (e2, v2) in zip(series, series[1:]):
                 if _is_quarter((e2 - e1).days) and e2 not in quarters:
-                    if positive and v1 > 0 and v2 > 0 and v2 < v1:
+                    if positive and v1 > 0 and v2 > 0 and v2 < v1 and (start, e2) not in trusted:
                         if withheld is not None:
                             withheld.add(e2)
                         continue
@@ -353,7 +361,7 @@ def build_financials(facts: dict, period: str = "quarterly", limit: int = 8, tod
             # its ProfitLoss so): the reports' ProfitLoss less NCI fills those periods instead.
             rows = [r for r in rows if r.get("form", "") in REPORT_FORMS or not r.get("form")]
         values = series_for(rows, period, concept.additive, concept.positive,
-                            withheld.setdefault(concept.field, set()))
+                            withheld.setdefault(concept.field, set()), concept.trust_annual)
         if concept.fallback:
             spare, spare_unit = _pick_series(facts, Concept(concept.field, concept.fallback, concept.additive))
             if concept.less:
