@@ -48,6 +48,8 @@ QUOTE_FIELDS = "regularMarketPrice,regularMarketPreviousClose,regularMarketTime,
 FG_COMPONENTS = {"momentum": "Market momentum", "strength": "Price strength", "breadth": "Price breadth",
                  "volatility": "Volatility", "term": "Volatility term structure",
                  "safe_haven": "Safe-haven demand", "junk": "Junk bond demand"}
+# Price strength reaches 0 or 100 when net new highs (highs minus lows) are this share of the universe.
+STRENGTH_FULL = 0.10
 FG_LABELS = [(25, "Extreme fear"), (45, "Fear"), (55, "Neutral"), (75, "Greed"), (101, "Extreme greed")]
 
 PERIODS = ["1D", "1W", "1M", "3M", "YTD", "1Y"]
@@ -279,9 +281,13 @@ def fear_greed(closes: dict[str, dict[date, float]], breadth: dict | None) -> di
         if dev:
             add("momentum", _rank(dev),
                 f"S&P 500 {abs(dev[-1]) * 100:.1f}% {'above' if dev[-1] >= 0 else 'below'} its 125-day average")
-    if breadth and breadth["new_highs"] + breadth["new_lows"]:
-        h, lo = breadth["new_highs"], breadth["new_lows"]
-        add("strength", h / (h + lo) * 100, f"{h} new 52-week highs vs {lo} new lows")
+    if breadth and breadth.get("count"):
+        # Net new highs as a share of the universe: 50 when they balance, 0 or 100 once the net reaches
+        # STRENGTH_FULL of the stocks. A plain highs ÷ (highs + lows) hit 100 whenever there were no lows.
+        h, lo, n = breadth["new_highs"], breadth["new_lows"], breadth["count"]
+        net = (h - lo) / n
+        add("strength", min(100.0, max(0.0, 50 + 50 * net / STRENGTH_FULL)),
+            f"{h} new 52-week highs vs {lo} new lows (net {'+' if net >= 0 else '−'}{abs(net) * 100:.1f}% of {n})")
     if breadth and breadth["pct_above_50d"] is not None:
         add("breadth", breadth["pct_above_50d"],
             f"{breadth['pct_above_50d']:.0f}% of the {breadth['count']} largest stocks above their 50-day average")

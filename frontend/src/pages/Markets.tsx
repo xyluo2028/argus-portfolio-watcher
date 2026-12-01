@@ -257,7 +257,8 @@ function FearGreed({ fg }: { fg: NonNullable<MarketContext["fear_greed"]> }) {
       </div>
       <p className="small muted" style={{ margin: "8px 0 0" }}>
         The average of {fg.components_used} of {fg.components_total} readings, in the spirit of CNN's index. History-based ones are ranked against the last
-        year (50 = a typical day); price strength and breadth come from today's counts. A contrarian gauge: extremes tend to fade.
+        year (50 = a typical day); price strength and breadth come from today's counts. Price strength is new 52-week highs minus
+        new lows as a share of the stocks counted: 50 when they balance, 0 or 100 once the gap reaches 10% of them. A contrarian gauge: extremes tend to fade.
       </p>
     </div>
   );
