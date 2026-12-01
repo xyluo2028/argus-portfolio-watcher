@@ -790,12 +790,47 @@ def test_sec_roe_roa_and_operating_margin_for_a_loss_maker():
     assert t["net_margin_pct"] == pytest.approx(ni / rev * 100)
     assert "roe_pct" in t and t["roe_pct"] is None  # a loss over negative equity isn't a return
     assert t["roa_pct"] == pytest.approx(ni / 435.4 * 100)
-    # A positive year below a profitable 9 months is still a mis-tag (B-178).
+    # A positive year a 10-Q tags below a profitable 9 months is still a mis-tag (B-178); a 10-K's isn't
+    # (B-215, test_sec_seasonal_operating_loss_in_q4_stands).
     fix = {"facts": {"us-gaap": {
         "Revenues": {"units": {"USD": [_fact("2025-01-01", "2025-09-30", 900), _fact("2025-01-01", "2025-12-31", 1200, "10-K")]}},
         "OperatingIncomeLoss": {"units": {"USD": [
-            _fact("2025-01-01", "2025-09-30", 300), _fact("2025-01-01", "2025-12-31", 90, "10-K")]}}}}}
+            _fact("2025-01-01", "2025-09-30", 300), _fact("2025-01-01", "2025-12-31", 90, "10-Q", "2026-04-23")]}}}}}
     assert build_financials(fix, "quarterly")["periods"][0]["withheld"] == ["operating_income"]
+
+
+def _seasonal_facts():
+    """LYV-like (millions): concerts make Q2 and Q3, so the fiscal Q4 is an operating loss and the 10-K
+    year (1251.2) sits below the 9 months (1393.9). Q4 is only the year less 9 months."""
+    q = [("2025-01-01", "2025-03-31", 3380.0, 114.8), ("2025-04-01", "2025-06-30", 7010.0, 486.7),
+         ("2025-07-01", "2025-09-30", 8500.0, 792.4), ("2026-01-01", "2026-03-31", 3500.0, -370.5),
+         ("2026-04-01", "2026-06-30", 7500.0, 521.9), ("2026-07-01", "2026-09-30", 9000.0, 892.0)]
+    ytd = [("2025-01-01", "2025-09-30", 18890.0, 1393.9, "10-Q"), ("2025-01-01", "2025-12-31", 25200.0, 1251.2, "10-K"),
+           ("2024-01-01", "2024-09-30", 17000.0, 1064.0, "10-Q"), ("2024-01-01", "2024-12-31", 23160.0, 824.5, "10-K")]
+    return {"facts": {"us-gaap": {
+        tag: {"units": {"USD": [_fact(a, b, row[i]) for a, b, *row in q] +
+                       [_fact(a, b, row[i], form) for a, b, *row, form in ytd]}}
+        for i, tag in enumerate(("Revenues", "OperatingIncomeLoss"))}}}
+
+
+def test_sec_seasonal_operating_loss_in_q4_stands():
+    """B-215: LYV's 10-K operating income was dropped as mis-tagged (a positive year below its profitable
+    9 months), so no annual figure, no Q4 and Finnhub's operating margin beside SEC's other figures."""
+    from argus.providers.sec_edgar import ttm_figures
+
+    annual = {p["period_end"]: p for p in build_financials(_seasonal_facts(), "annual")["periods"]}
+    assert annual["2025-12-31"]["operating_income"] == 1251.2 and annual["2024-12-31"]["operating_income"] == 824.5
+    assert not any("withheld" in p for p in annual.values())
+    fin = build_financials(_seasonal_facts(), "quarterly")
+    q = {p["period_end"]: p for p in fin["periods"]}
+    assert q["2025-12-31"]["operating_income"] == pytest.approx(1251.2 - 1393.9) and "withheld" not in q["2025-12-31"]
+    assert ttm_figures(fin)["operating_margin_pct"] == pytest.approx(
+        (892.0 + 521.9 - 370.5 + 1251.2 - 1393.9) / (9000 + 7500 + 3500 + 25200 - 18890) * 100)
+    # Revenue is positive in every quarter: a 10-K year below its 9 months is still dropped.
+    bad = _seasonal_facts()
+    bad["facts"]["us-gaap"]["Revenues"]["units"]["USD"][-3]["val"] = 18000.0
+    annual_rev = {p["period_end"]: p for p in build_financials(bad, "annual")["periods"]}
+    assert "revenue" not in annual_rev["2025-12-31"] and annual_rev["2025-12-31"]["withheld"] == ["revenue"]
 
 
 def test_stock_page_profit_figures_agree_with_sec_in_sign(settings):
