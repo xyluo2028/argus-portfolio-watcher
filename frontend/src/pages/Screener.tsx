@@ -181,7 +181,7 @@ export function Screener() {
       <section className="card">
         {!res || (!res.status.built && res.status.building) ? (
           <p className="muted">
-            {res?.status.building ? `Building the universe from SEC filings — ${res.status.progress ?? "starting"}… (about a minute, once a week)` : "Screening…"}
+            {res?.status.building ? `${res.status.waiting ?? "screener universe building"} from SEC filings. A first build takes 10–15 minutes; then it's refreshed weekly.`.replace(/^s/, "S") : "Screening…"}
           </p>
         ) : (
           <>
