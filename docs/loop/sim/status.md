@@ -2,15 +2,15 @@
 
 Play money, started with $10,000.00. Orders fill at the middle of the last US session's range, (high + low) / 2; positions are valued at its close. No trades on days without a new session. Rewritten by `scripts/sim.py report` at the end of every round; the history is in `equity.csv`.
 
-**As of the 2026-11-27 close**
+**As of the 2026-11-30 close**
 
 | | |
 |---|---|
-| Account value | **$9,564.78** (-4.35% since the start) |
-| SPY over the same sessions | -3.45% |
-| Change since the previous session | +$119.28 |
+| Account value | **$9,561.65** (-4.38% since the start) |
+| SPY over the same sessions | -2.84% |
+| Change since the previous session | −$3.13 |
 | Cash | $25.69 |
-| Invested (market value) | $9,532.94 |
+| Invested (market value) | $9,529.80 |
 | Realized P&L | −$203.49 |
 | Dividends accrued, not yet recorded | $6.15 |
 | Trades so far | 12 |
@@ -19,26 +19,25 @@ Play money, started with $10,000.00. Orders fill at the middle of the last US se
 
 | Symbol | Shares | Avg cost | Close | Value | Weight | Unrealized |
 |---|---:|---:|---:|---:|---:|---:|
-| SPY | 3.9783 | 746.77 | 728.32 | $2,897.48 | 30.3% | −$73.41 (-2.47%) |
-| XLV | 6.377 | 188.18 | 184.20 | $1,174.64 | 12.3% | −$25.35 (-2.11%) |
-| ADBE | 4.9821 | 240.86 | 234.79 | $1,169.75 | 12.2% | −$30.24 (-2.52%) |
-| META | 1.5764 | 634.35 | 628.96 | $991.49 | 10.4% | −$8.50 (-0.85%) |
-| LNG | 3.234 | 309.21 | 305.04 | $986.50 | 10.3% | −$13.49 (-1.35%) |
-| TMUS | 5.2579 | 171.17 | 170.19 | $894.84 | 9.4% | −$5.15 (-0.57%) |
-| INTU | 2.8563 | 280.07 | 271.94 | $776.74 | 8.1% | −$23.23 (-2.90%) |
-| NVDA | 4.2627 | 164.22 | 150.49 | $641.49 | 6.7% | −$58.51 (-8.36%) |
+| SPY | 3.9783 | 746.77 | 732.92 | $2,915.78 | 30.5% | −$55.11 (-1.86%) |
+| XLV | 6.377 | 188.18 | 183.30 | $1,168.90 | 12.2% | −$31.09 (-2.59%) |
+| ADBE | 4.9821 | 240.86 | 226.43 | $1,128.10 | 11.8% | −$71.89 (-5.99%) |
+| LNG | 3.234 | 309.21 | 311.16 | $1,006.29 | 10.5% | +$6.31 (+0.63%) |
+| META | 1.5764 | 634.35 | 633.47 | $998.60 | 10.4% | −$1.39 (-0.14%) |
+| TMUS | 5.2579 | 171.17 | 169.10 | $889.11 | 9.3% | −$10.88 (-1.21%) |
+| INTU | 2.8563 | 280.07 | 270.54 | $772.74 | 8.1% | −$27.23 (-3.40%) |
+| NVDA | 4.2627 | 164.22 | 152.55 | $650.27 | 6.8% | −$49.72 (-7.10%) |
 | Cash | | | | $25.69 | 0.3% | |
 
-## Trades for the 2026-11-27 session
+## Trades for the 2026-11-30 session
 
-| Side | Symbol | Shares | Mid price | Amount | Why |
-|---|---|---:|---:|---:|---|
-| BUY | SPY | 0.8282 | 724.38 | $599.94 | Partial SPY re-add with idle cash: breadth turned (60% of top 500 above 50d, 0 new lows, F&G 29 of 7 parts); price trigger 733 not yet met so no selling to fund it (thesis note) |
+None.
 
 ## Last 30 sessions
 
 | Session | Account value | Return | SPY | Cash |
 |---|---:|---:|---:|---:|
+| 2026-11-30 | $9,561.65 | -4.38% | -2.84% | $25.69 |
 | 2026-11-27 | $9,564.78 | -4.35% | -3.45% | $25.69 |
 | 2026-11-25 | $9,445.50 | -5.55% | -4.99% | $625.63 |
 | 2026-11-24 | $9,451.25 | -5.49% | -4.72% | $625.63 |

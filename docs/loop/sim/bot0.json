@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-11-30T02:49:51.831884+00:00",
+ "created_at": "2026-12-01T02:45:00.666639+00:00",
  "tables": {
   "portfolio": [
    {
@@ -654,6 +654,30 @@
     "created_by": "cli",
     "created_at": "2026-11-30T02:24:44.158979+00:00",
     "updated_at": "2026-11-30T02:24:44.158984+00:00"
+   },
+   {
+    "id": 19,
+    "account_id": 1,
+    "symbol": "SPY",
+    "kind": "note",
+    "text": "No trade, 11-30 round. SPY closed 732.92, still 0.1% below its 200-day (733.60, from Argus 1y history) though it traded to 735.74 intraday; 50-day 756.63. Breadth holds (60.4% of top 500 above 50d, 12 highs / 0 lows) but my price trigger (close above the 200d) is not met, and cash is $25.69, so re-adding would mean selling a stock. Plan: on a close above ~734 trim the weakest holding by ~$500 into SPY. Big week: ISM/JOLTS 12-01, payrolls 12-04, NVDA 10-Q deadline ~12-04.",
+    "review_on": "2026-12-04",
+    "archived": false,
+    "created_by": "api",
+    "created_at": "2026-12-01T02:27:54.451392+00:00",
+    "updated_at": "2026-12-01T02:27:54.451395+00:00"
+   },
+   {
+    "id": 20,
+    "account_id": 1,
+    "symbol": "ADBE",
+    "kind": "note",
+    "text": "Hold, 11-30 round. ADBE -3.6% to 226.43 on a day the S&P rose 0.65% (no company news in Argus beyond the 12-09 earnings-date announcement; analysts 39, 23 hold, median target 260). Still above my 215 exit (alert 1). No add before the 12-09 report; thesis exits unchanged (revenue growth < 9% or op margin < 30%).",
+    "review_on": "2026-12-09",
+    "archived": false,
+    "created_by": "api",
+    "created_at": "2026-12-01T02:27:54.462038+00:00",
+    "updated_at": "2026-12-01T02:27:54.462041+00:00"
    }
   ],
   "peer_list": [],

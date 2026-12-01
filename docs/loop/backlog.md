@@ -887,6 +887,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - evidence: TOST's FTC lawsuit reached the investor as two headlines; `research.news` has no summary field; no 8-K/10-Q list though Argus reads EDGAR (rounds/009/investor-multibagger.md #4)
 - r026: the trader's top recommendation: show filing status for holdings (unfiled/late 10-Q, NT 10-Q, new 8-Ks); NVDA reported 11-17 and its 10-Q is still not on EDGAR 10 days later with nothing in Argus saying so (trader r026 #4)
 - r027: NVDA day 13 after its report, still no 10-Q and no NT 10-Q on EDGAR; its 8-K item 5.02 officer changes are invisible in Argus (trader r027 #5)
+- r028: NVDA's 10-Q due ~12-04 still unfiled; `/api/financials/NVDA` `latest_period_age_days` 128 with `stale: false` (trader r028 #4)
 - status: open
 
 ### B-122 Yahoo FCF beside an SEC OCF margin that implies twice the cash flow (HRMY $183M vs ~$355M)
@@ -1515,14 +1516,49 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-212 Screener and breadth unavailable ~12 minutes after a restart; the banner says to press Build while a build runs
 - kind: perf · severity: medium
-- reported by: trader r027
+- reported by: trader r027, trader r028
 - evidence: `/api/screener` polled every minute 02:13–02:24 UTC; market-context breadth error says "Screener page → Build" while the startup build is already running; the trader's SPY decision flipped once breadth loaded (rounds/027/trader.md #4)
-- status: open
+- r028: `built: false, building: true, progress: "share bases"` 02:14–02:24, `built: true` at 02:26; the Markets banner said "needs the screener's universe (Screener page → Build)" the whole time; fear & greed read 16 "Partial" (rounds/028/trader.md #2)
+- acceptance: while the screener universe is building, `/api/market-context`'s breadth error (and the Markets/Screener banners) say it is building, with the current stage and minutes elapsed, and do not tell the user to press Build; "press Build" appears only when no build is running and no universe exists; tests: building state → building message with stage; idle unbuilt → Build hint. Where feasible, shorten the startup build (e.g. reuse cached share bases) without changing results
+- note: the 10–15 min in cloud rounds is a cold SEC cache (data/ is fresh each session); keeping data/cache between sessions would need a loop-script change (for a human)
+- status: done (r028, 35b4572)
 
 ### B-213 A half-day sim trade is stamped 21:00 UTC (4 pm ET), after the 1 pm early close
 - kind: bug · severity: low
 - reported by: trader r027
 - evidence: `trades_this_session[0].ts` 2026-11-27T21:00Z vs `market-status` `last_close` 18:00Z (rounds/027/trader.md #7); the fix is in `scripts/sim.py`, which the loop may not edit: for a human
+- status: open
+
+### B-214 Fear & greed "Price strength" saturates at 100 whenever new lows are zero (12 highs / 0 lows of 500)
+- kind: bug · severity: medium
+- reported by: trader r028 (same pattern noted by macro r003, r013 under B-036)
+- evidence: 11-30: new highs 12, new lows 0 (2.4% of the top 500), advancers 224/decliners 276; Price strength 100.0 while the other parts are 7.7–60; headline 16 (partial) → 34.3 with ~+12 points from this part alone; formula `h / (h + lo) * 100` (rounds/028/trader.md #1)
+- acceptance: the price-strength component scales with net new highs relative to the universe size (or shrinks toward 50 when h + lo is small), clipped 0–100; 12 highs / 0 lows of 500 scores well below 100 (≤ ~65); 1 high / 0 lows scores near 50; 0 highs / 50 lows scores near 0; balanced counts ≈ 50; the component's description on the Markets page states the rule; tests for those cases
+- status: done (r028, 843a221)
+
+### B-215 LYV has no SEC operating income in any year, so its operating margin falls back to Finnhub beside SEC figures
+- kind: bug · severity: low
+- reported by: trader r028
+- evidence: `/api/financials/LYV?period=annual` `operating_income` null for 2025 and 2024; quarterly Q1–Q3 2026 present, Q4 2025 null; `/api/fundamentals/LYV` `operating_margin_pct` 3.23 source finnhub next to SEC net margin, ROE, ROA (rounds/028/trader.md #6)
+- acceptance: find the operating-income concept LYV reports in its 10-K company facts (or the context it's filed in) and read it, so LYV's annual operating income is non-null for FY2024/FY2025 and the stock page's operating margin is an SEC TTM figure labelled SEC; if a company truly has no SEC operating income, the fallback figure stays labelled with its provider; existing companies (MSFT, AAPL, BYND) unchanged; regression test with a fixture using the added tag
+- status: done (r028, d5b9508)
+
+### B-216 Research news repeats the same press release (LNG ×3, CoreWeave ×2)
+- kind: ux · severity: low
+- reported by: trader r028
+- evidence: `/api/research/LNG` lists Cheniere's SPL expansion FID three times (13:30, 14:18, 01:28 UTC); `/api/research/NVDA` two CoreWeave headlines at the same second; duplicates push real news past the 25-item cap (rounds/028/trader.md #3)
+- status: open
+
+### B-217 Calendar's "days missing" note looks like a source failure; the last session's releases drop out of the key view
+- kind: ux · severity: low
+- reported by: trader r028
+- evidence: "Nasdaq calendar: no rows for Fri 12-11, Mon 12-14" shown in the red error box; Monday 11-30's Chicago PMI (57.4 vs 54.2) only under "all releases" while the key view jumps 11-27 → 12-01 (rounds/028/trader.md #5)
+- status: open
+
+### B-218 Big watchlist moves come with no reason (analyst actions, 8-Ks, sector move)
+- kind: feature · severity: low
+- reported by: trader r028
+- evidence: brief `watchlist_movers` UTHR −7.26%, ADBE −3.56% on an up day, with no analyst action, filing or sector comparison in Argus (rounds/028/trader.md #7)
 - status: open
 
 ## Done
