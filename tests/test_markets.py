@@ -528,7 +528,7 @@ def test_fear_greed_scores_and_labels():
     by = {c["key"]: c for c in fg["components"]}
     assert set(by) == {"momentum", "strength", "breadth", "volatility", "term", "safe_haven", "junk"}
     assert by["momentum"]["score"] > 95 and by["volatility"]["score"] > 95 and by["term"]["score"] > 95
-    assert by["strength"]["score"] == 75 and by["breadth"]["score"] == 70
+    assert by["strength"]["score"] == 70 and by["breadth"]["score"] == 70  # net +20 of 500 = +4%
     assert fg["score"] == pytest.approx(sum(c["score"] for c in fg["components"]) / 7, abs=0.1)
     assert fg["rating"] == "Extreme greed" and by["breadth"]["rating"] == "Greed"
     assert (fg["partial"], fg["components_used"], fg["components_total"], fg["missing"]) == (False, 7, 7, [])
@@ -539,10 +539,24 @@ def test_fear_greed_scores_and_labels():
     assert len(part["components"]) == 5
     assert (part["partial"], part["components_used"], part["components_total"]) == (True, 5, 7)
     assert part["missing"] == ["Price strength", "Price breadth"] and part["rating"] is None
-    # One reading missing (no new highs or lows today) is partial too.
-    one = mc.fear_greed(closes, stocks | {"new_highs": 0, "new_lows": 0})
+    # One reading missing (no stocks counted) is partial too.
+    one = mc.fear_greed(closes, stocks | {"count": 0})
     assert (one["partial"], one["components_used"], one["missing"]) == (True, 6, ["Price strength"])
     assert mc.fear_greed({}, None) is None
+
+
+@pytest.mark.parametrize("highs, lows, lo_score, hi_score", [
+    (12, 0, 55, 65),   # a few highs and no lows: mildly strong, not 100
+    (1, 0, 49, 52),    # one high: near neutral
+    (0, 0, 50, 50),    # nothing at an extreme: neutral
+    (40, 40, 50, 50),  # balanced
+    (0, 50, 0, 0),     # 10% of the universe at new lows: floor
+    (80, 0, 100, 100), # clipped at 100
+])
+def test_price_strength_scales_with_net_highs_over_the_universe(highs, lows, lo_score, hi_score):
+    fg = mc.fear_greed({}, {"count": 500, "new_highs": highs, "new_lows": lows, "pct_above_50d": None})
+    score = next(c["score"] for c in fg["components"] if c["key"] == "strength")
+    assert lo_score <= score <= hi_score
 
 
 def test_market_context_counts_the_largest_stocks(make_argus, monkeypatch):
