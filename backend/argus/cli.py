@@ -340,11 +340,15 @@ def _render_portfolio(d):
     for r in d["positions"]:
         t.add_row(r["symbol"], f"{r['qty']:g}", _short(r["avg_cost"]), _short(r.get("price")),
                   _cell(r.get("change_pct"), _short_pct(r.get("change_pct"))),
-                  _cell(r.get("day_pnl"), _short(r.get("day_pnl"), True)), _short(r.get("market_value")),
+                  _cell(r.get("day_pnl"), _short(r.get("day_pnl"), True) + ("*" if r.get("traded_in_session") else "")),
+                  _short(r.get("market_value")),
                   "-" if r.get("weight_pct") is None else f"{r['weight_pct']:.1f}%",
                   _cell(r.get("unrealized_pnl"), _short(r.get("unrealized_pnl"), True)),
                   _cell(r.get("unrealized_pct"), _short_pct(r.get("unrealized_pct"))))
     console.print(t)
+    if any(r.get("traded_in_session") for r in d["positions"]):
+        console.print("[dim]* traded this session: Day$ runs from the fill for shares bought and to the fill for "
+                      "shares sold, so it isn't qty x Day% (Day% is the stock's own move)[/dim]")
     console.print(f"Value [bold]{_money(tot['market_value'])}[/bold]  Cost {_money(tot['cost_basis'])}")
     console.print(f"Unrealized {_cell(tot['unrealized_pnl'], _money(tot['unrealized_pnl'], True))} "
                   f"({_pct(tot['unrealized_pct'])})  Day {_cell(tot['day_pnl'], _money(tot['day_pnl'], True))} "

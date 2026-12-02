@@ -79,7 +79,10 @@ export function HoldingsTable({ positions, sel }: { positions: Position[]; sel?:
                   </span>
                 )}
               </td>
-              <td className={tone(p.day_pnl)}>{money(p.day_pnl, { signed: true })}</td>
+              <td className={tone(p.day_pnl)}
+                  title={p.traded_in_session ? `Traded this session: position's own day ${pct(p.position_day_pct)}` : undefined}>
+                {money(p.day_pnl, { signed: true })}{p.traded_in_session && <sup className="muted">*</sup>}
+              </td>
               <td>{money(p.market_value)}</td>
               <td>{p.weight_pct == null ? "–" : `${p.weight_pct.toFixed(1)}%`}</td>
               <td className={tone(p.unrealized_pnl)}>{money(p.unrealized_pnl, { signed: true })}</td>
@@ -88,6 +91,12 @@ export function HoldingsTable({ positions, sel }: { positions: Position[]; sel?:
           ))}
         </tbody>
       </table>
+      {positions.some((p) => p.traded_in_session) && (
+        <p className="muted small table-foot">
+          * Traded this session: Day P&amp;L counts shares bought from their fill and shares sold up to their fill,
+          so it isn't qty × Day %. Day % is always the stock's own move since the previous close.
+        </p>
+      )}
     </div>
   );
 }

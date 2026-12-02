@@ -69,20 +69,51 @@ def test_summary_day_pnl_uses_cost_for_lots_bought_in_quote_session(argus):
     assert row["weight_pct"] == pytest.approx(100)
     # The day's buy is end-of-session money (B-174): its fill-to-close gain counts, its cost isn't in the base.
     assert s["totals"]["day_pnl_pct"] == pytest.approx(130 / (10 * 100) * 100)
-    assert row["change_pct"] == pytest.approx(130 / (10 * 100 + 5 * 104) * 100)  # Day % on Day P&L's base
+    # Day % is the stock's own move (B-162); the position's return on Day P&L's base is its own field.
+    assert row["change_pct"] == pytest.approx(10)
+    assert row["position_day_pct"] == pytest.approx(130 / (10 * 100 + 5 * 104) * 100)
+    assert row["traded_in_session"] is True
 
 
-def test_day_pct_of_position_bought_today_is_measured_from_the_fill(argus):
-    # Bought well above the prior close: the quote is +1.70% on the day, the position only +0.17%.
+def test_day_pct_of_position_bought_today_is_the_stocks_move(argus):
+    # Bought well above the prior close: the quote is +1.70% on the day, the position only +0.17% (B-162:
+    # Day % shows the quote's move, the position's own return is position_day_pct).
     session_close = at(2026, 9, 25, 20)
     argus.portfolios.add_transactions("growth", [TxnInput("BUY", "X", session_close - timedelta(hours=2), 10, 107.82)])
     q = {"X": Quote("X", 108.0, 106.2, None, None, None, session_close, "fake")}
     row = argus.portfolios.summary("growth", q)["positions"][0]
     assert row["day_pnl"] == pytest.approx(10 * (108 - 107.82))
-    assert row["change_pct"] == pytest.approx((108 / 107.82 - 1) * 100)
-    # Held from before: Day % is the quote's own change.
+    assert row["change_pct"] == pytest.approx(q["X"].change_pct) == pytest.approx((108 / 106.2 - 1) * 100)
+    assert row["position_day_pct"] == pytest.approx((108 / 107.82 - 1) * 100) and row["traded_in_session"]
+    # Held from before: both are the quote's own change.
     q = {"X": Quote("X", 108.0, 106.2, None, None, None, session_close + timedelta(days=3), "fake")}
-    assert argus.portfolios.summary("growth", q)["positions"][0]["change_pct"] == pytest.approx(q["X"].change_pct)
+    row = argus.portfolios.summary("growth", q)["positions"][0]
+    assert row["change_pct"] == row["position_day_pct"] == pytest.approx(q["X"].change_pct)
+    assert row["traded_in_session"] is False
+
+
+def test_day_pct_is_the_stocks_move_after_a_same_day_add_and_partial_sell(argus):
+    # r029: XLV partly sold and SPY added in the 12-01 session. Day % stays each stock's move vs its
+    # previous close, as the quote shows it; Day P&L ($) keeps the fills (B-162).
+    session_close = at(2026, 12, 1, 21)
+    argus.portfolios.add_transactions("growth", [
+        TxnInput("BUY", "XLV", at(2026, 11, 13, 21), 6, 188),
+        TxnInput("BUY", "SPY", at(2026, 11, 13, 21), 3, 700),
+        TxnInput("SELL", "XLV", session_close, 2.75, 182.535),
+        TxnInput("BUY", "SPY", session_close, 0.7057, 736.84),
+    ])
+    q = {"XLV": Quote("XLV", 180.0, 182.5, None, None, None, session_close, "fake"),
+         "SPY": Quote("SPY", 740.0, 733.84, None, None, None, session_close, "fake")}
+    rows = {r["symbol"]: r for r in argus.portfolios.summary("growth", q)["positions"]}
+    xlv, spy = rows["XLV"], rows["SPY"]
+    assert xlv["change_pct"] == pytest.approx((180 / 182.5 - 1) * 100)
+    assert spy["change_pct"] == pytest.approx((740 / 733.84 - 1) * 100)
+    xlv_day = 3.25 * (180 - 182.5) + 2.75 * (182.535 - 182.5)
+    spy_day = 3 * (740 - 733.84) + 0.7057 * (740 - 736.84)
+    assert xlv["day_pnl"] == pytest.approx(xlv_day) and spy["day_pnl"] == pytest.approx(spy_day)
+    assert xlv["position_day_pct"] == pytest.approx(xlv_day / (6 * 182.5) * 100)
+    assert spy["position_day_pct"] == pytest.approx(spy_day / (3 * 733.84 + 0.7057 * 736.84) * 100)
+    assert xlv["traded_in_session"] and spy["traded_in_session"]
 
 
 def test_buy_after_the_close_at_the_close_price_leaves_the_session_alone(argus):
@@ -233,7 +264,8 @@ def test_sell_in_the_session_counts_to_its_fill_like_the_performance_step(argus)
     spy = next(r for r in s["positions"] if r["symbol"] == "SPY")
     spy_day = 2.5 * (689.81 - 715.87) + 1.5 * (702.521 - 715.87) + (689.81 - 700)
     assert spy["day_pnl"] == pytest.approx(spy_day)
-    assert spy["change_pct"] == pytest.approx(spy_day / (4 * 715.87 + 700) * 100)
+    assert spy["change_pct"] == pytest.approx(q["SPY"].change_pct)  # the stock's move (B-162)
+    assert spy["position_day_pct"] == pytest.approx(spy_day / (4 * 715.87 + 700) * 100)
     # The same as the performance series' step for the session.
     d0, d1 = date(2026, 11, 19), date(2026, 11, 20)
     txns = [SimpleNamespace(**(t | {"ts": datetime.fromisoformat(t["ts"])}))
