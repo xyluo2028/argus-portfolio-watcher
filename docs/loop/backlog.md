@@ -670,6 +670,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r013: CPI/PPI/PCE rows still unlabeled MoM/YoY twins
 - r014: CPI rows not labelled MoM vs YoY
 - r016: PPI and Retail Sales pairs still don't say which row is MoM vs YoY
+- r029: CPI, Core CPI, PPI and Retail Sales appear twice each with no MoM/YoY label (trader r029 #8)
 - status: open
 
 ### B-092 ETF pages request SEC financials (502) and show an empty ownership card
@@ -888,6 +889,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r026: the trader's top recommendation: show filing status for holdings (unfiled/late 10-Q, NT 10-Q, new 8-Ks); NVDA reported 11-17 and its 10-Q is still not on EDGAR 10 days later with nothing in Argus saying so (trader r026 #4)
 - r027: NVDA day 13 after its report, still no 10-Q and no NT 10-Q on EDGAR; its 8-K item 5.02 officer changes are invisible in Argus (trader r027 #5)
 - r028: NVDA's 10-Q due ~12-04 still unfiled; `/api/financials/NVDA` `latest_period_age_days` 128 with `stale: false` (trader r028 #4)
+- r029: NVDA statements 129 days old, still `stale: false`; 10-Q due ~12-04 (trader r029 #3)
 - status: open
 
 ### B-122 Yahoo FCF beside an SEC OCF margin that implies twice the cash flow (HRMY $183M vs ~$355M)
@@ -926,6 +928,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - acceptance: `argus note update <id>` (at least `--review-on DATE`, `--status`/`--archive`, `--body`) and `argus note archive <id>` exist, go through the same app/API path as `PATCH /api/notes/{id}`, support `--json`, and respect the signed-in account (can't touch another account's note); `argus note list` can filter out archived notes by default with `--all` to include them; tests for update, archive, and the not-found / other-account cases
 - reported by (added): trader r021
 - note: `note list` already hid archived notes; `--all` added; blank text on update now rejected (CLI and API 400). The brief's "plain notes under theses due" part is not addressed
+- r029: "Notes due" lists seven notes, mostly older ones superseded by newer notes on the same stock (trader r029 #7)
 - status: done (r021, d84884f)
 
 ### B-131 REIT earnings surprise compares AFFO with a GAAP EPS estimate (O "beat +162.2%")
@@ -1103,9 +1106,11 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-158 Markets error banner shows raw httpx text above the indices
 - kind: ux · severity: low
-- reported by: macro r015
+- reported by: macro r015, trader r029
 - evidence: banner reads "events (econ:21:2026-11-11: Client error '403 Forbidden' for url … For more information check: https://developer.mozilla.org/…)"; its unbroken URL overflows the 390 px layout (macro #3)
-- status: open
+- r029: the Treasury 404 URL (`https://home.treasury.gov/.../daily-treasury-rates.csv/2025/all?...`) in the red banner doesn't wrap and makes Markets scroll sideways at 390 px (trader r029 #2)
+- acceptance: the Markets banner shows each failing source as a short readable line (source name + a plain reason such as "HTTP 404 from home.treasury.gov", "timed out", "no rows for …"), never raw httpx text or the developer.mozilla.org hint; the full error stays available (e.g. a title/details element); long tokens wrap so Markets has no horizontal overflow at 390 px; a test covers the server-side or client-side summarizer
+- status: done (r029, 9114110)
 
 ### B-159 Yield cards show a move on a bond-market holiday (10y "+2 bp" on Veterans Day)
 - kind: ux · severity: low
@@ -1128,10 +1133,12 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-162 Holdings "Day %" column follows two rules (TMDX +23.0% while the stock rose +27.9%; RDDT +1.38% beside $0.00 Day P&L)
 - kind: ux · severity: low
-- reported by: multibagger r014 (split from B-152 in r015), trader r018
+- reported by: multibagger r014 (split from B-152 in r015), trader r018, trader r029
 - evidence: Day % mixes the stock's move with the position's own day P&L share for positions bought or added during/after the session (rounds/014/investor-multibagger.md)
 - r018: TMUS bought at the 11-16 mid shows Day % −0.68% (fill to close) while the stock rose 0.04% (trader r018 #1)
-- status: open
+- r029: after the 12-01 XLV trim and SPY add, Day % shows XLV −0.96% (stock −1.37%) and SPY +0.76% (stock +0.84%); the dollar figures are right (trader r029 #5)
+- acceptance: the Holdings "Day %" column is always the stock's own move over the session (price vs previous close), the same number the quote shows, regardless of same-day trades; the position's own day P&L stays in "Day P&L" (in $), so a bought-today position may show a Day P&L that isn't qty × day change; a test covers a position with a same-day buy and one with a same-day partial sell
+- status: done (r029, 11c8b3a)
 
 ### B-163 The Watchlist page only shows a list named "Watchlist"; named watchlists are invisible in the UI
 - kind: bug · severity: high
@@ -1521,6 +1528,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r028: `built: false, building: true, progress: "share bases"` 02:14–02:24, `built: true` at 02:26; the Markets banner said "needs the screener's universe (Screener page → Build)" the whole time; fear & greed read 16 "Partial" (rounds/028/trader.md #2)
 - acceptance: while the screener universe is building, `/api/market-context`'s breadth error (and the Markets/Screener banners) say it is building, with the current stage and minutes elapsed, and do not tell the user to press Build; "press Build" appears only when no build is running and no universe exists; tests: building state → building message with stage; idle unbuilt → Build hint. Where feasible, shorten the startup build (e.g. reuse cached share bases) without changing results
 - note: the 10–15 min in cloud rounds is a cold SEC cache (data/ is fresh each session); keeping data/cache between sessions would need a loop-script change (for a human)
+- r029: the fix works (amber notice with stage and accurate age); the build still took 12.2 minutes on a cold cache (trader r029 #4)
 - status: done (r028, 35b4572)
 
 ### B-213 A half-day sim trade is stamped 21:00 UTC (4 pm ET), after the 1 pm early close
@@ -1560,6 +1568,13 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - reported by: trader r028
 - evidence: brief `watchlist_movers` UTHR −7.26%, ADBE −3.56% on an up day, with no analyst action, filing or sector comparison in Argus (rounds/028/trader.md #7)
 - status: open
+
+### B-219 Yield curve missing from Markets: Treasury's CSV export returns 404, and one failed year drops the whole curve
+- kind: bug · severity: medium
+- reported by: trader r029
+- evidence: `/api/market-context` `curve` error "treasury: Client error '404 Not Found' for url https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/2025/all?type=daily_treasury_yield_curve...". The trader fetched the 2026 URL by hand and it 404s too, so Treasury moved or retired that export. The code tries last year first and stops at the first error, so a single failing year drops the curve; the card disappears with only raw text in the banner (rounds/029/trader.md #1)
+- acceptance: the yield curve loads again from a free, keyless Treasury source that works today (e.g. Treasury's XML feed `.../pages/xml?data=daily_treasury_yield_curve&field_tdr_date_value=YYYY` or the current CSV path, whichever answers); a failure for one year doesn't discard years that did load (the current year alone is enough for today's curve); when no source answers, the Markets curve card says the curve is unavailable and why instead of vanishing; tests cover parsing the new format and the partial-failure case; the curve is checked on Markets with live data
+- status: done (r029, 348ca25)
 
 ## Done
 ### B-134 When Yahoo's daily bar for the last completed session is missing, performance and earnings reactions use the previous close
