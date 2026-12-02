@@ -3,6 +3,7 @@ from datetime import UTC, date, datetime, timedelta
 import httpx
 import pytest
 
+from argus.providers.base import ProviderError
 from argus.providers.macro import MacroProvider
 from argus.services import market_context as mc
 
@@ -90,6 +91,74 @@ def test_fomc_parsing(monkeypatch):
     m = p.fomc_meetings()
     assert [(x["date"], x["projections"]) for x in m] == [("2026-01-28", False), ("2026-03-18", True), ("2026-05-01", False),
                                                           ("2027-01-01", False)]
+
+
+# Treasury's yearly archive file as served in Dec 2026 (B-219): quoted headers, a "1.5 Month" column, blanks
+# where a tenor wasn't quoted yet.
+TREASURY_CSV_2026 = """Date,"1 Mo","1.5 Month","2 Mo","3 Mo","4 Mo","6 Mo","1 Yr","2 Yr","3 Yr","5 Yr","7 Yr","10 Yr","20 Yr","30 Yr"
+12/01/2026,4.30,4.32,4.30,4.32,4.41,4.52,4.69,4.84,4.85,4.89,4.96,5.06,5.46,5.41
+10/30/2026,4.28,,4.31,4.32,4.40,4.50,4.64,4.74,4.74,4.76,4.83,4.93,5.35,5.31
+"""
+TREASURY_CSV_2025 = """Date,"1 Mo","1.5 Month","2 Mo","3 Mo","4 Mo","6 Mo","1 Yr","2 Yr","3 Yr","5 Yr","7 Yr","10 Yr","20 Yr","30 Yr"
+12/01/2025,4.20,,4.15,4.10,4.05,3.90,3.70,3.55,3.50,3.60,3.80,4.05,4.65,4.70
+"""
+TREASURY_MONTH = """Date,"1 Mo","1.5 Month","2 Mo","3 Mo","4 Mo","6 Mo","1 Yr","2 Yr","3 Yr","5 Yr","7 Yr","10 Yr","20 Yr","30 Yr"
+12/02/2026,4.31,4.33,4.31,4.33,4.42,4.53,4.70,4.85,4.86,4.90,4.97,5.07,5.47,5.42
+"""
+
+
+def _treasury_client(files: dict[str, str], asked: list | None = None):
+    """Answers each URL ending in a key of `files`; anything else is Treasury's 404 page."""
+    def handler(request):
+        if asked is not None:
+            asked.append(str(request.url))
+        for tail, body in files.items():
+            if str(request.url).endswith(tail):
+                return httpx.Response(200, text=body, headers={"content-type": "text/csv"})
+        return httpx.Response(404, text="<!doctype html><title>404 Page not found</title>")
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def _today(monkeypatch, d):
+    monkeypatch.setattr("argus.providers.macro.date", type("D", (date,), {"today": classmethod(lambda cls: d)}))
+
+
+def test_treasury_curve_reads_yearly_archives_and_current_month(monkeypatch):
+    _today(monkeypatch, date(2026, 12, 2))
+    asked = []
+    p = MacroProvider(client=_treasury_client({"par-yield-curve-rates-2025.csv": TREASURY_CSV_2025,
+                                               "par-yield-curve-rates-2026.csv": TREASURY_CSV_2026,
+                                               "current-month.csv": TREASURY_MONTH}, asked))
+    curve = p.treasury_curve()
+    assert all(u.startswith("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/") for u in asked)
+    assert sorted(curve) == [date(2025, 12, 1), date(2026, 10, 30), date(2026, 12, 1), date(2026, 12, 2)]
+    assert curve[date(2026, 12, 1)]["10 Yr"] == 5.06 and curve[date(2026, 12, 1)]["2 Mo"] == 4.30
+    assert "1.5 Month" not in curve[date(2026, 12, 1)]  # not one of the tenors the card plots
+    assert curve[date(2026, 12, 2)]["30 Yr"] == 5.42  # the current-month file is newer than the yearly one
+
+
+def test_treasury_curve_keeps_the_years_that_loaded(monkeypatch):
+    """Last year's file 404s (or January's new year has none yet): this year's still makes today's curve (B-219)."""
+    _today(monkeypatch, date(2026, 12, 2))
+    p = MacroProvider(client=_treasury_client({"par-yield-curve-rates-2026.csv": TREASURY_CSV_2026}))
+    curve = p.treasury_curve()
+    assert max(curve) == date(2026, 12, 1)
+    out = mc.build({}, curve, None, None, date(2026, 12, 2))
+    assert out["yield_curve"]["as_of"] == "2026-12-01"
+    assert [ln["label"] for ln in out["yield_curve"]["lines"]] == ["today", "1 month ago"]
+    assert round(out["yield_curve"]["spread_10y_2y"], 2) == 0.22
+    assert p._cache["treasury"][2] == 30 * 60  # partial: asked again sooner than the usual 6 h
+
+
+def test_treasury_curve_error_names_each_file_when_none_answers(monkeypatch):
+    _today(monkeypatch, date(2026, 12, 2))
+    p = MacroProvider(client=_treasury_client({"current-month.csv": "<html>not csv</html>"}))
+    with pytest.raises(ProviderError) as e:
+        p.treasury_curve()
+    msg = str(e.value)
+    assert msg.startswith("treasury: yield curve files didn't answer")
+    assert "2025: 404 Not Found" in msg and "2026: 404 Not Found" in msg and "current month: not a yield curve CSV" in msg
+    assert "http" not in msg  # no raw URLs in what the Markets card shows
 
 
 # Raw rows as Nasdaq served them in October (EDT): `?date=D` holds the day before D, clock at a fixed UTC-4

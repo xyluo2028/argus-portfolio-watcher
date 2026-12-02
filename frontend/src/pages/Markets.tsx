@@ -67,7 +67,8 @@ export function Markets() {
   // The calendar's own gaps are shown on its card, next to the days they're about (B-135).
   // Breadth waiting on a screener build that's running isn't a source failing: shown as a note (B-212).
   const breadthBuilding = m.errors.breadth?.startsWith("screener universe building") ? m.errors.breadth : null;
-  const errors = Object.entries(m.errors).filter(([k]) => !(k === "events" && m.calendar?.warning) && !(k === "breadth" && breadthBuilding));
+  // A missing yield curve says why on its own card rather than vanishing into the banner (B-219).
+  const errors = Object.entries(m.errors).filter(([k]) => !(k === "events" && m.calendar?.warning) && !(k === "breadth" && breadthBuilding) && k !== "curve");
   const byDate = new Map<string, EconEvent[]>();
   for (const e of (allEvents ? m.calendar?.all_events : m.calendar?.events) ?? []) byDate.set(e.date, [...(byDate.get(e.date) ?? []), e]);
 
@@ -164,7 +165,14 @@ export function Markets() {
         </div>
 
 
-      {m.yield_curve && <YieldCurve yc={m.yield_curve} />}
+      {m.yield_curve ? <YieldCurve yc={m.yield_curve} /> : (
+        <section className="card">
+          <h2>Treasury yield curve</h2>
+          <p className="muted" style={{ margin: 0 }}>
+            Unavailable: {m.errors.curve ? m.errors.curve.replace(/^treasury: /, "") : "Treasury returned no rates."} Argus asks again on the next load.
+          </p>
+        </section>
+      )}
 
       {m.calendar && (
         <section className="card">
