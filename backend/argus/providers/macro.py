@@ -25,7 +25,14 @@ from argus.providers.base import ProviderError
 
 log = logging.getLogger("argus.macro")
 
-TREASURY_URL = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/{year}/all"
+# Treasury retired its `daily-treasury-rates.csv/{year}/all` export in late 2026 (404, B-219); its rate pages
+# now read static files: one CSV per year and one for the current month, same columns as before.
+TREASURY_BASE = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
+TREASURY_YEAR_URL = TREASURY_BASE + "daily-treasury-rate-archives/par-yield-curve-rates-{year}.csv"
+TREASURY_MONTH_URL = TREASURY_BASE + "current-month/par-yield-curve/csv/current-month.csv"
+# A curve missing a source (last year's file, say) is fetched again sooner than a complete one.
+TREASURY_TTL_S = 6 * 3600
+TREASURY_RETRY_S = 30 * 60
 FED_URL = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
 NASDAQ_URL = "https://api.nasdaq.com/api/calendar/economicevents"
 # By first three letters: the Fed writes "January" but also "Apr/May", "Oct/Nov" for meetings across a month end.
@@ -56,6 +63,13 @@ ECON_KEEP_DAYS = 7
 # Bumped when the way rows are dated changes, so rows kept under the old dating are dropped, not doubled.
 ECON_STORE_VERSION = 2
 TENORS = ["1 Mo", "2 Mo", "3 Mo", "4 Mo", "6 Mo", "1 Yr", "2 Yr", "3 Yr", "5 Yr", "7 Yr", "10 Yr", "20 Yr", "30 Yr"]
+
+
+def _short_http_error(e: Exception) -> str:
+    """'404 Not Found' rather than httpx's paragraph with the URL and a docs link."""
+    if isinstance(e, httpx.HTTPStatusError):
+        return f"{e.response.status_code} {e.response.reason_phrase}".strip()
+    return str(e) or type(e).__name__
 
 
 class MacroProvider:
@@ -113,19 +127,40 @@ class MacroProvider:
 
     # -- Treasury curve ----------------------------------------------------------------------
     def treasury_curve(self) -> dict[date, dict[str, float]]:
-        """{date: {tenor: yield %}} for this year and last year (par yield curve, daily)."""
+        """{date: {tenor: yield %}} for this year and last year (par yield curve, daily). Each file fails
+        on its own: this year's alone gives today's curve; only when none answers is it an error."""
         def fetch():
             out: dict[date, dict[str, float]] = {}
+            failed: list[str] = []
             year = date.today().year
-            for y in (year - 1, year):
-                r = self._client.get(TREASURY_URL.format(year=y), params={
-                    "type": "daily_treasury_yield_curve", "field_tdr_date_value": str(y), "page": "", "_format": "csv"})
-                r.raise_for_status()
-                for row in csv.DictReader(io.StringIO(r.text)):
-                    d = datetime.strptime(row["Date"], "%m/%d/%Y").date()
-                    out[d] = {t: float(row[t]) for t in TENORS if row.get(t) not in (None, "")}
-            return out
-        return self._memo("treasury", 6 * 3600, fetch)
+            for name, url in ((f"{year - 1}", TREASURY_YEAR_URL.format(year=year - 1)),
+                              (f"{year}", TREASURY_YEAR_URL.format(year=year)), ("current month", TREASURY_MONTH_URL)):
+                try:
+                    r = self._client.get(url)
+                    r.raise_for_status()
+                    rows = self.parse_treasury_csv(r.text)
+                except Exception as e:  # noqa: BLE001
+                    failed.append(f"{name}: {_short_http_error(e)}")
+                    continue
+                out.update(rows)
+            if not out:
+                raise RuntimeError("yield curve files didn't answer (" + "; ".join(failed) + ")")
+            if failed:
+                log.warning("treasury curve partly loaded: %s", "; ".join(failed))
+            return out, bool(failed)
+        curve, _ = self._memo("treasury", lambda v: TREASURY_RETRY_S if v[1] else TREASURY_TTL_S, fetch)
+        return curve
+
+    @staticmethod
+    def parse_treasury_csv(text: str) -> dict[date, dict[str, float]]:
+        rows = csv.DictReader(io.StringIO(text))
+        if not rows.fieldnames or "Date" not in rows.fieldnames:
+            raise ValueError("not a yield curve CSV")
+        out = {}
+        for row in rows:
+            d = datetime.strptime(row["Date"], "%m/%d/%Y").date()
+            out[d] = {t: float(row[t]) for t in TENORS if row.get(t) not in (None, "")}
+        return out
 
     # -- FOMC --------------------------------------------------------------------------------
     def fomc_meetings(self) -> list[dict]:
