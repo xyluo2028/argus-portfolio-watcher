@@ -513,6 +513,8 @@ export interface StockBreadth {
 
 export interface MarketContext {
   as_of: string; periods: string[]; errors: Record<string, string>;
+  /** The raw error text where it says more than `errors`' short reason (B-158). */
+  error_details?: Record<string, string>;
   gauges: { symbol: string; label: string; kind: string; last: number; as_of: string; change: number | null;
             returns: Record<string, number | null>; spark: number[] }[];
   sectors: { symbol: string; name: string; returns: Record<string, number | null>; above_50d: boolean; above_200d: boolean }[];

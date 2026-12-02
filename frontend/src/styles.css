@@ -402,7 +402,11 @@ td .name { color: var(--muted); font-size: 12px; margin-left: 6px; }
 .chart-settings summary .small { margin-left: 8px; }
 .indicator-options { margin: 8px 0; }
 .chart-touch-hint { display: none; }
-.error { border: 1px solid var(--down); color: var(--text); background: var(--flash-down); border-radius: 8px; padding: 10px 12px; }
+.error { border: 1px solid var(--down); color: var(--text); background: var(--flash-down); border-radius: 8px; padding: 10px 12px;
+  overflow-wrap: anywhere; }  /* a long URL or token wraps instead of widening the page (B-158) */
+.error ul { margin: 4px 0 0; padding-left: 18px; }
+.error details { margin-top: 4px; }
+.error details pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 0; font-size: 12px; }
 .tooltip { position: fixed; z-index: 50; pointer-events: none; background: var(--surface); border: 1px solid var(--border);
   max-width: calc(100vw - 24px); overflow-wrap: anywhere;
   border-radius: 6px; padding: 6px 8px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.12); }

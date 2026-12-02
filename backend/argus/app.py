@@ -24,7 +24,7 @@ from argus.importers import investing
 from argus.market_calendar import NY, market_status, session_date, sessions_between, trade_session
 from argus.models import (AuditLog, CompanyProfile, ValuationModel, DividendHistory, FundProfile, Instrument, PeerList, SecurityMap,
                           Target)
-from argus.providers.base import Bar, ProviderError, Quote
+from argus.providers.base import Bar, ProviderError, Quote, short_reason
 from argus.providers.finnhub import FinnhubProvider
 from argus.providers.openfigi import OpenFigiProvider, yahoo_symbol
 from argus.providers.sec_edgar import SecEdgarProvider
@@ -1512,19 +1512,21 @@ class Argus:
             try:
                 return name, fn(), None
             except Exception as e:  # noqa: BLE001
-                return name, None, str(e)
+                return name, None, e
         with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
             got = {n: (v, e) for n, v, e in pool.map(run, jobs.items())}
         # The calendar comes back with a note when some of its days failed: shown, but not as a total loss (B-156).
         events, events_note = got["events"][0] or (None, None)
         out = context_mod.build(got["closes"][0] or {}, got["curve"][0], got["fomc"][0], events,
                                 datetime.now(NY).date(), got["breadth"][0], got["quotes"][0])
-        errors = {k: e for k, (_, e) in got.items() if e}
+        # The banner reads the short reason; the raw text stays in `error_details` for whoever digs (B-158).
+        errors = {k: short_reason(e) for k, (_, e) in got.items() if e}
+        details = {k: str(e) for k, (_, e) in got.items() if e and str(e) != errors[k]}
         if events_note and "events" not in errors:
             errors["events"] = events_note
         if out.get("calendar") is not None:  # shown on the calendar card itself, by the days it's about (B-135)
             out["calendar"]["warning"] = events_note
-        return out | {"errors": errors}
+        return out | {"errors": errors, "error_details": details}
 
     RESEARCH_TTL_S = 3600
     RESEARCH_RETRY_S = 120  # a bundle missing fundamentals, ratio history or statements is rebuilt soon after
