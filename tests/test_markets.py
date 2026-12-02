@@ -3,7 +3,7 @@ from datetime import UTC, date, datetime, timedelta
 import httpx
 import pytest
 
-from argus.providers.base import ProviderError
+from argus.providers.base import ProviderError, short_reason
 from argus.providers.macro import MacroProvider
 from argus.services import market_context as mc
 
@@ -834,3 +834,67 @@ def test_vix_change_after_a_holiday_bar_is_against_the_earlier_session():
                   "regularMarketTime": _ts("2026-11-25T21:15:00+00:00")}
     g = {x["symbol"]: x for x in mc.build({"^VIX": vix}, None, None, None, date(2026, 11, 25), quotes=quotes)["gauges"]}["^VIX"]
     assert g["change"] == pytest.approx(28.29 - 26.40)
+
+
+def _status_error(code: int, url: str) -> httpx.HTTPStatusError:
+    req = httpx.Request("GET", url)
+    resp = httpx.Response(code, request=req)
+    try:
+        resp.raise_for_status()
+    except httpx.HTTPStatusError as e:
+        return e
+    raise AssertionError("no error raised")
+
+
+def test_short_reason_turns_raw_errors_into_a_plain_line():
+    """The Markets banner reads a source and a plain reason, not httpx's paragraph or a cache key (B-158)."""
+    url = "https://www.nasdaq.com/api/calendar/economicevents?date=2026-11-11"
+    raw = _status_error(403, url)
+    assert "developer.mozilla.org" in str(raw)  # what r015's banner showed
+    memo = ProviderError(f"econ:21:2026-11-11: {raw}")
+    memo.__cause__ = raw
+    assert short_reason(memo) == "HTTP 403 from www.nasdaq.com"
+    # The same paragraph as text only, with no exception to read it from.
+    assert short_reason(RuntimeError(str(raw))) == "HTTP 403 from www.nasdaq.com"
+    # The Yahoo batch: the cache key goes, the words that say which call failed stay.
+    inner = ProviderError("yahoo quote batch: 'quoteResponse'")
+    inner.__cause__ = KeyError("quoteResponse")
+    outer = ProviderError(f"quotes:27:-3983393205855739688:regularMarketPrice,regularMarketPreviousClose: {inner}")
+    outer.__cause__ = inner
+    assert short_reason(outer) == "yahoo quote batch: unexpected answer (no 'quoteResponse')"
+    timeout = httpx.ReadTimeout("The read operation timed out", request=httpx.Request("GET", url))
+    wrapped = ProviderError(f"fomc: {timeout}")
+    wrapped.__cause__ = timeout
+    assert short_reason(wrapped) == "timed out"
+    assert short_reason(httpx.ConnectError("[Errno -2] Name or service not known", request=httpx.Request("GET", url))) \
+        == "couldn't reach www.nasdaq.com"
+    # Messages that are already plain pass through; a stray URL becomes its host; a long one is capped.
+    assert short_reason(RuntimeError("Nasdaq calendar: no rows for Fri 12-11")) == "Nasdaq calendar: no rows for Fri 12-11"
+    assert short_reason(RuntimeError("bad file at https://home.treasury.gov/a/b.csv?x=1")) == "bad file at home.treasury.gov"
+    long = short_reason(RuntimeError("x" * 500))
+    assert len(long) <= 200 and long.endswith("…")
+
+
+def test_market_context_errors_are_short_with_the_raw_text_kept(make_argus, monkeypatch):
+    a = make_argus()
+    monkeypatch.setattr(a.screener, "largest", lambda n: [])
+    monkeypatch.setattr(a.macro, "closes", lambda *_a, **_k: None)
+    monkeypatch.setattr(a.macro, "fomc_meetings", lambda *_a, **_k: None)
+    monkeypatch.setattr(a.macro, "economic_calendar", lambda *_a: ([], None))
+    url = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/x.csv"
+    p = MacroProvider(client=_treasury_client({}))
+
+    def treasury():
+        raw = _status_error(404, url)
+        return p._memo("treasury", 60, lambda: (_ for _ in ()).throw(raw))
+    monkeypatch.setattr(a.macro, "treasury_curve", treasury)
+
+    def quotes(*_a, **_k):
+        raise RuntimeError("yahoo quote batch: 'quoteResponse'")
+    monkeypatch.setattr(a.macro, "quote_rows", quotes)
+    out = a.market_context()
+    assert out["errors"]["curve"] == "HTTP 404 from home.treasury.gov"
+    assert "for url" in out["error_details"]["curve"]  # the full text, for a tooltip
+    assert out["errors"]["quotes"] == "yahoo quote batch: 'quoteResponse'"
+    assert "quotes" not in out["error_details"]  # nothing more to say than the short line
+    assert all("http" not in v and "mozilla" not in v for v in out["errors"].values())

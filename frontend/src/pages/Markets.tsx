@@ -3,6 +3,12 @@ import { Link } from "react-router-dom";
 import { api, type EconEvent, type MarketContext, type StockBreadth } from "../api";
 import { nyTime, pct, tone } from "../format";
 
+// What each `errors` key is, in the banner's words (B-158).
+const SOURCE_NAMES: Record<string, string> = {
+  closes: "Price history", quotes: "Quotes", curve: "Treasury yield curve", fomc: "FOMC meetings",
+  events: "Economic calendar", breadth: "Breadth",
+};
+
 const CURVE_STYLE = [
   { stroke: "var(--series-1)", dash: undefined, width: 2.5 },  // today
   { stroke: "var(--series-2)", dash: "6 4", width: 2 },        // 1 month ago
@@ -75,7 +81,20 @@ export function Markets() {
   return (
     <div className="stack">
       {errors.length > 0 && (
-        <div className="error">Some sources didn't answer: {errors.map(([k, v]) => `${k} (${v})`).join("; ")}</div>
+        <div className="error" role="alert">
+          Some sources didn't answer:
+          <ul>
+            {errors.map(([k, v]) => (
+              <li key={k} title={m.error_details?.[k] ?? v}><b>{SOURCE_NAMES[k] ?? k}</b>: {v}</li>
+            ))}
+          </ul>
+          {errors.some(([k]) => m.error_details?.[k]) && (
+            <details>
+              <summary className="small muted">Full error text</summary>
+              <pre>{errors.filter(([k]) => m.error_details?.[k]).map(([k]) => `${k}: ${m.error_details![k]}`).join("\n\n")}</pre>
+            </details>
+          )}
+        </div>
       )}
       {breadthBuilding && (
         <div className="warn-box" role="status">Breadth (and the fear &amp; greed parts that use it) is waiting: {breadthBuilding}. A first build takes 10–15 minutes.</div>
@@ -169,7 +188,7 @@ export function Markets() {
         <section className="card">
           <h2>Treasury yield curve</h2>
           <p className="muted" style={{ margin: 0 }}>
-            Unavailable: {m.errors.curve ? m.errors.curve.replace(/^treasury: /, "") : "Treasury returned no rates."} Argus asks again on the next load.
+            Unavailable: <span title={m.error_details?.curve}>{m.errors.curve ? m.errors.curve.replace(/([^.!?])$/, "$1.") : "Treasury returned no rates."}</span> Argus asks again on the next load.
           </p>
         </section>
       )}
