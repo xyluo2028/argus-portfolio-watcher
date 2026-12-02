@@ -520,12 +520,15 @@ class PortfolioService:
                 pre_fill_all += pre_fill
                 sold_mv += sum(l.qty for l in _sold_after(pos, quote_day)) * q.price
                 sold_mv += sum(l.qty * fill for l, fill in _sold_in(pos, quote_day))
-                # Day % on the same base as Day P&L, so a position bought (or sold from) today shows its
-                # move up to the fills.
-                change_pct = ((day / day_base * 100 if day_base > EPS else None) if bought_today or sold_today
-                              else q.change_pct)
+                # Day % is always the stock's own move, as its quote shows it (B-162). The position's own
+                # return on Day P&L's base (from the fills for shares bought in the session, to them for
+                # shares sold in it) is a separate field, so a same-day trade never bends the stock's move.
+                traded = bought_today or sold_today
                 row |= {
-                    "price": q.price, "prev_close": q.prev_close, "change_pct": change_pct,
+                    "price": q.price, "prev_close": q.prev_close, "change_pct": q.change_pct,
+                    "position_day_pct": ((day / day_base * 100 if day_base > EPS else None) if traded
+                                         else q.change_pct),
+                    "traded_in_session": traded,
                     "market_value": mv, "unrealized_pnl": mv - pos.cost_basis,
                     "unrealized_pct": (mv / pos.cost_basis - 1) * 100 if pos.cost_basis > EPS else None,
                     "day_pnl": day, "quote_as_of": q.as_of.isoformat(), "quote_source": q.source,

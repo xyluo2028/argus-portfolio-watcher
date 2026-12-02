@@ -67,6 +67,10 @@ export interface Position {
   unrealized_pnl?: number;
   unrealized_pct?: number | null;
   day_pnl?: number;
+  // The position's own day return on Day P&L's base; differs from change_pct (the stock's move) only
+  // when shares were bought or sold in the session (traded_in_session).
+  position_day_pct?: number | null;
+  traded_in_session?: boolean;
   ext_price?: number;
   ext_change_pct?: number | null;
   ext_session?: ExtSession;
