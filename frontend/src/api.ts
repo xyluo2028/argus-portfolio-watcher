@@ -199,12 +199,29 @@ export interface EarningsHistory {
   next: { date: string; timing: "bmo" | "amc" | "dmh" | null; eps_estimate: number | null; revenue_estimate: number | null } | null;
 }
 
+/** The next 10-Q/10-K from EDGAR's filing index: its SEC deadline, an NT notice, overdue. */
+export interface FilingStatus {
+  last_form: "10-Q" | "10-K";
+  last_period_end: string;
+  last_filed: string;
+  filer_category: string | null;
+  next_form: "10-Q" | "10-K";
+  next_period_end: string;
+  next_due: string;
+  nt_filed: string | null;
+  extended_due: string | null;
+  overdue: boolean;
+  overdue_since: string | null;
+}
+
 export interface Financials extends SecFreshness {
   symbol: string;
   company: string | null;
   period: "quarterly" | "annual";
   units: Record<string, string>;
   periods: FinancialPeriod[];
+  /** Null when EDGAR's filing index couldn't be read or the company files no 10-Q/10-K. */
+  filing_status?: FilingStatus | null;
 }
 
 export interface Performance {

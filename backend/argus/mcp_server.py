@@ -239,8 +239,11 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
         (`eps_split_adjusted`: [{filed, shares_ratio, eps_factor}]). Revenue, gross
         profit or operating income SEC's facts contradict (a year smaller than one of its quarters, a
         derived quarter below zero) is left out and named in the period's `withheld`.
-        `latest_period` is the newest period end, `stale` true when it's older than a newer report
-        should be (~135 days for a quarter): SEC's XBRL data can lag a filing by months. ETFs have none.
+        `latest_period` is the newest period end, `stale` true when it's over ~120 days old (a quarter)
+        or the next report is overdue: SEC's XBRL data can lag a filing by months. ETFs have none.
+        `filing_status` (from EDGAR's filing index): last 10-Q/10-K filed, `next_form`, `next_period_end`,
+        `next_due` (SEC deadline by filer status, large accelerated if unknown), `nt_filed` (an NT
+        10-Q/10-K's date) with `extended_due`, `overdue` and `overdue_since`; null for foreign filers.
         Quarterly results also carry `earnings`: per quarter the report date and timing (bmo/amc),
         EPS and revenue estimate vs actual with beat/miss (`eps_basis` "adjusted" from Finnhub or
         "reported" from Yahoo, which may be GAAP), and the price reaction (close-to-close across the

@@ -270,7 +270,7 @@ def test_earnings_reaction_after_the_close_uses_the_report_days_close_from_the_q
     q = replace(_session_quote("DUOL", 128.0, 135.27, report), ext_price=143.29, ext_session="post",
                 ext_as_of=datetime.combine(report, time(19), NY))
     a = make_argus()
-    monkeypatch.setattr(a.market, "get_financials", lambda *a_: (_ for _ in ()).throw(ArgusError("NOT_CONFIGURED", "x")))
+    monkeypatch.setattr(a.market, "get_financials", lambda *a_, **k: (_ for _ in ()).throw(ArgusError("NOT_CONFIGURED", "x")))
     monkeypatch.setattr(a.market, "get_history", lambda *a_: bars)
     monkeypatch.setattr(a.market, "get_quotes", lambda syms, *a_: ({"DUOL": q}, {}))
     monkeypatch.setattr(a.events, "report_history", lambda s: [{"date": report.isoformat(), "hour": "amc",

@@ -361,15 +361,94 @@ def test_sec_financials_flag_a_stale_latest_quarter():
     from datetime import date
 
     facts = _cash_flow_facts((30, 70, 100, 150), (10, 20, 25, 40))
-    fin = build_financials(facts, "quarterly", today=date(2026, 5, 14))  # 134 days after 2025-12-31
-    assert (fin["latest_period"], fin["latest_period_age_days"], fin["stale"]) == ("2025-12-31", 134, False)
-    fin = build_financials(facts, "quarterly", today=date(2026, 5, 16))
-    assert (fin["latest_period"], fin["latest_period_age_days"], fin["stale"]) == ("2025-12-31", 136, True)
+    fin = build_financials(facts, "quarterly", today=date(2026, 4, 30))  # 120 days after 2025-12-31
+    assert (fin["latest_period"], fin["latest_period_age_days"], fin["stale"]) == ("2025-12-31", 120, False)
+    fin = build_financials(facts, "quarterly", today=date(2026, 5, 1))
+    assert (fin["latest_period"], fin["latest_period_age_days"], fin["stale"]) == ("2025-12-31", 121, True)
     # A year is overdue later: the next 10-K comes ~60-90 days after the next year end.
     assert build_financials(facts, "annual", today=date(2026, 5, 16))["stale"] is False
     assert build_financials(facts, "annual", today=date(2027, 4, 15))["stale"] is True
     assert build_financials({"facts": {}})["latest_period"] is None
     assert build_financials({"facts": {}})["stale"] is False
+
+
+def _submissions(filings, category="Large accelerated filer", fye="0131"):
+    """EDGAR submissions JSON: filings as (form, filed, period)."""
+    return {"category": category, "fiscalYearEnd": fye,
+            "filings": {"recent": {"form": [f for f, _, _ in filings], "filingDate": [d for _, d, _ in filings],
+                                   "reportDate": [p for _, _, p in filings]}}}
+
+
+# NVDA's 52/53-week calendar: quarters end on the last Sunday of Apr/Jul/Oct, the year in late January.
+NVDA_FILINGS = [("10-Q", "2026-08-26", "2026-07-26"), ("8-K", "2026-08-26", "2026-08-26"),
+                ("10-Q", "2026-05-20", "2026-04-26"), ("10-K", "2026-02-25", "2026-01-25"),
+                ("10-Q", "2025-11-19", "2025-10-26")]
+
+
+def test_sec_filing_status_on_time_overdue_and_nt():
+    from argus.providers.sec_edgar import filing_status
+
+    # The quarter after 2026-07-26 ends 13 weeks later; a large accelerated filer's 10-Q is due 40 days on.
+    st = filing_status(_submissions(NVDA_FILINGS), date(2026, 12, 3))
+    assert (st["last_form"], st["last_period_end"], st["next_form"], st["next_period_end"], st["next_due"]) == \
+        ("10-Q", "2026-07-26", "10-Q", "2026-10-25", "2026-12-04")
+    assert (st["overdue"], st["overdue_since"], st["nt_filed"]) == (False, None, None)
+    st = filing_status(_submissions(NVDA_FILINGS), date(2026, 12, 5))
+    assert (st["overdue"], st["overdue_since"]) == (True, "2026-12-05")
+
+    # An NT 10-Q extends the deadline by five days (12-09); overdue only after that.
+    nt = [("NT 10-Q", "2026-12-07", "2026-10-25")] + NVDA_FILINGS
+    st = filing_status(_submissions(nt), date(2026, 12, 8))
+    assert (st["nt_filed"], st["extended_due"], st["overdue"]) == ("2026-12-07", "2026-12-09", False)
+    assert filing_status(_submissions(nt), date(2026, 12, 10))["overdue_since"] == "2026-12-10"
+
+    # Filed: the next one is the 10-K after three 10-Qs, due 60 days after the year.
+    filed = [("10-Q", "2026-12-02", "2026-10-25")] + NVDA_FILINGS
+    st = filing_status(_submissions(filed), date(2026, 12, 3))
+    assert (st["next_form"], st["next_period_end"], st["next_due"], st["overdue"]) == \
+        ("10-K", "2027-01-24", "2027-03-25", False)
+
+    # Calendar quarters, a smaller (non-accelerated) filer: 45 days for a 10-Q (a Saturday: Monday).
+    small = [("10-K", "2026-03-20", "2025-12-31"), ("10-Q", "2026-08-12", "2026-06-30")]
+    st = filing_status(_submissions(small, "Non-accelerated filer<br>Smaller reporting company", "1231"), date(2026, 11, 16))
+    assert (st["next_form"], st["next_period_end"], st["next_due"], st["overdue"]) == \
+        ("10-Q", "2026-09-30", "2026-11-16", False)
+    st = filing_status(_submissions(small[:1] + [("10-Q", "2026-11-10", "2026-09-30"), ("10-Q", "2026-08-12", "2026-06-30"),
+                                                  ("10-Q", "2026-05-12", "2026-03-31")], "Accelerated filer"), date(2027, 3, 1))
+    assert (st["next_form"], st["next_due"]) == ("10-K", "2027-03-16")  # 75 days after 2026-12-31
+    # Unknown filer status takes the large accelerated deadlines; foreign filers have no 10-Q/10-K.
+    assert filing_status(_submissions(small, category=""), date(2026, 11, 1))["next_due"] == "2026-11-09"
+    assert filing_status(_submissions([("20-F", "2026-04-01", "2025-12-31")])) is None
+
+
+def test_financials_are_stale_once_the_next_report_is_overdue():
+    from argus.providers.sec_edgar import filing_status, with_filing_status
+
+    facts = _cash_flow_facts((30, 70, 100, 150), (10, 20, 25, 40))  # latest quarter 2025-12-31
+    subs = _submissions([("10-Q", "2026-05-01", "2025-12-31"), ("10-K", "2025-11-01", "2025-09-30")], fye="0930")
+    on_time = with_filing_status(build_financials(facts, today=date(2026, 2, 20)), filing_status(subs, date(2026, 2, 20)))
+    assert on_time["stale"] is False and on_time["filing_status"]["next_due"] == "2026-05-11"
+    late = with_filing_status(build_financials(facts, today=date(2026, 3, 1)), filing_status(subs, date(2026, 5, 12)))
+    assert late["stale"] is True and late["filing_status"]["overdue_since"] == "2026-05-12"
+    # Annual statements wait for the 10-K, not a 10-Q:
+    annual = with_filing_status(build_financials(facts, "annual", today=date(2026, 5, 12)), filing_status(subs, date(2026, 5, 12)))
+    assert annual["stale"] is False
+    assert with_filing_status(on_time, None)["filing_status"] is None
+
+
+def test_market_financials_carry_filing_status(settings):
+    from argus.db import make_engine
+    from argus.services.market import MarketService
+
+    st = dataclasses.replace(settings, sec_user_agent="argus test@example.com")
+    facts = _cash_flow_facts((30, 70, 100, 150), (10, 20, 25, 40))
+    sec = _FakeSec(facts)
+    m = MarketService(make_engine(st.db_path), st, [], None, [], sec=sec)
+    out = m.get_financials("ACME")
+    assert out["filing_status"]["next_form"] == "10-Q" and out["stale"] is True
+    # SEC's submissions failing leaves the statements without a filing status:
+    sec.status_error = "sec https://data.sec.gov/...: HTTP 503"
+    assert m.get_financials("ACME")["filing_status"] is None
 
 
 class _FakeSec:
@@ -382,6 +461,16 @@ class _FakeSec:
         if self.error:
             raise ProviderError(self.error)
         return build_financials(self.facts, period, limit)
+
+    status_error = None
+
+    def filing_status(self, symbol, today=None):
+        from argus.providers.base import ProviderError
+        from argus.providers.sec_edgar import filing_status
+
+        if self.status_error:
+            raise ProviderError(self.status_error)
+        return filing_status(_submissions([("10-Q", "2026-05-01", "2025-12-31")], fye="0930"), today)
 
 
 def test_fcf_ttm_comes_from_sec_quarters_else_provider(settings):
