@@ -376,7 +376,8 @@ def test_daily_brief_reads_every_named_watchlist(make_argus):
 @pytest.mark.parametrize("hour,hm,actual,happened", [
     ("bmo", (9, 0), None, False), ("bmo", (10, 0), None, True),
     ("amc", (15, 0), None, False), ("amc", (16, 30), None, True),
-    (None, (8, 0), 1.0, True), (None, (23, 0), None, False),
+    (None, (8, 0), 1.0, True), (None, (15, 0), None, False),
+    (None, (23, 0), None, True),  # dated a session that has closed (B-208)
 ])
 def test_todays_earnings_count_as_happened_once_reported_or_past_their_time(hour, hm, actual, happened):
     from argus.app import _event_happened
@@ -389,6 +390,55 @@ def test_todays_earnings_count_as_happened_once_reported_or_past_their_time(hour
     assert _event_happened(e, now) is happened
     assert _event_happened(e | {"date": "2026-10-19"}, now) is True
     assert _event_happened({**e, "date": "2026-10-21", "epsActual": None}, now) is False
+
+
+@pytest.mark.parametrize("hm,happened", [((15, 0), False), ((18, 0), True)])
+def test_todays_ex_date_has_happened_once_its_session_closes(hm, happened):
+    # NVDA's 12-02 ex-date still listed as coming up on the evening of 12-02 (B-208)
+    from argus.app import _event_happened
+    from argus.market_calendar import NY
+
+    now = datetime(2026, 12, 2, *hm, tzinfo=NY)
+    for kind in ("ex_dividend", "dividend_pay"):
+        assert _event_happened({"symbol": "X", "kind": kind, "date": "2026-12-02"}, now) is happened
+    # On a day with no session, today's events are still ahead (the last session was Friday).
+    sat = datetime(2026, 12, 5, 18, tzinfo=NY)
+    assert _event_happened({"symbol": "X", "kind": "ex_dividend", "date": "2026-12-05"}, sat) is False
+
+
+def test_coming_up_leaves_out_events_on_or_before_the_last_session(make_argus, monkeypatch):
+    # Evening of 12-02 after the close: the 12-02 ex-date and a past earnings date are behind us,
+    # in the Dashboard's Coming up (/api/events) and the brief alike (B-208)
+    import argus.app as app_mod
+    from argus.db import session_scope
+    from argus.market_calendar import NY
+    from argus.models import Event
+
+    evening = datetime(2026, 12, 2, 18, tzinfo=NY)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return evening.astimezone(tz) if tz else evening.astimezone(UTC).replace(tzinfo=None)
+
+    monkeypatch.setattr(app_mod, "datetime", Clock)
+    a = make_argus([FakeQuotes("fake", {"TTT": (100, 100), "SPY": (500, 495)})])
+    a.portfolios.create_portfolio("p")
+    a.portfolios.add_transactions("p", [TxnInput("BUY", "TTT", datetime(2026, 10, 1, 15, tzinfo=UTC), 10, 90)])
+    a.events.refresh(["TTT"])
+    with session_scope(a.engine) as s:
+        s.add(Event(symbol="TTT", kind="ex_dividend", d=date(2026, 12, 2), data={}, source="t"))
+        s.add(Event(symbol="TTT", kind="ex_dividend", d=date(2026, 12, 3), data={}, source="t"))
+        s.add(Event(symbol="TTT", kind="earnings", d=date(2026, 11, 30), hour=None, data={}, source="t"))
+        s.add(Event(symbol="TTT", kind="earnings", d=date(2026, 12, 9), hour="amc", data={}, source="t"))
+
+    ev = a.upcoming_events(refresh=False, portfolio="p")
+    upcoming = [(e["kind"], e["date"]) for e in ev["upcoming"] if not e.get("estimated")]
+    assert upcoming == [("ex_dividend", "2026-12-03"), ("earnings", "2026-12-09")]
+    assert {("ex_dividend", "2026-12-02"), ("earnings", "2026-11-30")} <= {(e["kind"], e["date"]) for e in ev["recent"]}
+    b = a.daily_brief("p", news=False)
+    assert [e["date"] for e in b["dividends_upcoming"] if not e.get("estimated")] == ["2026-12-03"]
+    assert all(e["date"] > "2026-12-02" for e in b["earnings_upcoming"] + b["dividends_upcoming"])
 
 
 @pytest.mark.parametrize("day", [None, "2026-10-28", "2026-11-27", "2026-11-30", "2026-12-24", "2026-12-28",
