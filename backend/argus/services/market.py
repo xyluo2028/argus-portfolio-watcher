@@ -27,7 +27,7 @@ from argus.market_calendar import NY, market_status, session_before, session_dat
 from argus.models import (DividendHistory, ExtQuote, Fundamental, Instrument, PriceBar, QuoteCache, RefreshLog,
                           StockSplit)
 from argus.providers.base import Bar, ProviderError, Quote
-from argus.providers.sec_edgar import freshness, ttm_figures, ttm_free_cash_flow
+from argus.providers.sec_edgar import freshness, ttm_figures, ttm_free_cash_flow, with_filing_status
 from argus.services.splits import clean_ratio, rebased
 
 METRIC_FIELDS = (
@@ -678,16 +678,26 @@ class MarketService:
             upsert(s, Fundamental, symbol=symbol, as_of=as_of, metrics=metrics, sources=sources)
         return metrics, sources, as_of
 
-    def get_financials(self, symbol: str, period: str = "quarterly", limit: int = 8) -> dict:
+    def get_financials(self, symbol: str, period: str = "quarterly", limit: int = 8, filing_status: bool = True) -> dict:
+        """SEC's statements; with `filing_status` (one more cached EDGAR request), when the next report
+        is due and whether it's overdue, which also counts toward `stale`."""
         if self.sec is None:
             raise ArgusError("NOT_CONFIGURED", "SEC EDGAR provider is not configured.")
         if not self.settings.sec_user_agent:
             raise ArgusError("NOT_CONFIGURED", "Reported financials need SEC_USER_AGENT in .env.",
                              hint='SEC asks for a contact, e.g. SEC_USER_AGENT="argus you@example.com"; then restart.')
         try:
-            return {"symbol": symbol, "source": "sec", **self.sec.get_financials(symbol, period, limit)}
+            fin = self.sec.get_financials(symbol, period, limit)
         except ProviderError as e:
             raise ArgusError("PROVIDER_ERROR", str(e)) from e
+        if not filing_status:
+            return {"symbol": symbol, "source": "sec", **fin}
+        try:
+            status = self.sec.filing_status(symbol)
+        except ProviderError as e:  # the statements stand without it
+            log.warning("sec filing status for %s: %s", symbol, e)
+            status = None
+        return {"symbol": symbol, "source": "sec", **with_filing_status(fin, status)}
 
     # -- symbols --------------------------------------------------------------
     def search(self, query: str, limit: int = 10, prefer: set[str] | frozenset[str] = frozenset()) -> list[dict]:

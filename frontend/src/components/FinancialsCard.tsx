@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ApiError, api, type EarningsHistory, type EarningsReport, type Financials } from "../api";
+import { ApiError, api, type EarningsHistory, type EarningsReport, type FilingStatus, type Financials } from "../api";
 import { big, pct, tone } from "../format";
 import { RevenueColumns } from "./RevenueColumns";
 
@@ -35,13 +35,28 @@ function Reaction({ r }: { r: EarningsReport["reaction"] }) {
 }
 
 /** SEC's XBRL data can lag a filing by months; say so wherever SEC figures sit beside fresher ones. */
-export function SecStale({ latest, days, quarterly = true }: { latest: string; days: number | null; quarterly?: boolean }) {
+export function SecStale({ latest, days, quarterly = true, unfiled }: {
+  latest: string; days: number | null; quarterly?: boolean; unfiled?: FilingStatus["next_form"];
+}) {
   return (
     <p className="warn-box small" style={{ marginTop: 0 }}>
       SEC's data ends at {quarterly ? "the quarter" : "the year"} ended {latest}{days != null ? ` (${days} days ago)` : ""}:
-      a newer {quarterly ? "10-Q" : "10-K"} is due but isn't in SEC's XBRL data yet, so SEC figures may lag other sources.
+      {unfiled
+        ? ` the next ${unfiled} isn't filed yet, so these statements lag the latest earnings release.`
+        : ` a newer ${quarterly ? "10-Q" : "10-K"} is due but isn't in SEC's XBRL data yet, so SEC figures may lag other sources.`}
     </p>
   );
+}
+
+/** Where the next 10-Q/10-K stands against its SEC deadline. */
+function FilingLine({ s }: { s: FilingStatus }) {
+  const title = `For the period ended ${s.next_period_end}; due ${s.next_due}` +
+    (s.extended_due ? `, extended to ${s.extended_due} by the NT ${s.next_form}` : "") +
+    ` (${s.filer_category || "filer status unknown: large accelerated deadlines"}). Last filed: ${s.last_form} for ${s.last_period_end} on ${s.last_filed}.`;
+  const text = s.overdue && s.overdue_since ? `${s.next_form} overdue since ${shortDate(s.overdue_since)}`
+    : s.nt_filed ? `NT ${s.next_form} filed ${shortDate(s.nt_filed)}, due ${shortDate(s.extended_due ?? s.next_due)}`
+    : `${s.next_form} due ${shortDate(s.next_due)}`;
+  return <span className={s.overdue || s.nt_filed ? "down" : undefined} title={title}>{text}</span>;
 }
 
 /** SEC-reported quarters/years; quarters also show the earnings report: estimates vs actuals, beat or
@@ -87,7 +102,14 @@ export function FinancialsCard({ symbol }: { symbol: string }) {
       )}
       {err ? <p className="muted">{err.message}</p> : fin ? (
         <>
-          {fin.stale && fin.latest_period && <SecStale latest={fin.latest_period} days={fin.latest_period_age_days} quarterly={quarterly} />}
+          {fin.filing_status && (
+            <p className="small" style={{ marginTop: 0 }}>
+              <span className="muted">SEC filing</span> <FilingLine s={fin.filing_status} />
+              <span className="muted"> · {fin.filing_status.next_form === "10-K" ? "year" : "quarter"} ended {fin.filing_status.next_period_end}</span>
+            </p>
+          )}
+          {fin.stale && fin.latest_period && <SecStale latest={fin.latest_period} days={fin.latest_period_age_days} quarterly={quarterly}
+            unfiled={fin.filing_status && fin.filing_status.last_period_end <= fin.latest_period ? fin.filing_status.next_form : undefined} />}
           <RevenueColumns periods={fin.periods} />
           <div className="table-wrap">
             <table>

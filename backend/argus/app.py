@@ -419,7 +419,7 @@ class Argus:
         if bars:
             limit = 60 if period == "max" else 24 if period in ("2y", "5y") else 12
             try:
-                quarters = sorted(self.market.get_financials(sym, "quarterly", limit)["periods"],
+                quarters = sorted(self.market.get_financials(sym, "quarterly", limit, filing_status=False)["periods"],
                                   key=lambda p: p["period_end"])
                 rev = {p["period_end"]: p.get("revenue") for p in quarters if p.get("revenue") is not None}
                 ends = sorted(rev)
@@ -1393,7 +1393,7 @@ class Argus:
         Estimates come from Finnhub (adjusted EPS, revenue) or Yahoo (EPS, `eps_basis` "reported")."""
         sym = normalize_symbol(symbol)
         try:
-            periods = [p["period_end"] for p in self.market.get_financials(sym, "quarterly", limit)["periods"]]
+            periods = [p["period_end"] for p in self.market.get_financials(sym, "quarterly", limit, filing_status=False)["periods"]]
         except ArgusError:
             periods = []
         today = datetime.now(NY).date()
@@ -1585,8 +1585,8 @@ class Argus:
             "series": series,
             # The last completed session's headlines stay in even when a weekend's crowd them out.
             "news": lambda: self.events.news(sym, days=7, limit=25, session=last_session),
-            "quarterly": lambda: self.market.get_financials(sym, "quarterly", 12)["periods"],
-            "annual": lambda: self.market.get_financials(sym, "annual", 6)["periods"],
+            "quarterly": lambda: self.market.get_financials(sym, "quarterly", 12, filing_status=False)["periods"],
+            "annual": lambda: self.market.get_financials(sym, "annual", 6, filing_status=False)["periods"],
         }
         def run(item):
             name, fn = item
@@ -1683,8 +1683,8 @@ class Argus:
         metrics = self.symbol_fundamentals([sym], wait=True)["metrics"].get(sym, {})
         q = self.market.get_quotes([sym])[0].get(sym)
         jobs = {
-            "quarterly": lambda: self.market.get_financials(sym, "quarterly", 48),
-            "annual": lambda: self.market.get_financials(sym, "annual", 11),
+            "quarterly": lambda: self.market.get_financials(sym, "quarterly", 48, filing_status=False),
+            "annual": lambda: self.market.get_financials(sym, "annual", 11, filing_status=False),
             "series": (lambda: fh.ratio_series(sym)) if fh else None,
             "analyst": (lambda: yahoo.get_analyst(sym)) if yahoo else None,
             "statements": (lambda: yahoo.get_statements(sym)) if yahoo else None,

@@ -17,7 +17,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
@@ -41,6 +41,16 @@ NPORT_KEEP = 500  # holdings kept per fund (by weight); the rest only count towa
 # filing by months (KO's and NEE's Q2 2026 10-Qs were filed in July and still missing in October).
 STALE_QUARTER_DAYS = 135
 STALE_YEAR_DAYS = 365 + 100
+# The reported statements count as stale sooner: by ~120 days the next quarter's earnings release is
+# usually out (NVDA reports ~3 weeks after its quarter, its 10-Q ~2 weeks later), so they no longer
+# show the latest quarter even while the 10-Q is still within its deadline.
+STATEMENTS_STALE_DAYS = 120
+SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
+SUBMISSIONS_MAX_AGE_S = 6 * 3600  # a filing or NT notice can land any day
+# Days after the period end a report is due, by filer status (SEC Forms 10-Q and 10-K, General Instructions).
+DEADLINE_DAYS = {"large accelerated": {"10-Q": 40, "10-K": 60}, "accelerated": {"10-Q": 40, "10-K": 75},
+                 "non-accelerated": {"10-Q": 45, "10-K": 90}}
+NT_EXTENSION_DAYS = {"10-Q": 5, "10-K": 15}  # Rule 12b-25: a timely NT form extends the deadline
 # SEC allows 10 requests a second; the screener's share-basis checks make hundreds in a row.
 MIN_REQUEST_INTERVAL_S = 0.12
 
@@ -241,6 +251,16 @@ class SecEdgarProvider:
             cache.write_text(json.dumps(got))
         return got
 
+    def filing_status(self, symbol: str, today: date | None = None) -> dict | None:
+        """When the next 10-Q/10-K is due and whether it's overdue (see filing_status), from EDGAR's
+        submissions index, cached for a few hours."""
+        cik = self.cik_for(symbol)
+        if cik is None:
+            return None
+        subs = self._fetch_json(SUBMISSIONS_URL.format(cik=cik), f"submissions/CIK{cik:010d}.json",
+                                SUBMISSIONS_MAX_AGE_S)
+        return filing_status(subs, today)
+
     def get_financials(self, symbol: str, period: str = "quarterly", limit: int = 8) -> dict:
         cik = self.cik_for(symbol)
         if cik is None:
@@ -341,8 +361,75 @@ def freshness(latest_period: str | None, period: str = "quarterly", today: date 
     if latest_period is None:
         return {"latest_period": None, "latest_period_age_days": None, "stale": False}
     age = ((today or date.today()) - date.fromisoformat(latest_period)).days
-    limit = STALE_QUARTER_DAYS if period == "quarterly" else STALE_YEAR_DAYS
+    limit = STATEMENTS_STALE_DAYS if period == "quarterly" else STALE_YEAR_DAYS
     return {"latest_period": latest_period, "latest_period_age_days": age, "stale": age > limit}
+
+
+def _filer_deadlines(category: str | None) -> dict[str, int]:
+    c = (category or "").lower()
+    for key in ("non-accelerated", "large accelerated", "accelerated"):  # "accelerated" is in all three
+        if key in c:
+            return DEADLINE_DAYS[key]
+    return DEADLINE_DAYS["large accelerated"]  # unknown: the earliest deadline, so nothing reads late
+
+
+def _next_period_end(end: date) -> date:
+    """The quarter after `end`: three months on for month-end calendars, 13 weeks on for 52/53-week
+    ones (NVDA's quarters end on the last Sunday of a month; the odd 14-week quarter is missed)."""
+    if (end + timedelta(days=1)).day != 1:
+        return end + timedelta(weeks=13)
+    y, m = divmod(end.month + 3, 12)  # the month after the quarter's last month, 0-based: then step back a day
+    return date(end.year + y, m + 1, 1) - timedelta(days=1)
+
+
+def _business_day(d: date) -> date:
+    """A deadline on a weekend moves to the Monday (federal holidays are not modeled)."""
+    while d.weekday() >= 5:
+        d += timedelta(days=1)
+    return d
+
+
+def filing_status(submissions: dict, today: date | None = None) -> dict | None:
+    """The last 10-Q/10-K filed, the report expected next (the quarter after it), its SEC deadline by
+    filer status (large accelerated when unknown), whether an NT 10-Q/NT 10-K was filed for it, and
+    `overdue` once the deadline (extended by the NT form) has passed without it. None for companies
+    that file no 10-Q/10-K (foreign filers' 20-F/6-K)."""
+    today = today or date.today()
+    recent = submissions.get("filings", {}).get("recent", {})
+    rows = sorted(({"form": f, "filed": fd, "period": rd} for f, fd, rd in
+                   zip(recent.get("form", []), recent.get("filingDate", []), recent.get("reportDate", []))),
+                  key=lambda r: (r["period"] or "", r["filed"]), reverse=True)
+    reports = [r for r in rows if r["form"] in ("10-Q", "10-K") and r["period"]]
+    if not reports:
+        return None
+    last = reports[0]
+    last_end = date.fromisoformat(last["period"])
+    next_end = _next_period_end(last_end)
+    # Three 10-Qs since the last 10-K: the fiscal year ends with the next quarter.
+    quarters_since_k = next((i for i, r in enumerate(reports) if r["form"] == "10-K"), None)
+    if quarters_since_k is None:
+        fye = submissions.get("fiscalYearEnd") or ""
+        near_fye = len(fye) == 4 and abs((next_end - date(next_end.year, int(fye[:2]), min(int(fye[2:]), 28))).days) <= 10
+        next_form = "10-K" if near_fye else "10-Q"
+    else:
+        next_form = "10-K" if quarters_since_k >= 3 else "10-Q"
+    category = submissions.get("category") or None
+    due = _business_day(next_end + timedelta(days=_filer_deadlines(category)[next_form]))
+    nt = next((r for r in rows if r["form"] == f"NT {next_form}" and r["filed"] > next_end.isoformat()), None)
+    deadline = _business_day(due + timedelta(days=NT_EXTENSION_DAYS[next_form])) if nt else due
+    overdue = today > deadline
+    return {"last_form": last["form"], "last_period_end": last["period"], "last_filed": last["filed"],
+            "filer_category": category, "next_form": next_form, "next_period_end": next_end.isoformat(),
+            "next_due": due.isoformat(), "nt_filed": nt["filed"] if nt else None,
+            "extended_due": deadline.isoformat() if nt else None, "overdue": overdue,
+            "overdue_since": (deadline + timedelta(days=1)).isoformat() if overdue else None}
+
+
+def with_filing_status(financials: dict, status: dict | None) -> dict:
+    """The statements plus `filing_status`; also `stale` once the next report is overdue (for annual
+    statements, only the next 10-K counts)."""
+    overdue = bool(status and status["overdue"] and (financials.get("period") != "annual" or status["next_form"] == "10-K"))
+    return financials | {"filing_status": status, "stale": financials.get("stale", False) or overdue}
 
 
 def build_financials(facts: dict, period: str = "quarterly", limit: int = 8, today: date | None = None) -> dict:
