@@ -449,7 +449,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-059 News tone counts articles about other companies (RMBS 6 positive, none about Rambus)
 - kind: bug · severity: medium
-- reported by: multibagger r003, multibagger r006, income r008, income r009, multibagger r014, trader r019, trader r023
+- reported by: multibagger r003, multibagger r006, income r008, income r009, multibagger r014, trader r019, trader r023, trader r030
 - evidence: rounds/003/investor-multibagger.md #5
 - r004: still present; RMBS −7.6% day has no sector context (multibagger r004 #7)
 - r006: RMBS earnings night scored 10 positive / 0 negative; "…as Shares Slip" scored positive, "Rambus falls…" neutral; five "positive" articles about other companies (multibagger r006 #6)
@@ -461,6 +461,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r020: 8 of the latest 15 `/api/research/NVDA` news items are about other companies (Alphabet, Sandisk, Natera, Coupang…) and count toward its tone (trader r020 #6)
 - r023: `/api/research/META` 11 of 35 items mention Meta (Clariant/Ashland, NiobiumX, Snap, Amazon stories); NVDA 18 of 35; all count toward news_tone (rounds/023/trader.md #4)
 - r025: NVDA's three brief headlines are about the Dow, Vertex and CleanSpark; ~5 of the top 15 Research news items are about Nvidia (trader r025 #5)
+- r030: only ~4 of the brief's 18 holding headlines are about the holding (NVDA gets Asana/Snowflake stories, ADBE Descartes/DocuSign) (rounds/030/trader.md #4)
 - status: open
 
 ### B-060 Screener rows have no sector or industry; no sector filter
@@ -884,13 +885,15 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-121 No SEC filings list on the stock page; Research → News drops the summary
 - kind: feature · severity: medium
-- reported by: multibagger r009
+- reported by: multibagger r009, trader r030
 - evidence: TOST's FTC lawsuit reached the investor as two headlines; `research.news` has no summary field; no 8-K/10-Q list though Argus reads EDGAR (rounds/009/investor-multibagger.md #4)
 - r026: the trader's top recommendation: show filing status for holdings (unfiled/late 10-Q, NT 10-Q, new 8-Ks); NVDA reported 11-17 and its 10-Q is still not on EDGAR 10 days later with nothing in Argus saying so (trader r026 #4)
 - r027: NVDA day 13 after its report, still no 10-Q and no NT 10-Q on EDGAR; its 8-K item 5.02 officer changes are invisible in Argus (trader r027 #5)
 - r028: NVDA's 10-Q due ~12-04 still unfiled; `/api/financials/NVDA` `latest_period_age_days` 128 with `stale: false` (trader r028 #4)
 - r029: NVDA statements 129 days old, still `stale: false`; 10-Q due ~12-04 (trader r029 #3)
-- status: open
+- r030: NVDA statements 130 days old, still `stale: false`; the trader tracks the 10-Q deadline by hand in notes; asks for a filing-deadline / NT 10-Q event (rounds/030/trader.md #5)
+- acceptance (r030 scope: filing status only): `/api/financials/<sym>` marks statements `stale: true` when the latest quarter's 10-Q/10-K is past its SEC deadline (40/45 days after quarter end for 10-Q, 60/75/90 for 10-K; use the large-accelerated filer default when filer status is unknown) or older than ~120 days, and adds a `filing_status` (e.g. latest period, next filing due date, overdue flag, NT 10-Q/NT 10-K filed if present in EDGAR submissions); the stock page shows a short "10-Q due <date>" / "10-Q overdue" / "NT 10-Q filed" line next to the financials; tests with fixture submissions for on-time, overdue and NT cases
+- status: open (filing status part done r030, 5f13036; the 8-K/filings list and the news summary remain)
 
 ### B-122 Yahoo FCF beside an SEC OCF margin that implies twice the cash flow (HRMY $183M vs ~$355M)
 - kind: bug · severity: low
@@ -1494,10 +1497,12 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - status: open
 
 ### B-208 "Coming up (next 14 days)" lists an event that already happened (INTU's 11-19 report)
-- kind: ux · severity: low
-- reported by: trader r026
+- kind: ux · severity: medium
+- reported by: trader r026, trader r030
 - evidence: Dashboard Coming up on 11-26 lists INTU earnings 11-19 (rounds/026/trader.md #7)
-- status: open
+- r030: NVDA's 12-02 ex-dividend still listed as upcoming in events, the brief and Dashboard Coming up after the 12-02 session closed, while Dividends counts it received (rounds/030/trader.md #1)
+- acceptance: events whose date is on or before the last completed session (earnings already reported, ex-dividend dates already passed) don't appear in Dashboard "Coming up", the brief's upcoming events or `/api/events` upcoming lists; an event dated today before the session closes still shows; tests cover an ex-date equal to the last session and an earnings date in the past
+- status: done (r030, 3c11961)
 
 ### B-209 Sector drift treats "ETF" as a sector, so a sector target held through an ETF (XLV) can't be set
 - kind: ux · severity: low
@@ -1523,12 +1528,13 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-212 Screener and breadth unavailable ~12 minutes after a restart; the banner says to press Build while a build runs
 - kind: perf · severity: medium
-- reported by: trader r027, trader r028
+- reported by: trader r027, trader r028, trader r030
 - evidence: `/api/screener` polled every minute 02:13–02:24 UTC; market-context breadth error says "Screener page → Build" while the startup build is already running; the trader's SPY decision flipped once breadth loaded (rounds/027/trader.md #4)
 - r028: `built: false, building: true, progress: "share bases"` 02:14–02:24, `built: true` at 02:26; the Markets banner said "needs the screener's universe (Screener page → Build)" the whole time; fear & greed read 16 "Partial" (rounds/028/trader.md #2)
 - acceptance: while the screener universe is building, `/api/market-context`'s breadth error (and the Markets/Screener banners) say it is building, with the current stage and minutes elapsed, and do not tell the user to press Build; "press Build" appears only when no build is running and no universe exists; tests: building state → building message with stage; idle unbuilt → Build hint. Where feasible, shorten the startup build (e.g. reuse cached share bases) without changing results
 - note: the 10–15 min in cloud rounds is a cold SEC cache (data/ is fresh each session); keeping data/cache between sessions would need a loop-script change (for a human)
 - r029: the fix works (amber notice with stage and accurate age); the build still took 12.2 minutes on a cold cache (trader r029 #4)
+- r030: screener and breadth unavailable 11.4 minutes after the restart (02:13–02:24 UTC); banner accurate (trader r030 #6)
 - status: done (r028, 35b4572)
 
 ### B-213 A half-day sim trade is stamped 21:00 UTC (4 pm ET), after the 1 pm early close
@@ -1559,8 +1565,9 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-217 Calendar's "days missing" note looks like a source failure; the last session's releases drop out of the key view
 - kind: ux · severity: low
-- reported by: trader r028
+- reported by: trader r028, trader r030
 - evidence: "Nasdaq calendar: no rows for Fri 12-11, Mon 12-14" shown in the red error box; Monday 11-30's Chicago PMI (57.4 vs 54.2) only under "all releases" while the key view jumps 11-27 → 12-01 (rounds/028/trader.md #5)
+- r030: the key view has no rows for 12-02, the session that just closed; ADP (76K vs 80K) only under all releases (rounds/030/trader.md #3)
 - status: open
 
 ### B-218 Big watchlist moves come with no reason (analyst actions, 8-Ks, sector move)
@@ -1575,6 +1582,13 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - evidence: `/api/market-context` `curve` error "treasury: Client error '404 Not Found' for url https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/2025/all?type=daily_treasury_yield_curve...". The trader fetched the 2026 URL by hand and it 404s too, so Treasury moved or retired that export. The code tries last year first and stops at the first error, so a single failing year drops the curve; the card disappears with only raw text in the banner (rounds/029/trader.md #1)
 - acceptance: the yield curve loads again from a free, keyless Treasury source that works today (e.g. Treasury's XML feed `.../pages/xml?data=daily_treasury_yield_curve&field_tdr_date_value=YYYY` or the current CSV path, whichever answers); a failure for one year doesn't discard years that did load (the current year alone is enough for today's curve); when no source answers, the Markets curve card says the curve is unavailable and why instead of vanishing; tests cover parsing the new format and the partial-failure case; the curve is checked on Markets with live data
 - status: done (r029, 348ca25)
+
+### B-220 Dividends page misses NVDA's 12-02 ex-date in last/next ex-date and trailing 12 months
+- kind: bug · severity: medium
+- reported by: trader r030
+- evidence: Dividends lists NVDA last ex-date 2026-09-10 and next 2027-03-10, yet counts a 12-02 ex-date as received; the trailing-12-month figure leaves it out (rounds/030/trader.md #2)
+- acceptance: for a holding with a recorded/announced ex-date on or before the last session, Dividends shows it as the last ex-date, the next ex-date is the following one (or the projected one after it), and the trailing-12-month amount includes it, consistent with what's counted as received; a test with an ex-date equal to the last session date
+- status: done (r030, 046b585)
 
 ## Done
 ### B-134 When Yahoo's daily bar for the last completed session is missing, performance and earnings reactions use the previous close

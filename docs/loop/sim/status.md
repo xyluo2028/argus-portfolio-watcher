@@ -2,44 +2,42 @@
 
 Play money, started with $10,000.00. Orders fill at the middle of the last US session's range, (high + low) / 2; positions are valued at its close. No trades on days without a new session. Rewritten by `scripts/sim.py report` at the end of every round; the history is in `equity.csv`.
 
-**As of the 2026-12-01 close**
+**As of the 2026-12-02 close**
 
 | | |
 |---|---|
-| Account value | **$9,645.16** (-3.55% since the start) |
-| SPY over the same sessions | -2.03% |
-| Change since the previous session | +$83.51 |
+| Account value | **$9,675.43** (-3.25% since the start) |
+| SPY over the same sessions | -2.06% |
+| Change since the previous session | +$30.27 |
 | Cash | $7.68 |
-| Invested (market value) | $9,631.33 |
+| Invested (market value) | $9,660.54 |
 | Realized P&L | −$219.00 |
-| Dividends accrued, not yet recorded | $6.15 |
+| Dividends accrued, not yet recorded | $7.22 |
 | Trades so far | 14 |
 
 ## Positions
 
 | Symbol | Shares | Avg cost | Close | Value | Weight | Unrealized |
 |---|---:|---:|---:|---:|---:|---:|
-| SPY | 4.684 | 745.28 | 739.05 | $3,461.71 | 35.9% | −$29.17 (-0.84%) |
-| ADBE | 4.9821 | 240.86 | 223.14 | $1,111.71 | 11.5% | −$88.28 (-7.36%) |
-| LNG | 3.234 | 309.21 | 320.22 | $1,035.59 | 10.7% | +$35.61 (+3.56%) |
-| META | 1.5764 | 634.35 | 647.97 | $1,021.46 | 10.6% | +$21.47 (+2.15%) |
-| TMUS | 5.2579 | 171.17 | 170.31 | $895.47 | 9.3% | −$4.52 (-0.50%) |
-| INTU | 2.8563 | 280.07 | 273.72 | $781.83 | 8.1% | −$18.15 (-2.27%) |
-| NVDA | 4.2627 | 164.22 | 156.67 | $667.84 | 6.9% | −$32.16 (-4.59%) |
-| XLV | 3.627 | 188.18 | 180.79 | $655.73 | 6.8% | −$26.79 (-3.92%) |
+| SPY | 4.684 | 745.28 | 738.86 | $3,460.82 | 35.8% | −$30.06 (-0.86%) |
+| ADBE | 4.9821 | 240.86 | 222.81 | $1,110.06 | 11.5% | −$89.93 (-7.49%) |
+| LNG | 3.234 | 309.21 | 326.09 | $1,054.58 | 10.9% | +$54.59 (+5.46%) |
+| META | 1.5764 | 634.35 | 646.30 | $1,018.83 | 10.5% | +$18.84 (+1.88%) |
+| TMUS | 5.2579 | 171.17 | 173.62 | $912.88 | 9.4% | +$12.88 (+1.43%) |
+| INTU | 2.8563 | 280.07 | 276.53 | $789.85 | 8.2% | −$10.12 (-1.27%) |
+| XLV | 3.627 | 188.18 | 183.84 | $666.79 | 6.9% | −$15.72 (-2.30%) |
+| NVDA | 4.2627 | 164.22 | 151.72 | $646.74 | 6.7% | −$53.26 (-7.61%) |
 | Cash | | | | $7.68 | 0.1% | |
 
-## Trades for the 2026-12-01 session
+## Trades for the 2026-12-02 session
 
-| Side | Symbol | Shares | Mid price | Amount | Why |
-|---|---|---:|---:|---:|---|
-| SELL | XLV | 2.75 | 182.53 | $501.97 | Trim to fund SPY re-add; health care out of the 1M top three, tilt rationale fading (note 21) |
-| BUY | SPY | 0.7057 | 736.84 | $519.99 | Re-add trimmed core: SPY closed above its 200d (note 22) |
+None.
 
 ## Last 30 sessions
 
 | Session | Account value | Return | SPY | Cash |
 |---|---:|---:|---:|---:|
+| 2026-12-02 | $9,675.43 | -3.25% | -2.06% | $7.68 |
 | 2026-12-01 | $9,645.16 | -3.55% | -2.03% | $7.68 |
 | 2026-11-30 | $9,561.65 | -4.38% | -2.84% | $25.69 |
 | 2026-11-27 | $9,564.78 | -4.35% | -3.45% | $25.69 |
