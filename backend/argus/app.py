@@ -106,12 +106,16 @@ BRIEF_EARNINGS_DAYS_AHEAD = 7
 NOTES_DUE_DAYS_AHEAD = 7  # the brief and the Dashboard list notes whose review falls within a week
 
 
-def _event_happened(e: dict, now: datetime) -> bool:
-    """Whether a calendar event is behind us: a past date, reported actuals, or today's
-    before-open / after-close earnings once that time has passed (`now` in New York)."""
+def _event_happened(e: dict, now: datetime, last_session: str | None = None) -> bool:
+    """Whether a calendar event is behind us: a past date, a date on or before the last completed
+    session (today's ex-date once the close is in), reported actuals, or today's before-open /
+    after-close earnings once that time has passed (`now` in New York). Pass `last_session` (ISO,
+    as market_status gives it) when checking many events at one `now`."""
     today = now.date().isoformat()
     if e["date"] != today:
         return e["date"] < today
+    if e["date"] <= (last_session or market_status(now)["last_session"]):
+        return True
     if e["kind"] != "earnings":
         return False
     if e.get("epsActual") is not None or e.get("revenueActual") is not None:
@@ -1139,7 +1143,8 @@ class Argus:
                                  "estimated": True, "per_share": x["per_share"], "amount": x["amount"],
                                  "source": "estimate", "held": x["shares"] > 0})
         rows.sort(key=lambda r: (r["date"], r["symbol"]))
-        past = [_event_happened(r, now) for r in rows]
+        last = market_status(now)["last_session"]
+        past = [_event_happened(r, now, last) for r in rows]
         return {
             "as_of": today.isoformat(),
             "upcoming": [r for r, done in zip(rows, past) if not done],
@@ -1266,9 +1271,10 @@ class Argus:
         now = datetime.now(NY)
         rows = self.events.between(syms, now.date() - timedelta(days=3), now.date() + timedelta(days=7), ["earnings"])
         rows = [r | {"lists": watched[r["symbol"]], "held": is_held(r["symbol"])} for r in rows]
+        last = market_status(now)["last_session"]
         return {"watchlist_movers": movers,
-                "watchlist_earnings": {"upcoming": [r for r in rows if not _event_happened(r, now)],
-                                       "recent": [r for r in rows if _event_happened(r, now)]}}
+                "watchlist_earnings": {"upcoming": [r for r in rows if not _event_happened(r, now, last)],
+                                       "recent": [r for r in rows if _event_happened(r, now, last)]}}
 
     # -- analysis: exposure, targets, drift, what-if -------------------------------
     FUND_PROFILE_MAX_AGE = timedelta(days=7)
