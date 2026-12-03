@@ -326,3 +326,19 @@ def test_quarterly_payer_keeps_its_early_december():
     h = analyze_holding(moved, 1, lambda d: 1, date(2026, 9, 1), until=date(2027, 3, 1))
     assert [x["ex_date"] for x in h["projected"]] == ["2026-11-17", "2027-02-17"]
     assert not [x for x in h["received"] if x.get("estimated")]
+
+
+def test_declared_ex_date_on_the_last_session_is_the_last_ex_date_and_in_the_trailing_year():
+    # B-220: NVDA declared 12-02 (the last session on 12-03) while Yahoo's history still ends at 09-10.
+    hist = [(d, 0.25) for d in ("2025-03-12", "2025-06-11", "2025-09-11", "2025-12-04",
+                                "2026-03-11", "2026-06-10", "2026-09-10")]
+    dec3 = date(2026, 12, 3)
+    h = analyze_holding(hist, 4, lambda d: 4, dec3, announced=[date(2026, 12, 2)], until=date(2027, 12, 3))
+    assert h["received"][-1]["ex_date"] == "2026-12-02" and h["last_ex_date"] == "2026-12-02"
+    before = analyze_holding(hist, 4, lambda d: 4, dec3)["trailing_12m"]
+    assert h["trailing_12m"] == pytest.approx(before + 0.25)  # what's counted as received, the trailing year counts
+    assert "2026-03" < h["projected"][0]["ex_date"][:7] == "2027-03"
+    rows = [{"symbol": "NVDA", "qty": 4, "price": 150.0, "avg_cost": 160.0, "cost_basis": 640.0, "market_value": 600.0}]
+    out = analyze(rows, {"NVDA": hist}, lambda s, d: 4, dec3, {"NVDA": [date(2026, 12, 2)]})["holdings"][0]
+    assert out["last_ex_date"] == "2026-12-02" and out["next_ex_date_est"] > "2027-02-15"
+    assert out["trailing_12m"] == pytest.approx(before + 0.25) and out["received_ytd"] == pytest.approx(4 * 0.75 + 1.0)

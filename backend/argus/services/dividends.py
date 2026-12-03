@@ -212,6 +212,16 @@ def analyze_holding(history: list[tuple[str, float]], qty: float, qty_at: Callab
                 "received": [], "projected": [], "last_ex_date": pays[-1][0].isoformat() if pays else None}
     freq, period, last_d, last_amt, trailing, stale, per_payment, anchored = r
     rate = trailing if stale or lumpy(_year(pays, today)) else last_amt * freq
+    ex_dates = [d for d, _ in pays]
+    passed = _passed(freq, last_d, per_payment, stale, today, announced, anchored, ex_dates)
+    # Passed ex-dates the history doesn't show yet are counted as received (below), so the trailing
+    # year counts them too; a declared one is also the last ex-date, and the schedule steps on from it
+    # (NVDA's declared 12-02 while Yahoo still ends at 09-10).
+    trailing += sum(a for d, a, _ in passed if d > today - timedelta(days=365))
+    if declared := [d for d, _, est in passed if not est]:
+        last_d, last_amt = max(declared), per_payment
+        ex_dates = sorted([*ex_dates, *declared])
+        anchored = anchor([d for d in ex_dates if d > today - timedelta(days=LOOKBACK_DAYS)])
 
     year_start, year_end = date(today.year, 1, 1), date(today.year, 12, 31)
     horizon = max(until or year_end, year_end)
@@ -220,7 +230,7 @@ def analyze_holding(history: list[tuple[str, float]], qty: float, qty_at: Callab
     projected = []
     if not stale:  # with no shares (a watchlist) this still gives the expected dates, at $0
         # The payer's own calendar where its history repeats, else every 12/freq months (see schedule).
-        for nxt in schedule([d for d, _ in pays], freq, last_d, anchored, horizon):
+        for nxt in schedule(ex_dates, freq, last_d, anchored, horizon):
             if today < nxt:
                 projected.append({"ex_date": nxt.isoformat(), "per_share": per_payment, "shares": qty,
                                   "amount": qty * per_payment, "estimated_date": True})
@@ -235,8 +245,7 @@ def analyze_holding(history: list[tuple[str, float]], qty: float, qty_at: Callab
         if a > today:
             projected.append({"ex_date": a.isoformat(), "per_share": per_payment, "shares": qty,
                               "amount": qty * per_payment, "estimated_date": False})
-    for d, per_share, est in _passed(freq, last_d, per_payment, stale, today, announced, anchored,
-                                     [d for d, _ in pays]):
+    for d, per_share, est in passed:
         if d >= year_start and (q := qty_at(d)) > 0:
             received.append({"ex_date": d.isoformat(), "per_share": per_share, "shares": q,
                              "amount": q * per_share, "estimated": True, "estimated_date": est})
