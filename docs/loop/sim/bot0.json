@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-12-03T02:50:12.959692+00:00",
+ "created_at": "2026-12-04T02:48:16.857267+00:00",
  "tables": {
   "portfolio": [
    {
@@ -237,6 +237,38 @@
     "external_id": "sim-2026-12-01-BUY-SPY-0.7057",
     "deleted": false,
     "created_at": "2026-12-02T02:15:26.269589+00:00"
+   },
+   {
+    "id": 15,
+    "portfolio_id": 1,
+    "type": "SELL",
+    "symbol": "NVDA",
+    "qty": 4.2627,
+    "price": 149.215,
+    "fee": 0.0,
+    "amount": 0.0,
+    "ts": "2026-12-03T21:00:00+00:00",
+    "note": "Sell all 12-03: governance story escalated (Huang smuggling admission at Senate, boardroom shake-up headlines), FQ3 10-Q still unfiled on the eve of its 12-04 deadline 17 days after earnings. See note 24. Proceeds to SPY.",
+    "source": "api",
+    "external_id": "sim-2026-12-03-SELL-NVDA-4.2627",
+    "deleted": false,
+    "created_at": "2026-12-04T02:17:09.977073+00:00"
+   },
+   {
+    "id": 16,
+    "portfolio_id": 1,
+    "type": "BUY",
+    "symbol": "SPY",
+    "qty": 0.8685,
+    "price": 736.8575,
+    "fee": 0.0,
+    "amount": 0.0,
+    "ts": "2026-12-03T21:00:00+00:00",
+    "note": "Park NVDA proceeds in the benchmark core ahead of payrolls/FOMC/CPI; SPY above 200d. See SPY thesis note 25.",
+    "source": "api",
+    "external_id": "sim-2026-12-03-BUY-SPY-0.8685",
+    "deleted": false,
+    "created_at": "2026-12-04T02:17:19.793675+00:00"
    }
   ],
   "target": [],
@@ -253,6 +285,12 @@
     "symbol": "ADBE",
     "note": "round 017 screen",
     "added_at": "2026-11-16T02:14:45.476720+00:00"
+   },
+   {
+    "watchlist_id": 1,
+    "symbol": "CRM",
+    "note": "12-03 screen: P/E TTM 15.7, Q rev +13.4% YoY, op margin TTM 20.3%, FCF yield 9.6%. Would add a third software name (ADBE+INTU 19.5%); re-look after ADBE 12-09.",
+    "added_at": "2026-12-04T02:26:20.048896+00:00"
    },
    {
     "watchlist_id": 1,
@@ -765,6 +803,30 @@
     "created_by": "api",
     "created_at": "2026-12-03T02:25:20.913189+00:00",
     "updated_at": "2026-12-03T02:25:20.913194+00:00"
+   },
+   {
+    "id": 24,
+    "account_id": 1,
+    "symbol": "NVDA",
+    "kind": "note",
+    "text": "Sell all, 12-03 round (fill at the 12-03 mid ~149.22, close 150.57). The price exit (close < 145) has not fired, but note 13's add/hold condition was that the board/SEC story fades, and it has escalated instead: in Thursday's Senate testimony Huang acknowledged NVDA chips are being smuggled (Research news 12-03), headlines on a possible boardroom shake-up and fast-vesting retention grants 'after the rout'. The FQ3 10-Q is due 12-04 (Argus filing_status) and still not filed 17 days after the 11-17 earnings 8-K (item 2.02, EDGAR), with two officer-change 8-Ks (item 5.02, 11-12 and 11-23) and a new Form 3 insider on 12-02. A large accelerated filer this late after its release is a red flag I don't want to hold through. Analyst holds 2 -> 12 in two months; 182 insider sales / 0 buys in 1y. Proceeds go to SPY (benchmark core) rather than cash. Re-look only after the 10-Q is filed on time with a clean auditor review and no NT 10-Q.",
+    "review_on": "2026-12-08",
+    "archived": false,
+    "created_by": "api",
+    "created_at": "2026-12-04T02:17:03.611498+00:00",
+    "updated_at": "2026-12-04T02:17:03.611501+00:00"
+   },
+   {
+    "id": 25,
+    "account_id": 1,
+    "symbol": "SPY",
+    "kind": "thesis",
+    "text": "Add ~$640 (~0.87 sh) to the core at the 12-03 mid 736.86 (close 739.18), funded by the NVDA sale (note 24). Why SPY and not cash or a new stock: the account trails SPY by ~2.5 pp (Argus performance TWR -4.25% vs SPY -1.79%) and the next 4 sessions hold payrolls (12-04), ADBE earnings and the FOMC with projections (12-09) and CPI (12-10); putting the proceeds in the benchmark adds no tracking risk while I wait. Backdrop: SPY above its 200-day (734.43 from Argus 1y history) though below its 50-day (754.68); S&P 1W +3.1%, VIX 18.5, F&G 31.5 (5 of 7 parts; breadth building). Core goes to ~43% (house cap 50% for an index ETF). Exit/trim: alert 14 (below 725) trims back to ~35%; alert 13 (below 700). Redeploy into a stock only with a screener idea that clears my quality/value bar after FOMC.",
+    "review_on": "2026-12-11",
+    "archived": false,
+    "created_by": "api",
+    "created_at": "2026-12-04T02:17:19.699549+00:00",
+    "updated_at": "2026-12-04T02:17:19.699552+00:00"
    }
   ],
   "peer_list": [],
@@ -778,6 +840,15 @@
     "sector": "Technology",
     "industry": "Software - Application",
     "updated_at": "2026-11-16T02:16:26.302046+00:00"
+   },
+   {
+    "symbol": "CRM",
+    "name": null,
+    "exchange": null,
+    "type": null,
+    "sector": null,
+    "industry": null,
+    "updated_at": "2026-12-04T02:26:20.050188+00:00"
    },
    {
     "symbol": "INTU",

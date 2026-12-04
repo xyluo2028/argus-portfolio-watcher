@@ -449,7 +449,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-059 News tone counts articles about other companies (RMBS 6 positive, none about Rambus)
 - kind: bug · severity: medium
-- reported by: multibagger r003, multibagger r006, income r008, income r009, multibagger r014, trader r019, trader r023, trader r030
+- reported by: multibagger r003, multibagger r006, income r008, income r009, multibagger r014, trader r019, trader r023, trader r030, trader r031
 - evidence: rounds/003/investor-multibagger.md #5
 - r004: still present; RMBS −7.6% day has no sector context (multibagger r004 #7)
 - r006: RMBS earnings night scored 10 positive / 0 negative; "…as Shares Slip" scored positive, "Rambus falls…" neutral; five "positive" articles about other companies (multibagger r006 #6)
@@ -462,7 +462,9 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r023: `/api/research/META` 11 of 35 items mention Meta (Clariant/Ashland, NiobiumX, Snap, Amazon stories); NVDA 18 of 35; all count toward news_tone (rounds/023/trader.md #4)
 - r025: NVDA's three brief headlines are about the Dow, Vertex and CleanSpark; ~5 of the top 15 Research news items are about Nvidia (trader r025 #5)
 - r030: only ~4 of the brief's 18 holding headlines are about the holding (NVDA gets Asana/Snowflake stories, ADBE Descartes/DocuSign) (rounds/030/trader.md #4)
-- status: open
+- r031: the brief's three NVDA headlines are a dividend-stock list, on-chain trading and an Argan story, while Research has the relevant ones (Huang testimony, smuggling, retention grants) (rounds/031/trader.md)
+- acceptance: a news item counts toward a holding's news tone and appears among its brief headlines only when it is about that company: its headline or summary names the company (ticker, legal name, or a short-name alias such as "Nvidia"/"Rambus"/"Adobe"), or the provider tags it to that symbol alone; other items stay in Research news but are excluded from tone and the brief; tone counts state how many items were considered; tests: an article mentioning only another company is excluded, a headline naming the company is kept, short-name matching handles "Inc."/"Corp" suffixes
+- status: done (r031, f148d02)
 
 ### B-060 Screener rows have no sector or industry; no sector filter
 - kind: feature · severity: medium
@@ -885,7 +887,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-121 No SEC filings list on the stock page; Research → News drops the summary
 - kind: feature · severity: medium
-- reported by: multibagger r009, trader r030
+- reported by: multibagger r009, trader r030, trader r031
 - evidence: TOST's FTC lawsuit reached the investor as two headlines; `research.news` has no summary field; no 8-K/10-Q list though Argus reads EDGAR (rounds/009/investor-multibagger.md #4)
 - r026: the trader's top recommendation: show filing status for holdings (unfiled/late 10-Q, NT 10-Q, new 8-Ks); NVDA reported 11-17 and its 10-Q is still not on EDGAR 10 days later with nothing in Argus saying so (trader r026 #4)
 - r027: NVDA day 13 after its report, still no 10-Q and no NT 10-Q on EDGAR; its 8-K item 5.02 officer changes are invisible in Argus (trader r027 #5)
@@ -893,7 +895,9 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r029: NVDA statements 129 days old, still `stale: false`; 10-Q due ~12-04 (trader r029 #3)
 - r030: NVDA statements 130 days old, still `stale: false`; the trader tracks the 10-Q deadline by hand in notes; asks for a filing-deadline / NT 10-Q event (rounds/030/trader.md #5)
 - acceptance (r030 scope: filing status only): `/api/financials/<sym>` marks statements `stale: true` when the latest quarter's 10-Q/10-K is past its SEC deadline (40/45 days after quarter end for 10-Q, 60/75/90 for 10-K; use the large-accelerated filer default when filer status is unknown) or older than ~120 days, and adds a `filing_status` (e.g. latest period, next filing due date, overdue flag, NT 10-Q/NT 10-K filed if present in EDGAR submissions); the stock page shows a short "10-Q due <date>" / "10-Q overdue" / "NT 10-Q filed" line next to the financials; tests with fixture submissions for on-time, overdue and NT cases
-- status: open (filing status part done r030, 5f13036; the 8-K/filings list and the news summary remain)
+- r031: the trader sold NVDA partly on its 8-Ks (11-17 earnings, officer changes 11-12 and 11-23) and a new insider's Form 3 (12-02), none of which appear in Argus; it checked EDGAR by hand (rounds/031/trader.md #1)
+- acceptance (r031 scope: filings list): `/api/financials/<sym>` (or a new `/api/filings/<sym>`) returns the recent EDGAR filings from the cached submissions (form, filing date, report date, 8-K item numbers with a plain-language label such as "5.02 Officer/director change", "2.02 Results", link to the filing index), limited to ~20 and to forms that matter (8-K, 10-Q, 10-K, NT 10-Q/K, 3/4 summary count, S-1/S-3, SC 13D/G, DEF 14A); the stock page shows a compact "Recent filings" list; nothing extra fetched beyond the existing submissions request; tests with fixture submissions (8-K items mapped, list order, form filter)
+- status: done (r031, 82abd17; filing status r030, 5f13036). The news-summary part is done via B-059 (f148d02) only for relevance; a summary field in Research news remains a separate idea
 
 ### B-122 Yahoo FCF beside an SEC OCF margin that implies twice the cash flow (HRMY $183M vs ~$355M)
 - kind: bug · severity: low
@@ -1375,9 +1379,11 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-191 Exit alerts and thesis notes stay active after a position is fully sold
 - kind: ux · severity: low
-- reported by: trader r022
+- reported by: trader r022, trader r031
 - evidence: after selling all NVDA, alert 6 (price_below 130) stayed active and thesis note 8 stayed open until switched off by hand (rounds/022/trader.md #5)
-- status: open
+- r031: after selling all NVDA, Notes due still lists five NVDA notes (one "overdue") and the NVDA exit alert stays active (rounds/031/trader.md #4)
+- acceptance: when a sell brings a position in a portfolio to zero, Argus marks that symbol's active price alerts for the owner as inactive (or flags them "position closed") and the Notes due list leaves out notes on symbols no longer held, or shows them separately as "closed position"; the API response of the closing sell says what was switched off; nothing is deleted; tests: full sell deactivates the alert and drops the note from due; partial sell changes nothing
+- status: done (r031, 7523279)
 
 ### B-192 Screener P/E TTM 120 for ESRT, which lost money over the TTM (stock page: EPS TTM −0.01, no P/E)
 - kind: bug · severity: high
@@ -1528,13 +1534,14 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-212 Screener and breadth unavailable ~12 minutes after a restart; the banner says to press Build while a build runs
 - kind: perf · severity: medium
-- reported by: trader r027, trader r028, trader r030
+- reported by: trader r027, trader r028, trader r030, trader r031
 - evidence: `/api/screener` polled every minute 02:13–02:24 UTC; market-context breadth error says "Screener page → Build" while the startup build is already running; the trader's SPY decision flipped once breadth loaded (rounds/027/trader.md #4)
 - r028: `built: false, building: true, progress: "share bases"` 02:14–02:24, `built: true` at 02:26; the Markets banner said "needs the screener's universe (Screener page → Build)" the whole time; fear & greed read 16 "Partial" (rounds/028/trader.md #2)
 - acceptance: while the screener universe is building, `/api/market-context`'s breadth error (and the Markets/Screener banners) say it is building, with the current stage and minutes elapsed, and do not tell the user to press Build; "press Build" appears only when no build is running and no universe exists; tests: building state → building message with stage; idle unbuilt → Build hint. Where feasible, shorten the startup build (e.g. reuse cached share bases) without changing results
 - note: the 10–15 min in cloud rounds is a cold SEC cache (data/ is fresh each session); keeping data/cache between sessions would need a loop-script change (for a human)
 - r029: the fix works (amber notice with stage and accurate age); the build still took 12.2 minutes on a cold cache (trader r029 #4)
 - r030: screener and breadth unavailable 11.4 minutes after the restart (02:13–02:24 UTC); banner accurate (trader r030 #6)
+- r031: screener and breadth unavailable 13.0 minutes after the restart; fear & greed 31.5 → 41.4 when breadth arrived (rounds/031/trader.md #7)
 - status: done (r028, 35b4572)
 
 ### B-213 A half-day sim trade is stamped 21:00 UTC (4 pm ET), after the 1 pm early close
@@ -1572,8 +1579,9 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-218 Big watchlist moves come with no reason (analyst actions, 8-Ks, sector move)
 - kind: feature · severity: low
-- reported by: trader r028
+- reported by: trader r028, trader r031
 - evidence: brief `watchlist_movers` UTHR −7.26%, ADBE −3.56% on an up day, with no analyst action, filing or sector comparison in Argus (rounds/028/trader.md #7)
+- r031: TMUS's monthly analyst trend still shows 0 sells after Wells Fargo's downgrade to Sell moved the stock; no analyst-action feed (rounds/031/trader.md #5)
 - status: open
 
 ### B-219 Yield curve missing from Markets: Treasury's CSV export returns 404, and one failed year drops the whole curve
@@ -1589,6 +1597,25 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - evidence: Dividends lists NVDA last ex-date 2026-09-10 and next 2027-03-10, yet counts a 12-02 ex-date as received; the trailing-12-month figure leaves it out (rounds/030/trader.md #2)
 - acceptance: for a holding with a recorded/announced ex-date on or before the last session, Dividends shows it as the last ex-date, the next ex-date is the following one (or the projected one after it), and the trailing-12-month amount includes it, consistent with what's counted as received; a test with an ex-date equal to the last session date
 - status: done (r030, 046b585)
+
+### B-221 Day P&L header includes a fully sold position's move that no Holdings row shows
+- kind: ux · severity: low
+- reported by: trader r031
+- evidence: after selling all NVDA, header Day P&L −$112.07 while the Holdings rows sum to −$101.38; the $10.69 from the sold position has no row or footnote (rounds/031/trader.md #3)
+- status: open
+
+### B-222 Declared dividends keep estimated dates when the declaration is in Argus's own news (META, TMUS)
+- kind: bug · severity: low
+- reported by: trader r031
+- evidence: META's and TMUS's declared dividends show "est." dates and META has no pay date (rounds/031/trader.md #6)
+- status: open
+
+### B-223 `sim.py --dry-run` can't preview a sell-then-buy with the proceeds
+- kind: feature · severity: low
+- reported by: trader r031
+- evidence: a switch from one position to another can't be previewed in one dry run (rounds/031/trader.md #8)
+- note: needs a `scripts/sim.py` change, which the loop may not make; for a human
+- status: open
 
 ## Done
 ### B-134 When Yahoo's daily bar for the last completed session is missing, performance and earnings reactions use the previous close
