@@ -562,7 +562,7 @@ def txn_add(portfolio: str,
     def go():
         item = TxnInput(type=type, symbol=symbol, ts=parse_ny_datetime(when), qty=qty, price=price, fee=fee,
                         amount=amount, note=note, external_id=idempotency_key)
-        return _argus().portfolios.add_transactions(portfolio, [item], source="cli", dry_run=dry_run)
+        return _argus().add_transactions(portfolio, [item], source="cli", dry_run=dry_run)
 
     def render(d):
         for p in d["positions"]:
@@ -575,6 +575,11 @@ def txn_add(portfolio: str,
             console.print("[cyan]Dry run: nothing written.[/cyan]")
         else:
             console.print(f"[green]Saved txn {', '.join(map(str, d['inserted_ids']))}[/green]")
+        for c in d.get("closed_positions", []):
+            if c["alerts_deactivated"]:
+                verb = "Would switch off" if d["dry_run"] else "Switched off"
+                console.print(f"{c['symbol']} position closed: {verb} alert(s) "
+                              f"{', '.join(map(str, c['alerts_deactivated']))}")
     _run(as_json, go, render)
 
 

@@ -96,6 +96,10 @@ def range_bases(closes: list[tuple[date, float]], anchor: date, months: dict[str
 _LASTING_ERRORS = ("not configured", "SEC_USER_AGENT", "not found in EDGAR", "no XBRL")
 
 
+def _utc(dt: datetime) -> datetime:
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+
+
 def _transient(err: str | None) -> bool:
     return bool(err) and not any(t in err for t in _LASTING_ERRORS)
 
@@ -942,6 +946,26 @@ class Argus:
             benchmarks = {p["benchmark"] for p in self.portfolios.list_portfolios()}
             self.market.daily_closes_many(sorted({t.symbol for t in txns} | benchmarks), start)
 
+    def add_transactions(self, portfolio: str, items: list[TxnInput], source: str = "cli",
+                         dry_run: bool = False) -> dict:
+        """Record trades (see PortfolioService.add_transactions). A sell that closes a position you hold
+        nowhere else also switches off your alerts tied to holding it (alerts.CLOSES_WITH_POSITION);
+        `closed_positions` says which (would be, on a dry run). Its notes leave the due list (notes_due)."""
+        out = self.portfolios.add_transactions(portfolio, items, source, dry_run)
+        closed = [p["after"]["symbol"] for p in out["positions"] if p["before"]["qty"] > 0 and p["after"]["qty"] <= 0]
+        if not closed or (not dry_run and not out["inserted_ids"]):
+            out["closed_positions"] = []
+            return out
+        held = self.held_positions()
+        if dry_run:  # the sell isn't saved yet: this portfolio's shares still count in `held`
+            mine = self.portfolios.positions(self.portfolios.get_portfolio(portfolio).id)
+            held = {s: h for s, h in held.items() if h[0] - (mine[s].qty if s in mine else 0) > 0}
+        out["closed_positions"] = [
+            {"symbol": sym, "still_held_elsewhere": sym in held,
+             "alerts_deactivated": [] if sym in held else self.alerts.close_position(sym, source, dry_run)}
+            for sym in closed]
+        return out
+
     def open_symbols(self, ref: str) -> list[str]:
         p = self.portfolios.view(ref)
         return sorted(s for s, pos in self.portfolios.positions(p.id if p.id is not None else ALL).items() if pos.is_open)
@@ -1257,13 +1281,23 @@ class Argus:
     def notes_due(self, ref: str, held: set[str] | None = None) -> list[dict]:
         """Unarchived notes with a review date within the next week (or overdue) on symbols the
         portfolio holds or any of the account's watchlists names, each marked `held` (in this
-        portfolio; any of yours for "all") with the watchlists it's on."""
+        portfolio; any of yours for "all") with the watchlists it's on. Notes written before you sold
+        all of a symbol (held in none of your portfolios) are about the closed position and left out;
+        nothing is archived, and notes written after the sale (e.g. a re-entry plan) still show."""
+        held_anywhere = set(self.held_positions())
         if held is None:
-            held = set(self.held_positions()) if str(ref).lower() == ALL else set(self.open_symbols(ref))
+            held = held_anywhere if str(ref).lower() == ALL else set(self.open_symbols(ref))
         watched = self.watchlists.memberships()
         due_by = datetime.now(NY).date() + timedelta(days=NOTES_DUE_DAYS_AHEAD)
+        notes = [n for n in self.notes.list(due_by=due_by) if n["symbol"] in held or n["symbol"] in watched]
+        sold = self.portfolios.last_sell_recorded(sorted({n["symbol"] for n in notes} - held_anywhere))
+
+        def closed(n: dict) -> bool:
+            at = sold.get(n["symbol"])
+            return at is not None and _utc(datetime.fromisoformat(n["created_at"])) <= at
+
         return [n | {"held": n["symbol"] in held, "lists": watched.get(n["symbol"], [])}
-                for n in self.notes.list(due_by=due_by) if n["symbol"] in held or n["symbol"] in watched]
+                for n in notes if not closed(n)]
 
     def _brief_watchlists(self, held: set[str] | None, live_quotes: dict[str, Quote] | None) -> dict:
         """Movers >= 3% and earnings (next 7 days, last 3) across every one of the account's watchlists,
