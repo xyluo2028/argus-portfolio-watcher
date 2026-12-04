@@ -214,6 +214,24 @@ export interface FilingStatus {
   overdue_since: string | null;
 }
 
+/** A filing from EDGAR's index: 8-Ks carry their items in plain words. */
+export interface SecFiling {
+  form: string;
+  description: string;
+  filed: string;
+  report_date: string | null;
+  items: { item: string; label: string }[];
+  url: string | null;
+}
+
+export interface RecentFilings {
+  filings: SecFiling[];
+  /** Insider trades (Form 4) are counted over the window, not listed. */
+  form4_count: number;
+  form4_window_days: number;
+  last_form4: string | null;
+}
+
 export interface Financials extends SecFreshness {
   symbol: string;
   company: string | null;
@@ -222,6 +240,8 @@ export interface Financials extends SecFreshness {
   periods: FinancialPeriod[];
   /** Null when EDGAR's filing index couldn't be read or the company files no 10-Q/10-K. */
   filing_status?: FilingStatus | null;
+  /** Null when EDGAR's filing index couldn't be read. */
+  recent_filings?: RecentFilings | null;
 }
 
 export interface Performance {

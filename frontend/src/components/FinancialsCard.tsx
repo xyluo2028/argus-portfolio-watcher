@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ApiError, api, type EarningsHistory, type EarningsReport, type FilingStatus, type Financials } from "../api";
+import { ApiError, api, type EarningsHistory, type EarningsReport, type FilingStatus, type Financials, type RecentFilings } from "../api";
 import { big, pct, tone } from "../format";
 import { RevenueColumns } from "./RevenueColumns";
 
@@ -57,6 +57,55 @@ function FilingLine({ s }: { s: FilingStatus }) {
     : s.nt_filed ? `NT ${s.next_form} filed ${shortDate(s.nt_filed)}, due ${shortDate(s.extended_due ?? s.next_due)}`
     : `${s.next_form} due ${shortDate(s.next_due)}`;
   return <span className={s.overdue || s.nt_filed ? "down" : undefined} title={title}>{text}</span>;
+}
+
+const FILINGS_SHOWN = 6;
+// 8-K items a holder would act on: control, leadership, auditor, reliability, distress.
+const ALERT_ITEMS = new Set(["1.03", "2.04", "2.06", "3.01", "4.01", "4.02", "5.01", "5.02"]);
+
+/** The latest 8-Ks, reports and ownership filings from EDGAR's index, each linking to the filing. */
+function RecentFilingsList({ r }: { r: RecentFilings }) {
+  const [all, setAll] = useState(false);
+  if (r.filings.length === 0 && r.form4_count === 0) return null;
+  const rows = all ? r.filings : r.filings.slice(0, FILINGS_SHOWN);
+  const year = String(new Date().getFullYear());
+  const when = (d: string) => (d.startsWith(year) ? shortDate(d) : `${shortDate(d)} '${d.slice(2, 4)}`);
+  return (
+    <div className="filings">
+      <h3 className="sub">Recent filings</h3>
+      <ul>
+        {rows.map((f, i) => {
+          // 9.01 (exhibits) rides along with nearly every 8-K; it says nothing on its own.
+          const items = f.items.length > 1 ? f.items.filter((it) => it.item !== "9.01") : f.items;
+          const late = f.form.startsWith("NT ");
+          const form = /^\d+(\/A)?$/.test(f.form) ? `Form ${f.form}` : f.form;  // "3" alone reads as a number
+          return (
+            <li key={`${f.url ?? f.form}-${i}`}>
+              <span className="muted filed" title={`Filed ${f.filed}${f.report_date ? `, report date ${f.report_date}` : ""}`}>{when(f.filed)}</span>
+              <span className="what">
+                {f.url ? <a href={f.url} target="_blank" rel="noreferrer"><b>{form}</b></a> : <b>{form}</b>}
+                {" "}
+                {items.length > 0
+                  ? items.map((it) => (
+                    <span key={it.item} className={`tag${ALERT_ITEMS.has(it.item) ? " down" : ""}`} title={`Item ${it.item}`}>
+                      {it.item} {it.label}
+                    </span>))
+                  : <span className={late ? "down" : "muted"}>{f.description}</span>}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="small muted" style={{ margin: "6px 0 0" }}>
+        {r.form4_count > 0
+          ? `${r.form4_count} insider trade report${r.form4_count === 1 ? "" : "s"} (Form 4) in the last ${r.form4_window_days} days`
+          : `No insider trade reports (Form 4) in the last ${r.form4_window_days} days`}
+        {r.last_form4 && r.form4_count > 0 ? `, latest ${shortDate(r.last_form4)}` : ""}
+        {r.filings.length > FILINGS_SHOWN && <> · <button type="button" className="linkish" onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `Show all ${r.filings.length}`}</button></>}
+      </p>
+    </div>
+  );
 }
 
 /** SEC-reported quarters/years; quarters also show the earnings report: estimates vs actuals, beat or
@@ -168,6 +217,7 @@ export function FinancialsCard({ symbol }: { symbol: string }) {
               Revenue estimates are kept from each report on, so older quarters have none.
             </p>
           )}
+          {fin.recent_filings && <RecentFilingsList r={fin.recent_filings} />}
         </>
       ) : <p className="muted">Loading…</p>}
     </section>

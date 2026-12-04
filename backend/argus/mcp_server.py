@@ -244,6 +244,10 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
         `filing_status` (from EDGAR's filing index): last 10-Q/10-K filed, `next_form`, `next_period_end`,
         `next_due` (SEC deadline by filer status, large accelerated if unknown), `nt_filed` (an NT
         10-Q/10-K's date) with `extended_due`, `overdue` and `overdue_since`; null for foreign filers.
+        `recent_filings` (same index): `filings`, the newest ~20 8-K/10-Q/10-K/NT/20-F/6-K/S-1/S-3/
+        13D/13G/DEF 14A/Form 3 filings, newest first, with `filed`, `report_date`, 8-K `items`
+        ([{item, label}], e.g. 5.02 Officer/director change) and `url` (the filing index on sec.gov);
+        Form 4s counted as `form4_count` over the last `form4_window_days`, plus `last_form4`.
         Quarterly results also carry `earnings`: per quarter the report date and timing (bmo/amc),
         EPS and revenue estimate vs actual with beat/miss (`eps_basis` "adjusted" from Finnhub or
         "reported" from Yahoo, which may be GAAP), and the price reaction (close-to-close across the

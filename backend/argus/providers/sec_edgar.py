@@ -51,6 +51,33 @@ SUBMISSIONS_MAX_AGE_S = 6 * 3600  # a filing or NT notice can land any day
 DEADLINE_DAYS = {"large accelerated": {"10-Q": 40, "10-K": 60}, "accelerated": {"10-Q": 40, "10-K": 75},
                  "non-accelerated": {"10-Q": 45, "10-K": 90}}
 NT_EXTENSION_DAYS = {"10-Q": 5, "10-K": 15}  # Rule 12b-25: a timely NT form extends the deadline
+FILING_INDEX_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{acc}/{accession}-index.htm"
+RECENT_FILINGS_LIMIT = 20
+INSIDER_WINDOW_DAYS = 90  # Form 4s are counted over this window rather than listed: they'd crowd out the rest
+# Forms worth listing on a stock (amendments, "/A", count as their form); Form 4s are only counted.
+FILING_FORMS = {
+    "8-K": "Current report", "10-Q": "Quarterly report", "10-K": "Annual report",
+    "NT 10-Q": "Late 10-Q notice", "NT 10-K": "Late 10-K notice", "20-F": "Annual report (foreign)",
+    "40-F": "Annual report (Canadian)", "6-K": "Foreign issuer report", "S-1": "Registration (IPO/offering)",
+    "S-3": "Shelf registration", "S-3ASR": "Shelf registration", "SC 13D": "Activist stake (5%+)",
+    "SC 13G": "Passive stake (5%+)", "SCHEDULE 13D": "Activist stake (5%+)", "SCHEDULE 13G": "Passive stake (5%+)",
+    "DEF 14A": "Proxy statement", "3": "New insider (initial ownership)",
+}
+# 8-K items (SEC Form 8-K, General Instructions B), in plain words.
+EIGHT_K_ITEMS = {
+    "1.01": "Material agreement", "1.02": "Agreement terminated", "1.03": "Bankruptcy or receivership",
+    "1.04": "Mine safety", "1.05": "Cybersecurity incident", "2.01": "Acquisition or disposal completed",
+    "2.02": "Results of operations", "2.03": "New debt or obligation", "2.04": "Debt acceleration",
+    "2.05": "Exit or restructuring costs", "2.06": "Impairment", "3.01": "Delisting or listing-rule notice",
+    "3.02": "Unregistered share sale", "3.03": "Change to shareholders' rights",
+    "4.01": "Auditor change", "4.02": "Past financials no longer reliable", "5.01": "Change in control",
+    "5.02": "Officer/director change", "5.03": "Bylaws or fiscal year change",
+    "5.04": "Benefit plan trading blackout", "5.05": "Code of ethics change", "5.06": "Shell company status change",
+    "5.07": "Shareholder vote results", "5.08": "Director nominations", "6.01": "ABS information",
+    "6.02": "ABS servicer or trustee change", "6.03": "ABS credit enhancement change",
+    "6.04": "ABS distribution failure", "6.05": "ABS securities act updating", "7.01": "Regulation FD disclosure",
+    "8.01": "Other events", "9.01": "Financial statements and exhibits",
+}
 # SEC allows 10 requests a second; the screener's share-basis checks make hundreds in a row.
 MIN_REQUEST_INTERVAL_S = 0.12
 
@@ -251,15 +278,16 @@ class SecEdgarProvider:
             cache.write_text(json.dumps(got))
         return got
 
-    def filing_status(self, symbol: str, today: date | None = None) -> dict | None:
-        """When the next 10-Q/10-K is due and whether it's overdue (see filing_status), from EDGAR's
-        submissions index, cached for a few hours."""
+    def filings(self, symbol: str, today: date | None = None) -> dict | None:
+        """From one read of EDGAR's submissions index (cached for a few hours): `status`, when the next
+        10-Q/10-K is due and whether it's overdue (see filing_status), and `recent`, the filings that
+        matter (see recent_filings). None without a CIK (ETFs)."""
         cik = self.cik_for(symbol)
         if cik is None:
             return None
         subs = self._fetch_json(SUBMISSIONS_URL.format(cik=cik), f"submissions/CIK{cik:010d}.json",
                                 SUBMISSIONS_MAX_AGE_S)
-        return filing_status(subs, today)
+        return {"status": filing_status(subs, today), "recent": recent_filings(subs, cik, today)}
 
     def get_financials(self, symbol: str, period: str = "quarterly", limit: int = 8) -> dict:
         cik = self.cik_for(symbol)
@@ -423,6 +451,43 @@ def filing_status(submissions: dict, today: date | None = None) -> dict | None:
             "next_due": due.isoformat(), "nt_filed": nt["filed"] if nt else None,
             "extended_due": deadline.isoformat() if nt else None, "overdue": overdue,
             "overdue_since": (deadline + timedelta(days=1)).isoformat() if overdue else None}
+
+
+def _base_form(form: str) -> str:
+    return form[:-2] if form.endswith("/A") else form
+
+
+def recent_filings(submissions: dict, cik: int, today: date | None = None, limit: int = RECENT_FILINGS_LIMIT) -> dict:
+    """The newest `limit` filings of the forms in FILING_FORMS, newest first: form, plain-language
+    description, filing and report dates, 8-K items with labels, and the filing index on sec.gov.
+    Form 4s (insider trades) are counted over the last INSIDER_WINDOW_DAYS instead of listed."""
+    today = today or date.today()
+    recent = submissions.get("filings", {}).get("recent", {})
+    n = len(recent.get("form", []))
+    col = lambda key, i: (recent.get(key) or [""] * n)[i] or ""  # noqa: E731 - older payloads lack some columns
+    order = sorted(range(n), key=lambda i: (col("filingDate", i), col("acceptanceDateTime", i), -i), reverse=True)
+    since = (today - timedelta(days=INSIDER_WINDOW_DAYS)).isoformat()
+    listed, form4, last_form4 = [], 0, None
+    for i in order:
+        form, filed = col("form", i), col("filingDate", i)
+        base = _base_form(form)
+        if base == "4":
+            if filed >= since:
+                form4 += 1
+            last_form4 = last_form4 or filed
+            continue
+        if base not in FILING_FORMS or len(listed) >= limit:
+            continue
+        acc = col("accessionNumber", i)
+        items = [c.strip() for c in col("items", i).split(",") if c.strip()] if base == "8-K" else []
+        listed.append({
+            "form": form, "description": FILING_FORMS[base] + (" (amended)" if form != base else ""),
+            "filed": filed, "report_date": col("reportDate", i) or None,
+            "items": [{"item": it, "label": EIGHT_K_ITEMS.get(it, "Item " + it)} for it in items],
+            "url": FILING_INDEX_URL.format(cik=cik, acc=acc.replace("-", ""), accession=acc) if acc else None,
+        })
+    return {"filings": listed, "form4_count": form4, "form4_window_days": INSIDER_WINDOW_DAYS,
+            "last_form4": last_form4}
 
 
 def with_filing_status(financials: dict, status: dict | None) -> dict:

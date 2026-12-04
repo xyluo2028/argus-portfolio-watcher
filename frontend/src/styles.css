@@ -536,3 +536,10 @@ td.pick input, th.pick input { cursor: pointer; }
 .notes-due li { padding: 8px 0; border-top: 1px solid var(--border); }
 .notes-due li:first-child { border-top: 0; padding-top: 0; }
 .notes-due-text { margin: 4px 0 0; color: var(--text-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.filings { margin-top: 14px; border-top: 1px solid var(--grid); padding-top: 10px; }
+.filings h3.sub { margin: 0 0 6px; }
+.filings ul { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+.filings li { display: flex; gap: 10px; align-items: baseline; padding: 3px 0; }
+.filings .filed { flex: 0 0 64px; font-variant-numeric: tabular-nums; }
+.filings .what { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; min-width: 0; }
+.filings .what a { color: var(--text); }
