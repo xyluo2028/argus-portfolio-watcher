@@ -301,3 +301,48 @@ def tone(text: str) -> dict:
     score = 0.0 if pos + neg == 0 else (pos - neg) / (pos + neg)
     label = "positive" if score > 0.2 else "negative" if score < -0.2 else "neutral"
     return {"score": score, "label": label, "positive": pos, "negative": neg}
+
+
+# -- is a headline about the company? ----------------------------------------------------------
+# Finnhub's company news for a symbol is mostly market roundups and stories about other companies, and
+# its `related` field just echoes the symbol asked for, so it can't tell them apart. An item counts as
+# about the company when its headline or summary names it: the ticker, or the name without its legal
+# suffix ("NVIDIA Corporation" -> "NVIDIA", "Meta Platforms, Inc." -> "Meta Platforms" and "Meta").
+
+LEGAL_SUFFIX = re.compile(
+    r"(?:,?\s+(?:inc|incorporated|corp|corporation|co|company|companies|holdings?|ltd|limited|plc|group|n\.?\s?v|"
+    r"s\.?\s?a|se|ag|l\.?p|llc|trust|class\s+[a-c]|common\s+stock|ordinary\s+shares|ads|adr|new)\.?)+\s*$", re.I)
+# First words too generic to stand for the company on their own ("Home" Depot, "Realty" Income).
+GENERIC_FIRST = set("""american america united general first national international global new old north south east west
+texas pacific atlantic royal home realty energy bank capital financial digital advanced applied data southern northern
+eastern western central public service services consolidated universal standard great select science scientific
+health healthcare medical life world air city summit park main super""".split())
+
+
+def short_names(name: str | None) -> list[str]:
+    """The ways a headline names a company: the name without "Inc."/"Corp."/"Holdings"... and a
+    leading "The", plus its first word when that word is distinctive ("Exxon", "Meta")."""
+    core = re.sub(r"\s*\(the\)\s*$", "", (name or "").strip(), flags=re.I)
+    core = re.sub(r"^the\s+", "", LEGAL_SUFFIX.sub("", core), flags=re.I).strip(" ,.&")
+    if len(core) < 3:
+        return []
+    out = [core]
+    first = core.split()[0].strip(",.")
+    if first != core and len(first) >= 4 and first.isalpha() and first.lower() not in GENERIC_FIRST:
+        out.append(first)
+    return out
+
+
+def about_matcher(symbol: str, names: list[str | None]):
+    """A test of whether a text names the company: the ticker (as a capitalised word; one- or two-letter
+    tickers only as "$O", "(O)" or "NYSE: O"), or any of the names' short forms, case-insensitively."""
+    syms = {symbol, symbol.replace("-", "."), symbol.replace("-", "/")}
+    tick = "|".join(re.escape(s) for s in sorted(syms, key=len, reverse=True))
+    if len(symbol) <= 2:
+        tick_re = re.compile(rf"(?:\$|\(|\b(?:NYSE|NASDAQ|Nasdaq|NYSEArca|NYSE Arca|AMEX)\s*:\s*)(?:{tick})(?![A-Za-z0-9])")
+    else:
+        tick_re = re.compile(rf"(?<![A-Za-z0-9])(?:{tick})(?![A-Za-z0-9])")
+    aliases = sorted({a for n in names for a in short_names(n)}, key=len, reverse=True)
+    name_re = re.compile(r"(?<![A-Za-z0-9])(?:" + "|".join(re.escape(a) for a in aliases) + r")(?![A-Za-z0-9])", re.I) \
+        if aliases else None
+    return lambda text: bool(text) and bool(tick_re.search(text) or (name_re and name_re.search(text)))
