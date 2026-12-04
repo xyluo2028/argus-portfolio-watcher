@@ -377,6 +377,8 @@ export interface PositionPreview { symbol: string; qty: number; avg_cost: number
 export interface TxnResult {
   portfolio: string; dry_run: boolean; to_insert: number; skipped_existing: string[]; inserted_ids: number[];
   positions: { before: PositionPreview; after: PositionPreview }[];
+  // A sell that closes a position held nowhere else switches off its price/cost alerts (B-191).
+  closed_positions?: { symbol: string; still_held_elsewhere: boolean; alerts_deactivated: number[] }[];
 }
 
 export interface WatchlistSummary { name: string; count: number }

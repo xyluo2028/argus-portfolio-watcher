@@ -105,6 +105,12 @@ export function Transactions({ portfolio }: { portfolio: string }) {
                 {a.realized_pnl !== b.realized_pnl && <> · realized {money(a.realized_pnl - b.realized_pnl, { signed: true })}</>}
               </div>
             ))}
+            {preview.closed_positions?.filter((c) => c.alerts_deactivated.length).map((c) => (
+              <div key={c.symbol} className="small text-2">
+                Closes {c.symbol}: switches off {c.alerts_deactivated.length === 1 ? "alert" : "alerts"}{" "}
+                {c.alerts_deactivated.map((id) => `#${id}`).join(", ")}; its earlier notes leave Notes due.
+              </div>
+            ))}
             <div className="row" style={{ marginTop: 8 }}>
               <button className="btn primary" onClick={() => submit(false)}>Save</button>
               <button className="btn ghost" onClick={() => setPreview(null)}>Cancel</button>

@@ -343,7 +343,7 @@ def create_app(argus: Argus | None = None, start_hub: bool = True) -> FastAPI:
         item = TxnInput(type=body.type, symbol=body.symbol, ts=parse_ny_datetime(body.date), qty=body.qty,
                         price=body.price, fee=body.fee, amount=body.amount, note=body.note,
                         external_id=body.idempotency_key)
-        return await run(argus.portfolios.add_transactions, ref, [item], actor(request), body.dry_run)
+        return await run(argus.add_transactions, ref, [item], actor(request), body.dry_run)
 
     @app.patch("/api/transactions/{txn_id}")
     async def edit_transaction(request: Request, txn_id: int, body: TxnEditBody):

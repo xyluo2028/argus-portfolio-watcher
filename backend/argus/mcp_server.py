@@ -444,10 +444,11 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
         date: YYYY-MM-DD (= that day's close) or YYYY-MM-DDTHH:MM, New York time; default now.
         Returns the position before/after. dry_run defaults to True: show the user the preview,
         then repeat with dry_run=False and the same idempotency_key to save it. Selling more than
-        held fails with INSUFFICIENT_SHARES."""
+        held fails with INSUFFICIENT_SHARES. A sell that closes a position you hold in no other
+        portfolio switches off your price and cost alerts on it (`closed_positions` lists them)."""
         item = TxnInput(type=type, symbol=symbol, ts=parse_ny_datetime(date), qty=qty, price=price, fee=fee,
                         amount=amount, note=note, external_id=idempotency_key)
-        return argus.portfolios.add_transactions(portfolio, [item], source="mcp", dry_run=dry_run)
+        return argus.add_transactions(portfolio, [item], source="mcp", dry_run=dry_run)
 
     @mcp.tool(annotations=WRITE)
     @_tool

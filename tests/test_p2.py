@@ -260,6 +260,58 @@ def test_notes_due_include_watchlist_symbols_marked_not_held(make_argus):
         ("AAA", True), ("BBB", True), ("WWW", False), ("XXX", False)]
 
 
+def test_full_sell_switches_off_position_alerts_and_drops_notes_from_due(make_argus):
+    # B-191: selling all of a symbol held nowhere else switches off its price/cost alerts and takes
+    # its earlier notes off the due list; nothing is deleted, and other alert kinds stay on.
+    from argus.market_calendar import NY
+
+    a = make_argus([FakeQuotes("fake", {s: (100, 100) for s in ("AAA", "BBB", "SPY")})])
+    a.portfolios.create_portfolio("growth")
+    a.portfolios.create_portfolio("income")
+    a.portfolios.add_transactions("growth", [TxnInput("BUY", "AAA", NOW - timedelta(days=30), 10, 90),
+                                             TxnInput("BUY", "BBB", NOW - timedelta(days=30), 10, 90)])
+    a.portfolios.add_transactions("income", [TxnInput("BUY", "BBB", NOW - timedelta(days=30), 5, 90)])
+    a.watchlists.add(["AAA"])
+    exit_ = a.alerts.create("AAA", "price_below", 80)["id"]
+    cost = a.alerts.create("AAA", "below_cost_pct", 10)["id"]
+    move = a.alerts.create("AAA", "day_move_pct", 5)["id"]
+    bbb = a.alerts.create("BBB", "price_below", 80)["id"]
+    today = datetime.now(NY).date()
+    note = a.notes.add("AAA", "exit below 80", kind="thesis", review_on=today)["id"]
+    a.notes.add("BBB", "BBB thesis", kind="thesis", review_on=today)
+
+    def active():
+        return {x["id"] for x in a.alerts.list()}
+
+    # A partial sell changes nothing.
+    out = a.add_transactions("growth", [TxnInput("SELL", "AAA", NOW - timedelta(days=1), 4, 100)])
+    assert out["closed_positions"] == [] and active() == {exit_, cost, move, bbb}
+    # The dry run of the closing sell previews what it would switch off, and switches off nothing.
+    sell_all = TxnInput("SELL", "AAA", NOW, 6, 100)
+    out = a.add_transactions("growth", [sell_all], dry_run=True)
+    assert out["closed_positions"] == [{"symbol": "AAA", "still_held_elsewhere": False,
+                                        "alerts_deactivated": [exit_, cost]}]
+    assert active() == {exit_, cost, move, bbb}
+    assert note in {n["id"] for n in a.notes_due("growth")}
+    out = a.add_transactions("growth", [sell_all])
+    assert out["closed_positions"] == [{"symbol": "AAA", "still_held_elsewhere": False,
+                                        "alerts_deactivated": [exit_, cost]}]
+    assert active() == {move, bbb}
+    assert {x["id"] for x in a.alerts.list(include_inactive=True)} == {exit_, cost, move, bbb}
+    assert [n["symbol"] for n in a.notes_due("growth")] == ["BBB"] == [n["symbol"] for n in a.notes_due("all")]
+    assert note in {n["id"] for n in a.notes.list()}  # kept, just not due
+    # A note written after the sale (a re-entry plan on a watched name) is due again.
+    a.notes.add("AAA", "re-enter under 70", review_on=today)
+    assert [n["text"] for n in a.notes_due("growth")] == ["re-enter under 70", "BBB thesis"]
+    # Still held in another portfolio: its alert stays on and its note stays due.
+    out = a.add_transactions("growth", [TxnInput("SELL", "BBB", NOW, 10, 100)])
+    assert out["closed_positions"] == [{"symbol": "BBB", "still_held_elsewhere": True, "alerts_deactivated": []}]
+    assert bbb in active()
+    assert "BBB" in [n["symbol"] for n in a.notes_due("all")]
+    out = a.add_transactions("income", [TxnInput("SELL", "BBB", NOW, 5, 100)], dry_run=True)
+    assert out["closed_positions"] == [{"symbol": "BBB", "still_held_elsewhere": False, "alerts_deactivated": [bbb]}]
+
+
 def test_daily_brief_movers_keep_their_sign(make_argus):
     # Mostly up on the day: losers must not be padded with gainers (nor gainers with losers).
     a = make_argus([FakeQuotes("fake", {"AAA": (110, 100), "BBB": (101, 100), "CCC": (100, 100),

@@ -44,6 +44,10 @@ KINDS: dict[str, Kind] = {
     "earnings_within_days": Kind("Earnings within {t}", "days", "events"),
 }
 
+# Price levels (exits, stops, take-profits) and cost alerts are about a position you hold; selling it
+# all switches them off. Moves, 52-week, P/E and earnings alerts also suit stocks you only watch.
+CLOSES_WITH_POSITION = ("price_above", "price_below", "below_cost_pct", "above_cost_pct")
+
 
 def check(kind: str, t: float, q: Quote | None, m: dict, cost: float | None,
           next_earnings: date | None, today: date) -> tuple[bool, float | None, str] | None:
@@ -118,6 +122,20 @@ class AlertService:
             a.active = active
             s.add(AuditLog(actor=actor, action="enable" if active else "disable", entity="alert", entity_id=str(a.id)))
             return self._row(a)
+
+    def close_position(self, symbol: str, actor: str = "cli", dry_run: bool = False) -> list[int]:
+        """Switch off your active alerts tied to holding `symbol` (CLOSES_WITH_POSITION) once you've sold
+        it all; they stay listed as inactive. Returns their ids."""
+        with session_scope(self.engine) as s:
+            alerts = list(s.scalars(select(Alert).where(
+                access.owned(s, Alert.account_id), Alert.active.is_(True), Alert.symbol == symbol,
+                Alert.kind.in_(CLOSES_WITH_POSITION)).order_by(Alert.id)))
+            if not dry_run:
+                for a in alerts:
+                    a.active = False
+                    s.add(AuditLog(actor=actor, action="disable", entity="alert", entity_id=str(a.id),
+                                   after={"reason": "position closed"}))
+            return [a.id for a in alerts]
 
     def list(self, include_inactive: bool = False) -> list[dict]:
         with session_scope(self.engine) as s:
