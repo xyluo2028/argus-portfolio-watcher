@@ -514,8 +514,9 @@ export interface Research {
                           tests: { test: string; group: string; pass: boolean | null }[] };
              altman: { available: boolean; reason?: string; z?: number; zone?: string; caveat?: string | null; parts: Record<string, number | null> } } | null;
   growth: GrowthProfile | null;
-  news: { ts: string; headline: string; source: string; url: string; tone: { score: number; label: string } }[];
-  news_tone: { positive: number; neutral: number; negative: number };
+  news: { ts: string; headline: string; source: string; url: string; tone: { score: number; label: string }; about: boolean }[];
+  // Tone counts only the `considered` items that name the company, out of `total` listed.
+  news_tone: { positive: number; neutral: number; negative: number; considered: number; total: number };
 }
 
 export interface EconEvent { date: string; time_et: string | null; event: string; actual: string | null; consensus: string | null; previous: string | null }

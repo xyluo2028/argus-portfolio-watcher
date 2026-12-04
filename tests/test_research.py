@@ -196,3 +196,90 @@ def test_analyst_consensus_falls_back_to_yahoo_without_counts():
     # "none" with a mean: label the mean rather than show "none"
     assert r.analyst_consensus(info | {"recommendationKey": "none", "recommendationMean": 1.9}, [])["rating"] == "buy"
     assert r.analyst_consensus({}, [_month("0m")])["rating"] is None  # no coverage at all
+
+
+# -- B-059: tone and brief headlines count only items about the company --------------------------
+
+def test_short_names_strip_legal_suffixes():
+    assert r.short_names("NVIDIA Corporation") == ["NVIDIA"]
+    assert r.short_names("Rambus Inc.") == ["Rambus"]
+    assert r.short_names("Adobe Inc") == ["Adobe"]
+    assert r.short_names("Meta Platforms, Inc.") == ["Meta Platforms", "Meta"]
+    assert r.short_names("The Home Depot, Inc.") == ["Home Depot"]  # "Home" alone is too generic
+    assert r.short_names("Alphabet Inc. Class A") == ["Alphabet"]
+    assert r.short_names("Brookfield Asset Management Holdings Ltd.") == ["Brookfield Asset Management", "Brookfield"]
+    assert r.short_names("Coca-Cola Company (The)") == ["Coca-Cola"]
+    assert r.short_names(None) == []
+
+
+def test_about_matcher_names_the_company_not_others():
+    about = r.about_matcher("NVDA", ["NVIDIA Corporation"])
+    assert about("Nvidia issues fast-vesting stock grants to retain staff")  # case-insensitive short name
+    assert about("Dow Jones Top Movers: NVDA, COIN slide")
+    assert not about("Argan Q3 Earnings Call Highlights")
+    assert not about("4 Monthly Dividend Stocks to Buy That Yield 5% to 10%")
+    assert not about("NVDAX fund flows")  # the ticker as a whole word only
+    rmbs = r.about_matcher("RMBS", ["Rambus Inc."])
+    assert rmbs("Rambus falls after guidance") and not rmbs("Micron soars on HBM demand")
+    # One-letter tickers only in ticker form, not as a capital letter in a sentence.
+    o = r.about_matcher("O", ["Realty Income Corporation"])
+    assert o("Realty Income raises its dividend") and o("Buy $O for income") and o("NYSE: O hits a high")
+    assert not o("O Canada: Verizon free cash flow climbs") and not o("Income stocks to buy")
+    assert r.about_matcher("BRK-B", [None])("Berkshire (BRK.B) buys more")
+
+
+class _News:
+    def __init__(self, items):
+        self.items = items
+
+    def company_news(self, symbol, start, end):
+        return self.items
+
+    def earnings_calendar(self, symbol, start, end):
+        return []
+
+
+class _Directory:
+    def __init__(self, names):
+        self.names = names
+
+    def symbol_directory(self):
+        from argus.providers.base import SymbolInfo
+        return {s: SymbolInfo(s, n, "Common Stock") for s, n in self.names.items()}
+
+
+def _item(i, headline, summary=""):
+    from datetime import UTC, datetime, timedelta
+    ts = int((datetime.now(UTC) - timedelta(hours=i + 1)).timestamp())
+    return {"datetime": ts, "headline": headline, "summary": summary, "source": "Wire", "url": f"u{i}", "related": "BCRX"}
+
+
+BCRX_NEWS = [_item(0, "Pfizer soars on record quarter"),  # another company only: excluded
+             _item(1, "BioCryst beats estimates"),  # the short name: kept, positive
+             _item(2, "Biotech roundup", "BCRX fell after the FDA delayed a decision"),  # the ticker in the summary
+             _item(3, "Moderna jumps, Novavax surges")]
+
+
+def test_research_tone_counts_only_items_about_the_company(make_argus):
+    fh = _ColdFinnhub()
+    a = make_argus(fundamentals=[fh])
+    a.market.directory = _Directory({"BCRX": "BioCryst Pharmaceuticals, Inc."})
+    a.events.finnhub = _News(BCRX_NEWS)
+    out = a.research("BCRX")
+    assert [n["about"] for n in out["news"]] == [False, True, True, False]  # all still listed
+    assert out["news_tone"] == {"positive": 1, "neutral": 0, "negative": 1, "considered": 2, "total": 4}
+
+
+def test_brief_headlines_are_about_the_holding(make_argus):
+    from datetime import UTC, datetime, timedelta
+    from argus.services.portfolio import TxnInput
+    from tests.test_p2 import FakeQuotes
+
+    a = make_argus([FakeQuotes("fake", {"BCRX": (11, 10), "SPY": (500, 495)})])
+    a.market.directory = _Directory({"BCRX": "BioCryst Pharmaceuticals, Inc."})
+    a.events.finnhub = _News(BCRX_NEWS)
+    a.portfolios.create_portfolio("p")
+    a.portfolios.add_transactions("p", [TxnInput("BUY", "BCRX", datetime.now(UTC) - timedelta(days=30), 10, 9)])
+    got = a.daily_brief("p")["headlines"]["BCRX"]
+    # Headline mentions first, then the summary-only one; the Pfizer and Moderna stories are left out.
+    assert [n["headline"] for n in got] == ["BioCryst beats estimates", "Biotech roundup"]

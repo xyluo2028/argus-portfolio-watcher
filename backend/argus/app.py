@@ -496,6 +496,12 @@ class Argus:
                 pass
         return out
 
+    def _news_about(self, sym: str, names: list[str | None] = ()) -> Callable[[str | None], bool]:
+        """Whether a headline or summary names the company (services/research.py about_matcher), from its
+        ticker and every name we know for it."""
+        known = (self._names([sym]).get(sym) or {}).get("name")
+        return research_mod.about_matcher(sym, [*names, known])
+
     def compare(self, symbols: list[str], fields: list[str] | None = None, full: bool = False) -> dict:
         """Side-by-side quote + metrics for 1-10 symbols. `full` returns every indicator the dashboard
         shows (valuation, growth, profitability, momentum incl. 1M return and price CAGR, dividends,
@@ -1240,7 +1246,11 @@ class Argus:
         if news:
             out["headlines"] = {}
             for p in movers:  # headlines only for the biggest movers, to keep the brief short
-                if items := self.events.news(p["symbol"], days=2, limit=3):
+                # Only items naming the company; those naming it in the headline first (a summary-only
+                # mention is often a market roundup listing it among others).
+                about, recent = self._news_about(p["symbol"]), self.events.news(p["symbol"], days=2, limit=25)
+                if items := ([n for n in recent if about(n["headline"])]
+                             + [n for n in recent if not about(n["headline"]) and about(n.get("summary"))])[:3]:
                     out["headlines"][p["symbol"]] = items
         return out
 
@@ -1642,9 +1652,14 @@ class Argus:
         }
         current = {"peTTM": m.get("pe_ttm"), "psTTM": m.get("ps_ttm"), "pb": m.get("pb"), "evEbitdaTTM": m.get("ev_ebitda")}
         valuation = None if fund else research_mod.valuation_bands(got["series"][0] or {}, current, today=today)
-        news = [n | {"tone": research_mod.tone(f"{n.get('headline') or ''}. {n.get('summary') or ''}")}
+        about = self._news_about(sym, [info.get("longName"), info.get("shortName")]) if got["news"][0] else None
+        news = [n | {"tone": research_mod.tone(f"{n.get('headline') or ''}. {n.get('summary') or ''}"),
+                     "about": about(n.get("headline")) or about(n.get("summary"))}
                 for n in (got["news"][0] or [])]
-        counts = {k: sum(1 for n in news if n["tone"]["label"] == k) for k in ("positive", "neutral", "negative")}
+        # Only items naming the company count toward its tone; the rest stay listed, marked as not about it.
+        relevant = [n for n in news if n["about"]]
+        counts = {k: sum(1 for n in relevant if n["tone"]["label"] == k) for k in ("positive", "neutral", "negative")}
+        counts |= {"considered": len(relevant), "total": len(news)}
         return {
             "symbol": sym, "as_of": datetime.now(UTC).isoformat(), "fund": fund,
             "analysts": analysts, "estimates": estimates,

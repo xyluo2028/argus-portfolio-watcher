@@ -434,13 +434,16 @@ function News({ r }: { r: Research }) {
   return (
     <>
       <p className="small" style={{ marginTop: 0 }}>
-        Last 7 days: <span className="up">{t.positive} positive</span> · {t.neutral} neutral · <span className="down">{t.negative} negative</span>
-        <span className="muted"> (keyword-based tone; a hint for scanning, not a judgment)</span>
+        Last 7 days, {t.considered} of {t.total} headlines name {r.symbol}:{" "}
+        <span className="up">{t.positive} positive</span> · {t.neutral} neutral · <span className="down">{t.negative} negative</span>
+        <span className="muted"> (keyword-based tone; a hint for scanning, not a judgment. Stories about other companies are listed as "other" and not counted.)</span>
       </p>
       <ul className="news">
         {r.news.map((n) => (
-          <li key={n.url}>
-            <span className={`tag ${n.tone.label === "positive" ? "up" : n.tone.label === "negative" ? "down" : ""}`}>{n.tone.label}</span>
+          <li key={n.url} className={n.about ? undefined : "muted"}>
+            {n.about
+              ? <span className={`tag ${n.tone.label === "positive" ? "up" : n.tone.label === "negative" ? "down" : ""}`}>{n.tone.label}</span>
+              : <span className="tag" title={`Doesn't name ${r.symbol}; not counted in the tone`}>other</span>}
             <a href={n.url} target="_blank" rel="noreferrer">{n.headline}</a>
             <span className="small muted"> · {n.source} · {nyTime(n.ts)}</span>
           </li>
