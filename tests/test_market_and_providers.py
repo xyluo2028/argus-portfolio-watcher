@@ -446,9 +446,49 @@ def test_market_financials_carry_filing_status(settings):
     m = MarketService(make_engine(st.db_path), st, [], None, [], sec=sec)
     out = m.get_financials("ACME")
     assert out["filing_status"]["next_form"] == "10-Q" and out["stale"] is True
-    # SEC's submissions failing leaves the statements without a filing status:
+    assert [f["form"] for f in out["recent_filings"]["filings"]] == ["10-Q"]
+    # SEC's submissions failing leaves the statements without a filing status or filings:
     sec.status_error = "sec https://data.sec.gov/...: HTTP 503"
-    assert m.get_financials("ACME")["filing_status"] is None
+    out = m.get_financials("ACME")
+    assert out["filing_status"] is None and out["recent_filings"] is None
+
+
+def test_recent_filings_list_8k_items_newest_first_and_only_forms_that_matter():
+    from argus.providers.sec_edgar import recent_filings
+
+    # NVDA's submissions as of 2026-12-03, in EDGAR's order (newest first), with some out of order.
+    rows = [("3", "2026-12-02", "2026-11-22", "", "0001197649-26-000015"),
+            ("4", "2026-11-23", "2026-11-19", "", "0001696841-26-000016"),
+            ("8-K", "2026-11-12", "2026-11-11", "5.02,9.01", "0001045810-26-000082"),
+            ("8-K", "2026-11-23", "2026-11-22", "5.02,9.01", "0001045810-26-000090"),
+            ("144", "2026-11-19", "", "", "0001921094-26-001223"),
+            ("8-K", "2026-11-17", "2026-11-17", "2.02,9.01", "0001045810-26-000088"),
+            ("13F-HR", "2026-11-16", "2026-09-30", "", "0001045810-26-000084"),
+            ("4/A", "2026-10-13", "2026-09-09", "", "0002152188-26-000007"),
+            ("8-K/A", "2026-09-03", "2026-09-02", "8.01,7.99", "0001045810-26-000078"),
+            ("10-Q", "2026-08-26", "2026-07-26", "", "0001045810-26-000070"),
+            ("4", "2026-08-01", "2026-07-30", "", "0001197647-26-000001"),
+            ("SCHEDULE 13G/A", "2026-07-01", "", "", "0000102909-26-000001")]
+    subs = {"filings": {"recent": {"form": [r[0] for r in rows], "filingDate": [r[1] for r in rows],
+                                   "reportDate": [r[2] for r in rows], "items": [r[3] for r in rows],
+                                   "accessionNumber": [r[4] for r in rows]}}}
+    out = recent_filings(subs, 1045810, date(2026, 12, 3))
+    got = out["filings"]
+    assert [(f["form"], f["filed"]) for f in got] == [
+        ("3", "2026-12-02"), ("8-K", "2026-11-23"), ("8-K", "2026-11-17"), ("8-K", "2026-11-12"),
+        ("8-K/A", "2026-09-03"), ("10-Q", "2026-08-26"), ("SCHEDULE 13G/A", "2026-07-01")]
+    assert got[0]["description"] == "New insider (initial ownership)"
+    assert got[1]["items"] == [{"item": "5.02", "label": "Officer/director change"},
+                               {"item": "9.01", "label": "Financial statements and exhibits"}]
+    assert got[2]["items"][0] == {"item": "2.02", "label": "Results of operations"}
+    assert got[4]["items"] == [{"item": "8.01", "label": "Other events"}, {"item": "7.99", "label": "Item 7.99"}]
+    assert got[4]["description"] == "Current report (amended)" and got[5]["items"] == []
+    assert got[1]["report_date"] == "2026-11-22" and got[6]["report_date"] is None
+    assert got[1]["url"] == "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000090/0001045810-26-000090-index.htm"
+    # Form 4s (and 4/As) are counted over the last 90 days, not listed: 144s and 13Fs are left out.
+    assert (out["form4_count"], out["last_form4"]) == (2, "2026-11-23")
+    assert len(recent_filings(subs, 1045810, date(2026, 12, 3), limit=3)["filings"]) == 3
+    assert recent_filings({}, 1) == {"filings": [], "form4_count": 0, "form4_window_days": 90, "last_form4": None}
 
 
 class _FakeSec:
@@ -464,13 +504,14 @@ class _FakeSec:
 
     status_error = None
 
-    def filing_status(self, symbol, today=None):
+    def filings(self, symbol, today=None):
         from argus.providers.base import ProviderError
-        from argus.providers.sec_edgar import filing_status
+        from argus.providers.sec_edgar import filing_status, recent_filings
 
         if self.status_error:
             raise ProviderError(self.status_error)
-        return filing_status(_submissions([("10-Q", "2026-05-01", "2025-12-31")], fye="0930"), today)
+        subs = _submissions([("10-Q", "2026-05-01", "2025-12-31")], fye="0930")
+        return {"status": filing_status(subs, today), "recent": recent_filings(subs, 1, today)}
 
 
 def test_fcf_ttm_comes_from_sec_quarters_else_provider(settings):

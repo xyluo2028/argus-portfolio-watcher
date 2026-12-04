@@ -680,7 +680,8 @@ class MarketService:
 
     def get_financials(self, symbol: str, period: str = "quarterly", limit: int = 8, filing_status: bool = True) -> dict:
         """SEC's statements; with `filing_status` (one more cached EDGAR request), when the next report
-        is due and whether it's overdue, which also counts toward `stale`."""
+        is due and whether it's overdue, which also counts toward `stale`, and `recent_filings` from
+        the same request."""
         if self.sec is None:
             raise ArgusError("NOT_CONFIGURED", "SEC EDGAR provider is not configured.")
         if not self.settings.sec_user_agent:
@@ -693,11 +694,12 @@ class MarketService:
         if not filing_status:
             return {"symbol": symbol, "source": "sec", **fin}
         try:
-            status = self.sec.filing_status(symbol)
+            filings = self.sec.filings(symbol)
         except ProviderError as e:  # the statements stand without it
             log.warning("sec filing status for %s: %s", symbol, e)
-            status = None
-        return {"symbol": symbol, "source": "sec", **with_filing_status(fin, status)}
+            filings = None
+        return {"symbol": symbol, "source": "sec", **with_filing_status(fin, filings and filings["status"]),
+                "recent_filings": filings and filings["recent"]}
 
     # -- symbols --------------------------------------------------------------
     def search(self, query: str, limit: int = 10, prefer: set[str] | frozenset[str] = frozenset()) -> list[dict]:
