@@ -318,6 +318,9 @@ texas pacific atlantic royal home realty energy bank capital financial digital a
 eastern western central public service services consolidated universal standard great select science scientific
 health healthcare medical life world air city summit park main super""".split())
 
+# Trailing words a headline usually drops ("T-Mobile US" -> "T-Mobile").
+TRAILING_WORD = re.compile(r"\s+(?:US|USA|(?i:group|holdings?|co))\.?$")
+
 
 def short_names(name: str | None) -> list[str]:
     """The ways a headline names a company: the name without "Inc."/"Corp."/"Holdings"... and a
@@ -327,8 +330,13 @@ def short_names(name: str | None) -> list[str]:
     if len(core) < 3:
         return []
     out = [core]
+    # "T-Mobile US" -> also "T-Mobile": a trailing country or structure word, kept only when what is
+    # left still stands for the company (3+ letters, not a generic word like "Bank" or "Energy").
+    bare = TRAILING_WORD.sub("", core).strip(" ,.&")
+    if bare != core and sum(c.isalpha() for c in bare) >= 3 and bare.lower() not in GENERIC_FIRST:
+        out.append(bare)
     first = core.split()[0].strip(",.")
-    if first != core and len(first) >= 4 and first.isalpha() and first.lower() not in GENERIC_FIRST:
+    if first not in out and len(first) >= 4 and first.isalpha() and first.lower() not in GENERIC_FIRST:
         out.append(first)
     return out
 
