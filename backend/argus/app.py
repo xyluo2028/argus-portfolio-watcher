@@ -21,7 +21,8 @@ from argus.db import make_engine, session_scope, upsert
 from argus.errors import ArgusError
 from argus import indicators as indicators_mod
 from argus.importers import investing
-from argus.market_calendar import NY, market_status, session_date, sessions_between, trade_session
+from argus.market_calendar import (NY, market_status, session_before, session_date, sessions_between,
+                                   trade_session)
 from argus.models import (AuditLog, CompanyProfile, ValuationModel, DividendHistory, FundProfile, Instrument, PeerList, SecurityMap,
                           Target)
 from argus.providers.base import Bar, ProviderError, Quote, short_reason
@@ -107,6 +108,8 @@ def _transient(err: str | None) -> bool:
 ANNOUNCED_REACH_DAYS = 183  # a declared ex-date this far past a window can still replace an estimate in it
 EVENTS_DAYS_AHEAD = 14  # the Dashboard's Coming up window; the brief's upcoming dividends use the same
 BRIEF_EARNINGS_DAYS_AHEAD = 7
+BRIEF_HEADLINE_SYMBOLS = 12  # holdings the brief fetches headlines for, biggest absolute movers first
+BRIEF_HEADLINES_EACH = 2
 NOTES_DUE_DAYS_AHEAD = 7  # the brief and the Dashboard list notes whose review falls within a week
 
 
@@ -1245,7 +1248,6 @@ class Argus:
         last_session = date.fromisoformat(status["last_session"])
         today = datetime.now(NY).date()
         earnings_end = (today + timedelta(days=BRIEF_EARNINGS_DAYS_AHEAD)).isoformat()
-        movers = [*by_pct[:3], *by_pct[-3:]] if len(by_pct) > 6 else by_pct
         out = {
             "portfolio": summ["portfolio"]["name"],
             "market": {k: status[k] for k in ("session", "is_trading_day", "last_session", "next_open")},
@@ -1268,14 +1270,31 @@ class Argus:
             **self._brief_watchlists(mine, live_quotes),
         }
         if news:
-            out["headlines"] = {}
-            for p in movers:  # headlines only for the biggest movers, to keep the brief short
-                # Only items naming the company; those naming it in the headline first (a summary-only
-                # mention is often a market roundup listing it among others).
-                about, recent = self._news_about(p["symbol"]), self.events.news(p["symbol"], days=2, limit=25)
-                if items := ([n for n in recent if about(n["headline"])]
-                             + [n for n in recent if not about(n["headline"]) and about(n.get("summary"))])[:3]:
-                    out["headlines"][p["symbol"]] = items
+            out["headlines"] = self._brief_headlines(positions, last_session)
+        return out
+
+    def _brief_headlines(self, positions: list[dict], last_session: date) -> dict[str, list[dict]]:
+        """Up to BRIEF_HEADLINES_EACH headlines about each holding (the biggest absolute movers first, up to
+        BRIEF_HEADLINE_SYMBOLS), from the close before the last completed session until now: on a weekend
+        or holiday that still holds the last session's news and what came after its close, which a window
+        counted back from now loses. Research's fetch (same window and session) shares the cache."""
+        ranked = sorted(positions, key=lambda p: (p.get("change_pct") is None, -abs(p.get("change_pct") or 0)))
+        syms = list(dict.fromkeys(p["symbol"] for p in ranked))[:BRIEF_HEADLINE_SYMBOLS]
+        prev = session_before(last_session)
+        since = datetime(prev.year, prev.month, prev.day, 16, tzinfo=NY)
+        with ThreadPoolExecutor(max_workers=4) as pool:  # network calls only; the token bucket paces them
+            fetched = dict(zip(syms, pool.map(lambda s: self.events.news(s, days=7, limit=250, session=last_session),
+                                              syms)))
+        out = {}
+        for sym in syms:
+            # Only items naming the company; those naming it in the headline first (a summary-only mention
+            # is often a market roundup listing it among others).
+            about = self._news_about(sym)
+            recent = [n for n in fetched[sym] if datetime.fromisoformat(n["ts"]) >= since]
+            if items := ([n for n in recent if about(n["headline"])]
+                         + [n for n in recent if not about(n["headline"]) and about(n.get("summary"))]
+                         )[:BRIEF_HEADLINES_EACH]:
+                out[sym] = items
         return out
 
     def notes_due(self, ref: str, held: set[str] | None = None) -> list[dict]:
