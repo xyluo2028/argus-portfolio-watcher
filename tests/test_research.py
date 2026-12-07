@@ -88,6 +88,24 @@ def test_tone():
     assert r.tone("Company to present at conference")["label"] == "neutral"
 
 
+def test_tone_analyst_actions():  # B-226
+    wf = "Wells Fargo Cuts T-Mobile Stock to Underweight, Calling Starlink a “Negative Catalyst”"
+    # The summary's upbeat words don't outvote the action in the headline.
+    t = r.tone(f"{wf}. Subscriber growth stays strong and record gains continue.", headline=wf)
+    assert t["label"] == "negative" and t["score"] == -1.0 and t["analyst_action"] == "down"
+    assert r.tone(wf)["label"] == "negative"
+    assert r.tone("Morgan Stanley Upgrades X to Overweight")["label"] == "positive"
+    assert r.tone("Sell T-Mobile Stock, Says Wells Fargo. Yes, It's SpaceX's Starlink.")["label"] == "negative"
+    assert r.tone("Wells Fargo Downgrades T-Mobile US to Underweight, Lowers Price Target to $156")["label"] == "negative"
+    assert r.tone("Analyst raises Apple to buy on services strength")["label"] == "positive"
+    assert r.tone("Starlink is a threat; negative read for carriers")["label"] == "negative"
+    assert r.tone("Firm reiterates sell rating")["label"] == "negative"
+    assert r.tone("Firm starts coverage with buy rating, sees overweight upside")["label"] == "positive"
+    assert r.tone("Stock slips as shares slip further")["label"] == "negative"
+    # A roundup naming both an upgrade and a downgrade isn't one action.
+    assert "analyst_action" not in r.tone("Micron upgraded, Instacart downgraded: Wall Street's top analyst calls")
+
+
 def test_growth_profile_history_and_forward():
     quarterly = [{"period_end": f"{y}-{m:02d}-28", "revenue": rev, "net_income": ni, "gross_margin_pct": 60.0}
                  for (y, m), rev, ni in zip([(2025, 3), (2025, 6), (2025, 9), (2025, 12), (2026, 3), (2026, 6)],
