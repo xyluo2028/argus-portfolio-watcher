@@ -228,6 +228,21 @@ def test_about_matcher_names_the_company_not_others():
     assert r.about_matcher("BRK-B", [None])("Berkshire (BRK.B) buys more")
 
 
+def test_short_names_drop_trailing_country_word():
+    # B-224: headlines say "T-Mobile", not "T-Mobile US".
+    assert r.short_names("T-Mobile US, Inc.") == ["T-Mobile US", "T-Mobile"]
+    assert r.short_names("Cheniere Energy, Inc.") == ["Cheniere Energy", "Cheniere"]
+    # Not when what's left is too short or a generic word.
+    assert r.short_names("Bank USA") == ["Bank USA"]
+    assert r.short_names("Energy US Inc") == ["Energy US"]
+    assert r.short_names("AB US Inc") == ["AB US"]
+    tmus = r.about_matcher("TMUS", ["T-Mobile US, Inc."])
+    assert tmus("Wells Fargo Cuts T-Mobile Stock to Underweight") and tmus("Sell T-Mobile Stock, Says Wells Fargo")
+    assert not tmus("Verizon adds subscribers")
+    lng = r.about_matcher("LNG", ["Cheniere Energy, Inc."])
+    assert lng("Cheniere beats estimates") and not lng("Energy stocks rally")
+
+
 class _News:
     def __init__(self, items):
         self.items = items
