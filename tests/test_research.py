@@ -298,3 +298,82 @@ def test_brief_headlines_are_about_the_holding(make_argus):
     got = a.daily_brief("p")["headlines"]["BCRX"]
     # Headline mentions first, then the summary-only one; the Pfizer and Moderna stories are left out.
     assert [n["headline"] for n in got] == ["BioCryst beats estimates", "Biotech roundup"]
+
+
+# -- B-225: the brief's headlines cover every holding and the last session on a weekend ------------
+
+class _NewsBySymbol:
+    def __init__(self, items):
+        self.items, self.calls = items, []
+
+    def company_news(self, symbol, start, end):
+        self.calls.append(symbol)
+        return self.items.get(symbol, [])
+
+    def earnings_calendar(self, symbol, start, end):
+        return []
+
+
+def _brief_portfolio(make_argus, quotes, names, news):
+    from datetime import UTC, datetime, timedelta
+    from argus.services.portfolio import TxnInput
+    from tests.test_p2 import FakeQuotes
+
+    a = make_argus([FakeQuotes("fake", quotes | {"SPY": (500, 495)})])
+    a.market.directory = _Directory(names)
+    a.events.finnhub = _NewsBySymbol(news)
+    a.portfolios.create_portfolio("p")
+    a.portfolios.add_transactions("p", [TxnInput("BUY", s, datetime.now(UTC) - timedelta(days=30), 10, 9)
+                                        for s in quotes])
+    return a
+
+
+def test_brief_headlines_cover_every_holding(make_argus):
+    # Seven holdings: the middle mover (the 4th by change) used to get none.
+    moves = {"AAA": (13, 10), "BBB": (12, 10), "CCC": (11, 10), "DDD": (10.1, 10), "EEE": (9, 10),
+             "FFF": (8, 10), "GGG": (7, 10)}
+    names = {s: f"{s.title()}corp Inc." for s in moves}
+    news = {s: [_item(i, f"{s.title()}corp story {i}") for i in range(3)] for s in moves}
+    a = _brief_portfolio(make_argus, moves, names, news)
+    got = a.daily_brief("p")["headlines"]
+    assert set(got) == set(moves)
+    assert [n["headline"] for n in got["DDD"]] == ["Dddcorp story 0", "Dddcorp story 1"]  # two each, newest first
+
+
+def test_brief_headlines_cap_by_biggest_absolute_move(make_argus):
+    from argus import app as app_mod
+    moves = {f"S{i:02d}": (10 + (i if i % 2 else -i) / 10, 10) for i in range(1, 16)}  # 15 holdings
+    names = {s: f"{s}corp Inc." for s in moves}
+    a = _brief_portfolio(make_argus, moves, names, {s: [_item(0, f"{s}corp news")] for s in moves})
+    got = a.daily_brief("p")["headlines"]
+    assert len(got) == app_mod.BRIEF_HEADLINE_SYMBOLS
+    assert set(got) == {f"S{i:02d}" for i in range(4, 16)}  # the three smallest moves are left out
+
+
+def test_brief_headlines_on_a_weekend_keep_fridays_session(make_argus, monkeypatch):
+    """A Sunday-evening brief: Friday's session news for a holding that barely moved, and what came after
+    Friday's close, are in; a crowd of weekend items doesn't push them out; Thursday's are too old."""
+    from datetime import UTC, datetime
+    from argus import app as app_mod
+
+    sunday = datetime(2026, 12, 7, 2, 13, tzinfo=UTC)  # Sunday 21:13 New York
+    real = app_mod.market_status
+    monkeypatch.setattr(app_mod, "market_status", lambda now=None: real(now or sunday))
+
+    def at(y, mo, d, h, mi, headline):
+        return {"datetime": int(datetime(y, mo, d, h, mi, tzinfo=UTC).timestamp()), "headline": headline,
+                "summary": "", "source": "Wire", "url": headline}
+    roundups = [at(2026, 12, 6, 12, i, f"Weekend market roundup {i}") for i in range(40)]
+    news = {
+        "INTU": roundups + [at(2026, 12, 4, 19, 12, "Intuit Cuts Revenue Outlook"),
+                            at(2026, 12, 3, 15, 0, "Intuit old news from Thursday")],
+        "LNG": roundups + [at(2026, 12, 4, 22, 59, "Cheniere Energy to join the S&P 500")],
+        "META": [at(2026, 12, 6, 14, 0, "Meta launches a new model")],
+    }
+    names = {"INTU": "Intuit Inc.", "LNG": "Cheniere Energy, Inc.", "META": "Meta Platforms, Inc."}
+    a = _brief_portfolio(make_argus, {"META": (11, 10), "LNG": (10.05, 10), "INTU": (9.98, 10)}, names, news)
+    got = a.daily_brief("p")["headlines"]
+    assert [n["headline"] for n in got["INTU"]] == ["Intuit Cuts Revenue Outlook"]
+    assert [n["headline"] for n in got["LNG"]] == ["Cheniere Energy to join the S&P 500"]
+    assert [n["headline"] for n in got["META"]] == ["Meta launches a new model"]
+    assert len(a.events.finnhub.calls) <= 6  # one fetch each, plus the session's days when the answer stops short
