@@ -1706,7 +1706,8 @@ class Argus:
         current = {"peTTM": m.get("pe_ttm"), "psTTM": m.get("ps_ttm"), "pb": m.get("pb"), "evEbitdaTTM": m.get("ev_ebitda")}
         valuation = None if fund else research_mod.valuation_bands(got["series"][0] or {}, current, today=today)
         about = self._news_about(sym, [info.get("longName"), info.get("shortName")]) if got["news"][0] else None
-        news = [n | {"tone": research_mod.tone(f"{n.get('headline') or ''}. {n.get('summary') or ''}"),
+        news = [n | {"tone": research_mod.tone(f"{n.get('headline') or ''}. {n.get('summary') or ''}",
+                                                 headline=n.get("headline") or ""),
                      "about": about(n.get("headline")) or about(n.get("summary"))}
                 for n in (got["news"][0] or [])]
         # Only items naming the company count toward its tone; the rest stay listed, marked as not about it.

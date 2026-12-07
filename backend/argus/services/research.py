@@ -283,24 +283,50 @@ POSITIVE = set("""beat beats beating surge surges surged soar soars soared jump 
 gained upgrade upgrades upgraded raise raises raised record strong stronger growth outperform outperforms bullish
 boost boosts boosted expand expands expansion win wins won approval approved partnership breakthrough exceeds
 exceeded tops topped rebound rebounds rebounded profit profitable buyback dividend hike optimism optimistic
-accelerate accelerates momentum upbeat""".split())
+accelerate accelerates momentum upbeat overweight""".split())
 NEGATIVE = set("""miss misses missed plunge plunges plunged drop drops dropped fall falls fell slump slumps slumped
 downgrade downgrades downgraded cut cuts weak weaker loss losses lawsuit sue sued probe investigation recall
 bearish selloff sell-off warning warns warned layoff layoffs decline declines declined delay delays delayed fraud
 bankruptcy halt halted underperform slowdown slows slowing concern concerns risk risks tumble tumbles tumbled
-crash crashes sink sinks sank short-seller subpoena fine fined antitrust""".split())
+crash crashes sink sinks sank short-seller subpoena fine fined antitrust underweight negative threat threats
+lowers lowered slip slips slipped""".split())
+POSITIVE_PHRASES = ("buy rating", "to buy")
+NEGATIVE_PHRASES = ("sell rating", "to sell")
 WORD = re.compile(r"[a-z][a-z\-]+")
 
+# An analyst action decides a headline's tone by its direction, whatever else the headline says:
+# "Wells Fargo Cuts T-Mobile to Underweight, Calling Starlink a 'Negative Catalyst'" is bad news.
+_RATING = (r"(?:underweight|overweight|equal[- ]weight|market[- ]weight|sell|strong\s+sell|buy|strong\s+buy|hold|neutral|"
+           r"underperform|outperform|market\s+perform|sector\s+perform|peer\s+perform|in[- ]line|reduce|accumulate|"
+           r"positive|negative)\b")
+_ACTION_DOWN = re.compile(r"\b(?:downgrade[sd]?|(?:cut|cuts|lowers?|lowered|slash(?:es|ed)?)\b[^.;]{0,60}?\b(?:to\s+"
+                          + _RATING + r"|price\s+target))|^sell\b[^.;]*\bsays\b|\bsell\s+rating\b", re.I)
+_ACTION_UP = re.compile(r"\b(?:upgrade[sd]?|(?:raise[sd]?|lifts?|boost(?:s|ed)?)\b[^.;]{0,60}?\b(?:to\s+"
+                        + _RATING + r"|price\s+target))|^buy\b[^.;]*\bsays\b|\bbuy\s+rating\b", re.I)
 
-def tone(text: str) -> dict:
+
+def analyst_action(headline: str | None) -> str | None:
+    """"down" for a downgrade, a cut to a rating or a sell call; "up" for the reverse; None when the
+    headline isn't an analyst action or names both (a roundup of upgrades and downgrades)."""
+    h = (headline or "").strip()
+    down, up = bool(_ACTION_DOWN.search(h)), bool(_ACTION_UP.search(h))
+    return "down" if down and not up else "up" if up and not down else None
+
+
+def tone(text: str, headline: str | None = None) -> dict:
     """Count of finance words that usually read positive or negative. Crude by design: a hint for
-    scanning headlines, not a judgment."""
-    words = WORD.findall((text or "").lower())
-    pos = sum(1 for w in words if w in POSITIVE)
-    neg = sum(1 for w in words if w in NEGATIVE)
+    scanning headlines, not a judgment. An analyst action in the headline (`headline`, else `text`)
+    sets the label from its direction."""
+    low = (text or "").lower()
+    words = WORD.findall(low)
+    pos = sum(1 for w in words if w in POSITIVE) + sum(low.count(p) for p in POSITIVE_PHRASES)
+    neg = sum(1 for w in words if w in NEGATIVE) + sum(low.count(p) for p in NEGATIVE_PHRASES)
     score = 0.0 if pos + neg == 0 else (pos - neg) / (pos + neg)
+    action = analyst_action(text if headline is None else headline)
+    if action:
+        score = 1.0 if action == "up" else -1.0
     label = "positive" if score > 0.2 else "negative" if score < -0.2 else "neutral"
-    return {"score": score, "label": label, "positive": pos, "negative": neg}
+    return {"score": score, "label": label, "positive": pos, "negative": neg} | ({"analyst_action": action} if action else {})
 
 
 # -- is a headline about the company? ----------------------------------------------------------
