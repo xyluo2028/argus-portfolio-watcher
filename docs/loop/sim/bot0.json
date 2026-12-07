@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-12-04T02:48:16.857267+00:00",
+ "created_at": "2026-12-07T02:37:16.822027+00:00",
  "tables": {
   "portfolio": [
    {
@@ -525,6 +525,14 @@
     "ts": "2026-12-02T02:13:06.580280+00:00",
     "value": 739.05,
     "message": "SPY: price 739.05 \u2265 733.00"
+   },
+   {
+    "id": 3,
+    "alert_id": 8,
+    "session_date": "2026-12-04",
+    "ts": "2026-12-07T02:13:08.194140+00:00",
+    "value": 138.81,
+    "message": "NVDA: price 138.81 \u2264 145.00"
    }
   ],
   "note": [
@@ -827,6 +835,54 @@
     "created_by": "api",
     "created_at": "2026-12-04T02:17:19.699549+00:00",
     "updated_at": "2026-12-04T02:17:19.699552+00:00"
+   },
+   {
+    "id": 26,
+    "account_id": 1,
+    "symbol": "SPY",
+    "kind": "note",
+    "text": "No trade, 12-04 round. SPY closed 728.08 (-1.50%; range 725.67-736.20) on payrolls -6K vs +92K expected; Nasdaq 100 -2.59%, XLK -3.76%, VIX 21.67 (+17%). Close is 0.9% below the 200-day (734.65, from Argus 1y history) and 3.4% below the 50-day (753.89). My trim rule (alert 14, close <= 725 = 200d -1.3%) did not fire; the low 725.67 missed it by 0.67. Not pre-empting it: the week is binary (FOMC 12-09 with a 4.25% consensus vs 4.00%, CPI 12-10, possible shutdown 12-11) and SPY is the benchmark I'm measured against. Rule unchanged: a close <= 725 trims SPY back to ~30%; below 700 back to ~24%.",
+    "review_on": "2026-12-11",
+    "archived": false,
+    "created_by": "api",
+    "created_at": "2026-12-07T02:17:43.376083+00:00",
+    "updated_at": "2026-12-07T02:17:43.376091+00:00"
+   },
+   {
+    "id": 27,
+    "account_id": 1,
+    "symbol": "LNG",
+    "kind": "note",
+    "text": "Hold, 12-04 round. LNG 324.61 (+0.34%) while the S&P fell 1.5%; 1.7% under its 52w high close 330.32. After the close S&P announced LNG joins the S&P 500 in the quarterly rebalance (Research news 12-04 22:59 UTC onward). Not adding: the sim would fill me at the pre-announcement 12-04 mid (look-ahead), and LNG is 11% of the account already. Index demand should support it into the effective date; consider trimming into strength if it runs >10% above the 50-day (293.43) on the event. Exit unchanged: close < 261 (alert 3).",
+    "review_on": "2026-12-18",
+    "archived": false,
+    "created_by": "api",
+    "created_at": "2026-12-07T02:17:43.410730+00:00",
+    "updated_at": "2026-12-07T02:17:43.410734+00:00"
+   },
+   {
+    "id": 28,
+    "account_id": 1,
+    "symbol": "META",
+    "kind": "note",
+    "text": "Hold, 12-04 round. META 625.70 (-0.29%), right at its 200-day (627.15), above the 560 exit (alert 2). New: the EU Commission charged Meta under the Digital Services Act over scam ads (Research news 12-06), potential fine up to 6% of global revenue if confirmed; a process measured in months, not a thesis break. Declared dividend 0.525, ex 12-14. Analyst trend 0m 11 strong buy / 45 buy / 5 hold / 1 sell; FY EPS consensus 29.01 (31.17 60 days ago: capex-driven cut already in the price). Exit unchanged.",
+    "review_on": "2026-12-14",
+    "archived": false,
+    "created_by": "api",
+    "created_at": "2026-12-07T02:17:43.441058+00:00",
+    "updated_at": "2026-12-07T02:17:43.441061+00:00"
+   },
+   {
+    "id": 29,
+    "account_id": 1,
+    "symbol": "TMUS",
+    "kind": "note",
+    "text": "Hold, 12-04 round. TMUS 168.17 (-0.33%) after Wells Fargo's cut to Underweight (Starlink competition) on 12-04; Argus analyst trend now shows 1 sell (0m) vs 0 a month ago. FY EPS consensus 11.22 (10.95 90 days ago), +1y 14.07, still rising. Exit unchanged: close < 150 (alert 5) or revenue growth < 5% in late January.",
+    "review_on": "2026-12-15",
+    "archived": false,
+    "created_by": "api",
+    "created_at": "2026-12-07T02:17:43.473933+00:00",
+    "updated_at": "2026-12-07T02:17:43.473937+00:00"
    }
   ],
   "peer_list": [],

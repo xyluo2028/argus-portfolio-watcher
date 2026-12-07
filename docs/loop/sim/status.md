@@ -2,15 +2,15 @@
 
 Play money, started with $10,000.00. Orders fill at the middle of the last US session's range, (high + low) / 2; positions are valued at its close. No trades on days without a new session. Rewritten by `scripts/sim.py report` at the end of every round; the history is in `equity.csv`.
 
-**As of the 2026-12-03 close**
+**As of the 2026-12-04 close**
 
 | | |
 |---|---|
-| Account value | **$9,563.36** (-4.37% since the start) |
-| SPY over the same sessions | -2.01% |
-| Change since the previous session | −$112.07 |
+| Account value | **$9,525.68** (-4.74% since the start) |
+| SPY over the same sessions | -3.49% |
+| Change since the previous session | −$37.68 |
 | Cash | $3.78 |
-| Invested (market value) | $9,552.37 |
+| Invested (market value) | $9,514.68 |
 | Realized P&L | −$282.94 |
 | Dividends accrued, not yet recorded | $7.22 |
 | Trades so far | 16 |
@@ -19,26 +19,24 @@ Play money, started with $10,000.00. Orders fill at the middle of the last US se
 
 | Symbol | Shares | Avg cost | Close | Value | Weight | Unrealized |
 |---|---:|---:|---:|---:|---:|---:|
-| SPY | 5.5525 | 743.96 | 739.18 | $4,104.30 | 42.9% | −$26.54 (-0.64%) |
-| ADBE | 4.9821 | 240.86 | 217.81 | $1,085.15 | 11.3% | −$114.84 (-9.57%) |
-| LNG | 3.234 | 309.21 | 323.51 | $1,046.23 | 10.9% | +$46.25 (+4.62%) |
-| META | 1.5764 | 634.35 | 627.51 | $989.21 | 10.3% | −$10.78 (-1.08%) |
-| TMUS | 5.2579 | 171.17 | 168.72 | $887.11 | 9.3% | −$12.88 (-1.43%) |
-| INTU | 2.8563 | 280.07 | 272.51 | $778.37 | 8.1% | −$21.60 (-2.70%) |
-| XLV | 3.627 | 188.18 | 182.52 | $662.00 | 6.9% | −$20.51 (-3.01%) |
+| SPY | 5.5525 | 743.96 | 728.08 | $4,042.66 | 42.4% | −$88.17 (-2.13%) |
+| ADBE | 4.9821 | 240.86 | 218.60 | $1,089.09 | 11.4% | −$110.90 (-9.24%) |
+| LNG | 3.234 | 309.21 | 324.61 | $1,049.79 | 11.0% | +$49.80 (+4.98%) |
+| META | 1.5764 | 634.35 | 625.70 | $986.35 | 10.4% | −$13.64 (-1.36%) |
+| TMUS | 5.2579 | 171.17 | 168.17 | $884.22 | 9.3% | −$15.77 (-1.75%) |
+| INTU | 2.8563 | 280.07 | 276.65 | $790.20 | 8.3% | −$9.78 (-1.22%) |
+| XLV | 3.627 | 188.18 | 185.38 | $672.37 | 7.1% | −$10.14 (-1.49%) |
 | Cash | | | | $3.78 | 0.0% | |
 
-## Trades for the 2026-12-03 session
+## Trades for the 2026-12-04 session
 
-| Side | Symbol | Shares | Mid price | Amount | Why |
-|---|---|---:|---:|---:|---|
-| SELL | NVDA | 4.2627 | 149.22 | $636.06 | Sell all 12-03: governance story escalated (Huang smuggling admission at Senate, boardroom shake-up headlines), FQ3 10-Q still unfiled on the eve of its 12-04 deadline 17 days after earnings. See note 24. Proceeds to SPY. |
-| BUY | SPY | 0.8685 | 736.86 | $639.96 | Park NVDA proceeds in the benchmark core ahead of payrolls/FOMC/CPI; SPY above 200d. See SPY thesis note 25. |
+None.
 
 ## Last 30 sessions
 
 | Session | Account value | Return | SPY | Cash |
 |---|---:|---:|---:|---:|
+| 2026-12-04 | $9,525.68 | -4.74% | -3.49% | $3.78 |
 | 2026-12-03 | $9,563.36 | -4.37% | -2.01% | $3.78 |
 | 2026-12-02 | $9,675.43 | -3.25% | -2.06% | $7.68 |
 | 2026-12-01 | $9,645.16 | -3.55% | -2.03% | $7.68 |

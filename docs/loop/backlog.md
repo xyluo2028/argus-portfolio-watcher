@@ -449,7 +449,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-059 News tone counts articles about other companies (RMBS 6 positive, none about Rambus)
 - kind: bug · severity: medium
-- reported by: multibagger r003, multibagger r006, income r008, income r009, multibagger r014, trader r019, trader r023, trader r030, trader r031
+- reported by: multibagger r003, multibagger r006, income r008, income r009, multibagger r014, trader r019, trader r023, trader r030, trader r031, trader r032
 - evidence: rounds/003/investor-multibagger.md #5
 - r004: still present; RMBS −7.6% day has no sector context (multibagger r004 #7)
 - r006: RMBS earnings night scored 10 positive / 0 negative; "…as Shares Slip" scored positive, "Rambus falls…" neutral; five "positive" articles about other companies (multibagger r006 #6)
@@ -463,6 +463,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r025: NVDA's three brief headlines are about the Dow, Vertex and CleanSpark; ~5 of the top 15 Research news items are about Nvidia (trader r025 #5)
 - r030: only ~4 of the brief's 18 holding headlines are about the holding (NVDA gets Asana/Snowflake stories, ADBE Descartes/DocuSign) (rounds/030/trader.md #4)
 - r031: the brief's three NVDA headlines are a dividend-stock list, on-chain trading and an Argan story, while Research has the relevant ones (Huang testimony, smuggling, retention grants) (rounds/031/trader.md)
+- r032: the r031 fix works for NVDA; a gap in the short-name matcher (T-Mobile US) is split out as B-224
 - acceptance: a news item counts toward a holding's news tone and appears among its brief headlines only when it is about that company: its headline or summary names the company (ticker, legal name, or a short-name alias such as "Nvidia"/"Rambus"/"Adobe"), or the provider tags it to that symbol alone; other items stay in Research news but are excluded from tone and the brief; tone counts state how many items were considered; tests: an article mentioning only another company is excluded, a headline naming the company is kept, short-name matching handles "Inc."/"Corp" suffixes
 - status: done (r031, f148d02)
 
@@ -1534,7 +1535,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-212 Screener and breadth unavailable ~12 minutes after a restart; the banner says to press Build while a build runs
 - kind: perf · severity: medium
-- reported by: trader r027, trader r028, trader r030, trader r031
+- reported by: trader r027, trader r028, trader r030, trader r031, trader r032
 - evidence: `/api/screener` polled every minute 02:13–02:24 UTC; market-context breadth error says "Screener page → Build" while the startup build is already running; the trader's SPY decision flipped once breadth loaded (rounds/027/trader.md #4)
 - r028: `built: false, building: true, progress: "share bases"` 02:14–02:24, `built: true` at 02:26; the Markets banner said "needs the screener's universe (Screener page → Build)" the whole time; fear & greed read 16 "Partial" (rounds/028/trader.md #2)
 - acceptance: while the screener universe is building, `/api/market-context`'s breadth error (and the Markets/Screener banners) say it is building, with the current stage and minutes elapsed, and do not tell the user to press Build; "press Build" appears only when no build is running and no universe exists; tests: building state → building message with stage; idle unbuilt → Build hint. Where feasible, shorten the startup build (e.g. reuse cached share bases) without changing results
@@ -1542,6 +1543,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r029: the fix works (amber notice with stage and accurate age); the build still took 12.2 minutes on a cold cache (trader r029 #4)
 - r030: screener and breadth unavailable 11.4 minutes after the restart (02:13–02:24 UTC); banner accurate (trader r030 #6)
 - r031: screener and breadth unavailable 13.0 minutes after the restart; fear & greed 31.5 → 41.4 when breadth arrived (rounds/031/trader.md #7)
+- r032: 11.0-minute build (02:12–02:23 UTC); fear & greed 26.5 (5 of 7) → 38.9 (7 of 7) when breadth arrived (rounds/032/trader.md #6)
 - status: done (r028, 35b4572)
 
 ### B-213 A half-day sim trade is stamped 21:00 UTC (4 pm ET), after the 1 pm early close
@@ -1608,13 +1610,47 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - kind: bug · severity: low
 - reported by: trader r031
 - evidence: META's and TMUS's declared dividends show "est." dates and META has no pay date (rounds/031/trader.md #6)
-- status: open
+- r032: trader reports both now marked announced with the right dates (META ex 12-14, TMUS 02-25); the data caught up, no code change (rounds/032/trader.md)
+- status: done (r032, confirmed by trader; no change needed)
 
 ### B-223 `sim.py --dry-run` can't preview a sell-then-buy with the proceeds
 - kind: feature · severity: low
 - reported by: trader r031
 - evidence: a switch from one position to another can't be previewed in one dry run (rounds/031/trader.md #8)
 - note: needs a `scripts/sim.py` change, which the loop may not make; for a human
+- status: open
+
+### B-224 Headlines that say "T-Mobile" are tagged "other" because the short name is "T-Mobile US"
+- kind: bug · severity: medium
+- reported by: trader r032
+- evidence: `/api/research/TMUS` news_tone considered 6 of 25; "Wells Fargo Cuts T-Mobile Stock to Underweight…", "Sell T-Mobile Stock, Says Wells Fargo" marked `about: false`; `short_names("T-Mobile US, Inc.")` → `['T-Mobile US']` only; the brief has no TMUS headlines on the day of the downgrade (rounds/032/trader.md #1)
+- acceptance: `short_names` also yields the name without a trailing country/structure word ("US", "USA", "Group", "Holdings", "Holding", "Co"), so "T-Mobile US, Inc." → includes "T-Mobile"; the stripped form is only used when it stays distinctive (at least 3 letters, not a generic word); headlines naming "T-Mobile" count for TMUS in tone and the brief; existing matches (NVDA, LNG/Cheniere, ADBE, short tickers) unchanged; tests for TMUS and for a name where stripping must not happen; live check: TMUS considered count rises well above 6 of 25
+- status: done (r032, 48e52a5)
+
+### B-225 The brief's headlines skip middle holdings and, on a weekend, the last session's news
+- kind: bug · severity: medium
+- reported by: trader r032 (related to B-110)
+- evidence: brief run Sunday 21:13 ET has headlines for SPY, META, ADBE only: `movers = by_pct[:3] + by_pct[-3:]` drops the 4th of 7 holdings (LNG, whose S&P 500 inclusion was the weekend's news), and `events.news(days=2)` counts back from now, so Friday's INTU items were already gone; SPY's slot filled with weekend roundups (rounds/032/trader.md #2)
+- acceptance: every holding (up to a cap of ~12, biggest movers first) gets up to 2 headlines that are about it; the news window starts at the last completed session's open (or earlier), not "now − 2 days", so on a weekend or holiday the last session's and since-close news are included; a Sunday-evening brief with a Friday-session item for a non-mover holding includes it; tests: 7 holdings → all 7 get headlines when news exists; weekend timing keeps Friday items; live check on bot0-sim includes LNG and INTU
+- status: done (r032, f9024d1)
+
+### B-226 A broker downgrade to Underweight scores as positive news
+- kind: bug · severity: low
+- reported by: trader r032 (same family as B-059's r006 "…as Shares Slip scored positive")
+- evidence: "Wells Fargo Cuts T-Mobile Stock to Underweight, Calling Starlink a 'Negative Catalyst'" → tone score 0.33, positive; "underweight", "negative", "threat" aren't in the negative list (rounds/032/trader.md #4)
+- acceptance: rating and risk words are in the tone lists: negative "underweight", "sell rating"/"to sell", "negative", "threat", "lowers", "cuts … to"; positive "overweight", "buy rating", "raises … to"; an analyst action headline (upgrade/downgrade, raised/cut to a rating) is scored from the action's direction; tests: the Wells Fargo headline scores negative, "Upgrades … to Overweight" positive, existing tone tests still pass
+- status: done (r032, 0a3a970)
+
+### B-227 A fired alert on a watchlist symbol shows on the Dashboard but not in the brief
+- kind: bug · severity: low
+- reported by: trader r032
+- evidence: alert 8 (NVDA ≤ 145) fired 12-04 and shows under Dashboard "Alerts this session"; the brief's `alerts_fired` is `[]` because it keeps only held symbols, though NVDA is on the `candidates` watchlist (rounds/032/trader.md #3)
+- status: open
+
+### B-228 Stock page alert rows cut off the "last fired" text at the card edge
+- kind: ux · severity: low
+- reported by: trader r032
+- evidence: /t/NVDA at 1400 px, Alerts card: rows with a long note end in "last fire", the rest clipped (rounds/032/trader.md #5)
 - status: open
 
 ## Done
