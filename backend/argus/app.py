@@ -1266,14 +1266,24 @@ class Argus:
             "earnings_days_ahead": BRIEF_EARNINGS_DAYS_AHEAD,
             "dividends_upcoming": [e for e in events["upcoming"] if e["kind"] != "earnings"],
             "dividends_days_ahead": EVENTS_DAYS_AHEAD,
-            "alerts_fired": [a for a in self.alerts.fired(since=min(last_session, today))
-                             if mine is None or a["symbol"] in mine],
+            "alerts_fired": self._brief_alerts(min(last_session, today), mine),
             "theses_due": self.notes_due(ref, mine),
             **self._brief_watchlists(mine, live_quotes),
         }
         if news:
             out["headlines"] = self._brief_headlines(positions, last_session)
         return out
+
+    def _brief_alerts(self, since: date, held: set[str] | None) -> list[dict]:
+        """Every alert of yours that fired since `since` (the Dashboard's "Alerts this session"), not only
+        those on the portfolio's holdings: a watchlist alert, or one on a position sold in the session
+        (often the alert that caused the sale), stays listed (B-227). Each is marked `held` (in this
+        portfolio; in any of yours for "all") with the watchlists naming it; held ones first, newest first."""
+        held = held if held is not None else set(self.held_positions())
+        watched = self.watchlists.memberships()
+        rows = [a | {"held": a["symbol"] in held, "lists": watched.get(a["symbol"], [])}
+                for a in self.alerts.fired(since=since)]
+        return sorted(rows, key=lambda a: not a["held"])
 
     def _brief_headlines(self, positions: list[dict], last_session: date) -> dict[str, list[dict]]:
         """Up to BRIEF_HEADLINES_EACH headlines about each holding (the biggest absolute movers first, up to
