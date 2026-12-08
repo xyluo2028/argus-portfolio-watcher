@@ -483,7 +483,7 @@ class PortfolioService:
         with session_scope(self.engine) as s:
             instruments = {i.symbol: i for i in s.scalars(select(Instrument).where(Instrument.symbol.in_(state)))}
 
-        rows = []
+        rows, closed = [], []
         tot = {"market_value": 0.0, "cost_basis": 0.0, "day_pnl": 0.0, "realized_pnl": 0.0, "dividends": 0.0}
         ext_pnl, ext_mv, ext_sessions, after_mv, sold_mv = 0.0, 0.0, set(), 0.0, 0.0
         day_base_all, fill_base_all, pre_fill_all = 0.0, 0.0, 0.0
@@ -502,8 +502,17 @@ class PortfolioService:
                     day_base_all += day_base
                     fill_base_all += fill_base
                     pre_fill_all += pre_fill
-                    sold_mv += sum(l.qty for l in _sold_after(pos, quote_day)) * q.price
-                    sold_mv += sum(l.qty * fill for l, fill in _sold_in(pos, quote_day))
+                    exits = [(l.qty, q.price) for l in _sold_after(pos, quote_day)]
+                    exits += [(l.qty, fill) for l, fill in _sold_in(pos, quote_day)]
+                    sold_mv += sum(n * px for n, px in exits)
+                    # Listed beside the held rows so they add up to the total's Day P&L (B-221): its
+                    # exit price is the fills (net of fees), or the close for shares sold after it.
+                    exits = [(n, px) for n, px in exits if n > EPS]
+                    if exits:
+                        n_out = sum(n for n, _ in exits)
+                        closed.append({"symbol": sym, "qty": round(n_out, 8),
+                                       "price": sum(n * px for n, px in exits) / n_out,
+                                       "prev_close": q.prev_close, "day_pnl": day})
                 continue
             inst = instruments.get(sym)
             row = {
@@ -602,4 +611,6 @@ class PortfolioService:
             "market": market_status(now),
             "totals": totals,
             "positions": sorted(rows, key=lambda r: -(r.get("market_value") or r["cost_basis"])),
+            # Positions fully closed whose last-session P&L is in totals.day_pnl but in no row above.
+            "closed_today": sorted(closed, key=lambda r: -abs(r["day_pnl"])),
         }

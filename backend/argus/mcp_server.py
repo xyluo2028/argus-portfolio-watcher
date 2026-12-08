@@ -141,7 +141,8 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
         """Positions with qty, avg_cost, price, change_pct (the stock's own day move, as its quote),
         day_pnl, position_day_pct (day_pnl over its base: differs from change_pct when
         traded_in_session, as shares bought today count from the fill), market_value, weight_pct, unrealized P&L,
-        plus totals and market session. `top` keeps only the N largest positions (totals still
+        plus totals and market session. `closed_today` lists positions fully closed in the last session
+        (symbol, qty, exit price, prev_close, day_pnl): rows + closed_today add up to totals.day_pnl. `top` keeps only the N largest positions (totals still
         cover everything). include_lots adds each open FIFO lot (OPENING = owned before import).
         `split_warnings` lists held symbols whose split no SPLIT transaction records (date, ratio,
         the CLI command to record it); until recorded, that position and every weight are wrong."""

@@ -135,7 +135,7 @@ export function Dashboard({ portfolio, live }: Props) {
       </Suspense>
 
       <HoldingsTabs source={{ kind: "portfolio", name: portfolio }} rows={summary.positions}
-                    first={{ label: "Holdings", content: (rows, sel) => <HoldingsTable positions={rows as Position[]} sel={sel} /> }}
+                    first={{ label: "Holdings", content: (rows, sel) => <HoldingsTable positions={rows as Position[]} sel={sel} closed={summary.closed_today} /> }}
                     views={[{ label: "Heatmap", content: (rows) => <PortfolioHeatmap positions={rows as Position[]} /> }]} />
 
       <EventsCard portfolio={portfolio} />
