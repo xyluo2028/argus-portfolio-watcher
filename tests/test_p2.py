@@ -244,20 +244,54 @@ def test_notes_due_include_watchlist_symbols_marked_not_held(make_argus):
     for sym in ("AAA", "BBB", "WWW", "ZZZ"):
         a.notes.add(sym, f"{sym} thesis", kind="thesis", review_on=today)
     a.notes.add("XXX", "overdue", review_on=today - timedelta(days=3))
-    a.notes.add("WWW", "later", review_on=today + timedelta(days=30))
+    a.notes.add("ZZZ", "later", review_on=today + timedelta(days=30))
     archived = a.notes.add("WWW", "old view", review_on=today)["id"]
     a.notes.update(archived, archived=True)
 
     def rows(notes):
         return [(n["symbol"], n["text"], n["held"], n["lists"]) for n in notes]
 
-    expected = [("AAA", "AAA thesis", True, []), ("WWW", "WWW thesis", False, ["Watchlist"]),
-                ("XXX", "overdue", False, ["Ideas"])]
+    expected = [("XXX", "overdue", False, ["Ideas"]), ("AAA", "AAA thesis", True, []),
+                ("WWW", "WWW thesis", False, ["Watchlist"])]
     assert rows(a.notes_due("growth")) == expected
     assert rows(a.daily_brief("growth", news=False)["theses_due"]) == expected
     # "all": held in any portfolio counts as held
     assert [(n["symbol"], n["held"]) for n in a.notes_due("all")] == [
-        ("AAA", True), ("BBB", True), ("WWW", False), ("XXX", False)]
+        ("XXX", False), ("AAA", True), ("BBB", True), ("WWW", False)]
+
+
+def test_notes_due_keep_the_newest_note_per_symbol(make_argus):
+    # B-229: a newer note supersedes older ones (counted in `older`, not listed on their own); each row
+    # says when it's due; a note written today for next week is this_week, not overdue; archived
+    # notes are neither listed nor counted.
+    from argus.db import session_scope
+    from argus.market_calendar import NY
+    from argus.models import Note
+
+    a = make_argus([FakeQuotes("fake", {s: (100, 100) for s in ("AAA", "BBB", "CCC", "DDD", "SPY")})])
+    a.portfolios.create_portfolio("growth")
+    a.portfolios.add_transactions("growth", [TxnInput("BUY", s, NOW - timedelta(days=30), 10, 90)
+                                             for s in ("AAA", "BBB", "CCC", "DDD")])
+    today = datetime.now(NY).date()
+    old = a.notes.add("AAA", "old AAA view", kind="thesis", review_on=today - timedelta(days=4))["id"]
+    gone = a.notes.add("AAA", "archived AAA", review_on=today - timedelta(days=2))["id"]
+    a.notes.update(gone, archived=True)
+    new = a.notes.add("AAA", "new AAA view", kind="thesis", review_on=today + timedelta(days=5))["id"]
+    a.notes.add("BBB", "BBB overdue", kind="thesis", review_on=today - timedelta(days=1))
+    a.notes.add("CCC", "CCC today", review_on=today)
+    # An overdue review superseded by a newer note pushing it past the week: not listed at all.
+    a.notes.add("DDD", "DDD stale", review_on=today - timedelta(days=3))
+    a.notes.add("DDD", "DDD next month", review_on=today + timedelta(days=30))
+    # Backdate the first AAA note so creation order doesn't hinge on the clock's resolution.
+    with session_scope(a.engine) as s:
+        s.get(Note, old).created_at = datetime.now(UTC) - timedelta(days=10)
+
+    due = a.notes_due("growth")
+    assert [(n["symbol"], n["id"] if n["symbol"] == "AAA" else n["text"], n["when"], n["older"]) for n in due] == [
+        ("BBB", "BBB overdue", "overdue", 0), ("CCC", "CCC today", "today", 0), ("AAA", new, "this_week", 1)]
+    assert old not in {n["id"] for n in due} and gone not in {n["id"] for n in due}
+    assert [(n["symbol"], n["when"], n["older"]) for n in a.daily_brief("growth", news=False)["theses_due"]] == [
+        ("BBB", "overdue", 0), ("CCC", "today", 0), ("AAA", "this_week", 1)]
 
 
 def test_full_sell_switches_off_position_alerts_and_drops_notes_from_due(make_argus):
