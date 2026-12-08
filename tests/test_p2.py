@@ -224,8 +224,27 @@ def test_daily_brief_shape(make_argus):
     b = a.daily_brief("growth", news=False)
     assert b["top_gainers"][0]["symbol"] == "AAA" and b["top_losers"][0]["symbol"] == "BBB"
     assert b["benchmark"]["symbol"] == "SPY" and b["totals"]["position_count"] == 2
-    assert [x["symbol"] for x in b["alerts_fired"]] == ["BBB"]
+    assert [(x["symbol"], x["held"], x["lists"]) for x in b["alerts_fired"]] == [("BBB", True, [])]
     assert b["theses_due"][0]["symbol"] == "AAA"
+
+
+def test_brief_lists_watchlist_and_sold_today_alerts(make_argus):
+    """A fired alert on a watchlist-only name, or on a position sold in the session, stays in the
+    brief's alerts_fired (marked not held), as on the Dashboard (B-227)."""
+    a = make_argus([FakeQuotes("fake", {"AAA": (110, 100), "BBB": (95, 100), "WWW": (90, 100), "SPY": (500, 495)})])
+    a.portfolios.create_portfolio("growth")
+    a.portfolios.add_transactions("growth", [TxnInput("BUY", "AAA", NOW - timedelta(days=30), 10, 90),
+                                             TxnInput("BUY", "BBB", NOW - timedelta(days=30), 10, 100)])
+    a.watchlists.add(["WWW"], name="candidates")
+    a.alerts.create("AAA", "price_above", 105)
+    a.alerts.create("BBB", "day_loss_pct", 3)
+    a.alerts.create("WWW", "price_below", 95)
+    a.evaluate_alerts()
+    a.portfolios.add_transactions("growth", [TxnInput("SELL", "BBB", datetime.now(UTC), 10, 95)])
+    b = a.daily_brief("growth", news=False)
+    rows = {x["symbol"]: (x["held"], x["lists"]) for x in b["alerts_fired"]}
+    assert rows == {"AAA": (True, []), "BBB": (False, []), "WWW": (False, ["candidates"])}
+    assert b["alerts_fired"][0]["symbol"] == "AAA"
 
 
 def test_notes_due_include_watchlist_symbols_marked_not_held(make_argus):
@@ -388,13 +407,16 @@ def test_daily_brief_is_scoped_to_its_portfolio(make_argus):
     assert pairs(b["earnings_upcoming"]) == [("BBB", True)]
     assert pairs(b["dividends_upcoming"]) == [("BBB", True)]
     assert [(e["symbol"], e["date"]) for e in b["earnings_recent"]] == [("BBB", today.isoformat())]
-    assert [x["symbol"] for x in b["alerts_fired"]] == ["BBB"]
+    # Every alert of the account that fired, not only this portfolio's holdings (B-227).
+    assert sorted((x["symbol"], x["held"], tuple(x["lists"])) for x in b["alerts_fired"]) == [
+        ("AAA", False, ()), ("BBB", True, ()), ("WWW", False, ("Watchlist",))]
+    assert b["alerts_fired"][0]["symbol"] == "BBB"  # held first
     assert [(x["symbol"], x["held"]) for x in b["theses_due"]] == [("BBB", True), ("WWW", False)]
 
     g = a.daily_brief("growth", news=False)
     assert pairs(g["earnings_upcoming"]) == pairs(g["dividends_upcoming"]) == [("AAA", True)]
     assert g["earnings_recent"] == []
-    assert [x["symbol"] for x in g["alerts_fired"]] == ["AAA"]
+    assert {x["symbol"]: x["held"] for x in g["alerts_fired"]} == {"AAA": True, "BBB": False, "WWW": False}
     assert [(x["symbol"], x["held"]) for x in g["theses_due"]] == [("AAA", True), ("WWW", False)]
 
 

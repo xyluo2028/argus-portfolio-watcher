@@ -395,7 +395,9 @@ def brief(portfolio: str, no_news: Annotated[bool, typer.Option("--no-news")] = 
         for e in b["watchlist_earnings"]["upcoming"]:
             console.print(f"Watchlist earnings {e['date']} {e.get('hour') or ''} {e['symbol']} ({', '.join(e['lists'])})")
         for a in b["alerts_fired"]:
-            console.print(f"[yellow]Alert[/yellow] {a['message']}")
+            where = "" if a.get("held", True) else (f" (not held; {', '.join(a['lists'])})" if a.get("lists")
+                                                    else " (not held)")
+            console.print(f"[yellow]Alert[/yellow] {a['message']}{where}")
         for n in b["theses_due"]:
             older = f" +{n['older']} older" if n["older"] else ""
             console.print(f"Review {n['symbol']}{'' if n['held'] else ' (not held)'} ({n['when'].replace('_', ' ')} "

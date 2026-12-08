@@ -110,6 +110,7 @@ def test_a_brief_reads_only_its_own_accounts_watchlists(argus, two):
         argus.watchlists.add(["KO"], name="Ideas")
         b = argus.daily_brief("mine", news=False)
     assert b["watchlist_movers"] == [] and b["watchlist_earnings"] == {"upcoming": [], "recent": []}
+    assert b["alerts_fired"] == []  # `me`'s fired AAA alert is not the bot's, though the bot holds AAA (B-227)
 
 
 def test_the_first_account_takes_over_what_was_recorded_before(argus):
