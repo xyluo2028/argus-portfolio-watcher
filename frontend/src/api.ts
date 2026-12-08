@@ -415,7 +415,8 @@ export interface NoteItem {
 }
 
 /** A note due for review (within a week, or overdue) on a held or watched symbol. */
-export interface DueNote extends NoteItem { held: boolean; lists: string[] }
+/** The newest note with a review date on a symbol (older: its earlier open notes), due within a week or overdue. */
+export interface DueNote extends NoteItem { held: boolean; lists: string[]; when: "overdue" | "today" | "this_week"; older: number }
 
 export interface WeightRow { key: string; value: number; weight_pct: number }
 export interface Concentration {

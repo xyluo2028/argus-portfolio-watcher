@@ -1300,25 +1300,41 @@ class Argus:
         return out
 
     def notes_due(self, ref: str, held: set[str] | None = None) -> list[dict]:
-        """Unarchived notes with a review date within the next week (or overdue) on symbols the
-        portfolio holds or any of the account's watchlists names, each marked `held` (in this
-        portfolio; any of yours for "all") with the watchlists it's on. Notes written before you sold
-        all of a symbol (held in none of your portfolios) are about the closed position and left out;
-        nothing is archived, and notes written after the sale (e.g. a re-entry plan) still show."""
+        """The newest unarchived note with a review date on each symbol the portfolio holds or any of
+        the account's watchlists names, when that review is within the next week or overdue. A newer
+        review supersedes older ones, which aren't listed on their own: `older` counts the symbol's
+        other open notes written before it (B-229). Each row carries `when` (overdue / today /
+        this_week, overdue first), `held` (in this portfolio; any of yours for "all") and the
+        watchlists it's on. Notes written before you sold all of a symbol (held in none of your
+        portfolios) are about the closed position and left out; nothing is archived, and notes
+        written after the sale (e.g. a re-entry plan) still show."""
         held_anywhere = set(self.held_positions())
         if held is None:
             held = held_anywhere if str(ref).lower() == ALL else set(self.open_symbols(ref))
         watched = self.watchlists.memberships()
-        due_by = datetime.now(NY).date() + timedelta(days=NOTES_DUE_DAYS_AHEAD)
-        notes = [n for n in self.notes.list(due_by=due_by) if n["symbol"] in held or n["symbol"] in watched]
+        today = datetime.now(NY).date()
+        due_by = today + timedelta(days=NOTES_DUE_DAYS_AHEAD)
+        notes = [n for n in self.notes.list() if n["symbol"] in held or n["symbol"] in watched]
         sold = self.portfolios.last_sell_recorded(sorted({n["symbol"] for n in notes} - held_anywhere))
 
         def closed(n: dict) -> bool:
             at = sold.get(n["symbol"])
             return at is not None and _utc(datetime.fromisoformat(n["created_at"])) <= at
 
-        return [n | {"held": n["symbol"] in held, "lists": watched.get(n["symbol"], [])}
-                for n in notes if not closed(n)]
+        by_symbol: dict[str, list[dict]] = {}
+        for n in notes:
+            if not closed(n):
+                by_symbol.setdefault(n["symbol"], []).append(n)
+        out = []
+        for sym, rows in by_symbol.items():
+            rows.sort(key=lambda n: (n["created_at"], n["id"]), reverse=True)
+            newest = next((n for n in rows if n["review_on"]), None)
+            if newest is None or (review := date.fromisoformat(newest["review_on"])) > due_by:
+                continue
+            when = "overdue" if review < today else "today" if review == today else "this_week"
+            older = sum((n["created_at"], n["id"]) < (newest["created_at"], newest["id"]) for n in rows)
+            out.append(newest | {"when": when, "older": older, "held": sym in held, "lists": watched.get(sym, [])})
+        return sorted(out, key=lambda n: (n["review_on"], n["symbol"]))
 
     def _brief_watchlists(self, held: set[str] | None, live_quotes: dict[str, Quote] | None) -> dict:
         """Movers >= 3% and earnings (next 7 days, last 3) across every one of the account's watchlists,
