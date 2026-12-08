@@ -108,8 +108,15 @@ export interface Summary {
     ext_coverage_pct: number | null;
   };
   positions: Position[];
+  // Positions fully closed in the last session: their Day P&L is in totals.day_pnl but in no row.
+  closed_today?: ClosedPosition[];
   quote_errors?: Record<string, string>;
   split_warnings?: SplitWarning[];
+}
+
+/** A position fully closed in the last session; `price` is its exit (the fills, net of fees). */
+export interface ClosedPosition {
+  symbol: string; qty: number; price: number; prev_close: number | null; day_pnl: number;
 }
 
 /** A held symbol's split that no SPLIT transaction records (from Yahoo, or a quote's previous close). */

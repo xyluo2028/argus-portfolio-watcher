@@ -1257,6 +1257,8 @@ class Argus:
             "top_gainers": [pick(p) for p in reversed(by_pct) if p["change_pct"] > 0][:5],
             "top_losers": [pick(p) for p in by_pct if p["change_pct"] < 0][:5],
             "largest_dollar_moves": [pick(p) for p in by_dollar[:5]],
+            # Positions closed in the last session: their Day P&L is in totals.day_pnl but in no row (B-221).
+            "closed_today": summ.get("closed_today", []),
             "near_52w_extremes": near,
             "split_warnings": summ.get("split_warnings", []),
             "earnings_upcoming": [e for e in events["upcoming"] if e["kind"] == "earnings" and e["date"] <= earnings_end],

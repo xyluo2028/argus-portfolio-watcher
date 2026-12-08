@@ -276,6 +276,31 @@ def test_sell_in_the_session_counts_to_its_fill_like_the_performance_step(argus)
     assert s["totals"]["day_pnl_pct"] == pytest.approx(pts[1].ret * 100)
 
 
+def test_position_closed_in_the_session_is_listed_so_rows_add_up_to_day_pnl(argus):
+    # B-221 (r033): ADBE fully sold at the session mid; its session P&L is in totals.day_pnl, so it's
+    # listed in closed_today and the held rows plus the closed ones reconcile with the total.
+    session_close = at(2026, 12, 7, 21)
+    q = {"ADBE": Quote("ADBE", 221.5, 218.60, None, None, None, session_close, "fake"),
+         "SPY": Quote("SPY", 689.81, 695.0, None, None, None, session_close, "fake")}
+    argus.portfolios.add_transactions("growth", [
+        TxnInput("BUY", "ADBE", at(2026, 11, 18, 21), 4.9821, 230),
+        TxnInput("BUY", "SPY", at(2026, 11, 13, 21), 4, 700),
+    ])
+    assert argus.portfolios.summary("growth", q)["closed_today"] == []  # nothing closed: nothing listed
+    argus.portfolios.add_transactions("growth", [TxnInput("SELL", "ADBE", session_close, 4.9821, 220.89)])
+    s = argus.portfolios.summary("growth", q)
+    [c] = s["closed_today"]
+    assert c["symbol"] == "ADBE" and c["qty"] == pytest.approx(4.9821)
+    assert c["price"] == pytest.approx(220.89) and c["prev_close"] == 218.60
+    assert c["day_pnl"] == pytest.approx(4.9821 * (220.89 - 218.60))
+    assert [r["symbol"] for r in s["positions"]] == ["SPY"]
+    rows = sum(r["day_pnl"] for r in s["positions"]) + sum(c["day_pnl"] for c in s["closed_today"])
+    assert rows == pytest.approx(s["totals"]["day_pnl"])
+    # The next session: the sale is history, nothing closed in it.
+    nxt = {k: Quote(k, v.price, v.price, None, None, None, at(2026, 12, 8, 21), "fake") for k, v in q.items()}
+    assert argus.portfolios.summary("growth", nxt)["closed_today"] == []
+
+
 def test_buy_at_the_close_is_end_of_session_money_for_the_day_and_the_benchmark(argus):
     # B-174 (r023): NVDA bought 16:00 ET below its close. Day P&L keeps its fill-to-close move; Day % is
     # over the session's starting value, as the performance step is; SPY's day is its close to close.

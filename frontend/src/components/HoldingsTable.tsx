@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import type { Position } from "../api";
+import type { ClosedPosition, Position } from "../api";
 import { PickCell, type Selection } from "./HoldingsTabs";
 import { extLabel, money, pct, price, tone } from "../format";
 
@@ -20,7 +20,7 @@ const COLS: { key: Key; label: string }[] = [
   { key: "unrealized_pct", label: "P&L %" },
 ];
 
-export function HoldingsTable({ positions, sel }: { positions: Position[]; sel?: Selection }) {
+export function HoldingsTable({ positions, sel, closed }: { positions: Position[]; sel?: Selection; closed?: ClosedPosition[] }) {
   const [sort, setSort] = useState<{ key: Key; dir: 1 | -1 }>({ key: "market_value", dir: -1 });
   const navigate = useNavigate();
 
@@ -91,7 +91,19 @@ export function HoldingsTable({ positions, sel }: { positions: Position[]; sel?:
           ))}
         </tbody>
       </table>
-      {positions.some((p) => p.traded_in_session) && (
+      {closed && closed.length > 0 && (
+        // Sold out this session: no row above, but its Day P&L is in the header's (B-221).
+        <p className="small table-foot closed-today">
+          <span className="muted">Closed this session:</span>{" "}
+          {closed.map((c, i) => (
+            <span key={c.symbol} className="nowrap"
+                  title={`Sold ${c.qty.toLocaleString("en-US", { maximumFractionDigits: 4 })} sh at ${price(c.price)} (prev close ${price(c.prev_close)}); in the Day P&L above`}>
+              {i > 0 && " · "}<span className="sym">{c.symbol}</span> <span className={tone(c.day_pnl)}>{money(c.day_pnl, { signed: true })}</span>
+            </span>
+          ))}
+        </p>
+      )}
+            {positions.some((p) => p.traded_in_session) && (
         <p className="muted small table-foot">
           * Traded this session: Day P&amp;L counts shares bought from their fill and shares sold up to their fill,
           so it isn't qty × Day %. Day % is always the stock's own move since the previous close.

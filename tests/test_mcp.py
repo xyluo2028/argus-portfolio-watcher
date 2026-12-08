@@ -65,6 +65,7 @@ def test_routine_tools(mcp):
     assert call(mcp, "list_notes", {"due_within_days": 0})[0]["id"] == n["id"]
     brief = call(mcp, "get_daily_brief_data", {"portfolio": "growth", "include_news": False})
     assert brief["top_gainers"][0]["symbol"] == "AAA" and brief["theses_due"]
+    assert brief["closed_today"] == []  # nothing sold out in the session (B-221)
     prompts = {p.name for p in asyncio.run(mcp.list_prompts())}
     assert {"daily_brief", "position_review"} <= prompts
 
