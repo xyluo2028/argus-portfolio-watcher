@@ -937,6 +937,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - reported by (added): trader r021
 - note: `note list` already hid archived notes; `--all` added; blank text on update now rejected (CLI and API 400). The brief's "plain notes under theses due" part is not addressed
 - r029: "Notes due" lists seven notes, mostly older ones superseded by newer notes on the same stock (trader r029 #7)
+- r033: the superseded-notes part moved to B-229
 - status: done (r021, d84884f)
 
 ### B-131 REIT earnings surprise compares AFFO with a GAAP EPS estimate (O "beat +162.2%")
@@ -1187,6 +1188,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - evidence: bot0-sim holds $2,100 cash (21%) of a $10,033 account; the Dashboard shows total value $7,933 and SPY at 44.2% when it is 35% of the account, so the 25%/50% house-rule caps can't be checked in Argus (rounds/017/trader.md #1). Related: B-024
 - note: a fix probably needs a per-portfolio starting-cash/deposit concept; setting it on bot0-sim would be a change to the trader's account outside `scripts/sim.py`, so a human should decide how the loop applies it
 - r018: still open; Dashboard total $8,733 against a $9,933 account (trader r018)
+- r033: after raising $2,256 in sales the Dashboard total fell to $7,754 against a $9,521 account; per-stock caps computed by hand (trader r033 #7)
 - status: open
 
 ### B-169 SPY's quote day low (Finnhub 745.20) disagrees with Argus's own daily bar (Yahoo 747.88)
@@ -1601,10 +1603,12 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - status: done (r030, 046b585)
 
 ### B-221 Day P&L header includes a fully sold position's move that no Holdings row shows
-- kind: ux · severity: low
-- reported by: trader r031
+- kind: ux · severity: medium
+- reported by: trader r031, trader r033
 - evidence: after selling all NVDA, header Day P&L −$112.07 while the Holdings rows sum to −$101.38; the $10.69 from the sold position has no row or footnote (rounds/031/trader.md #3)
-- status: open
+- r033: after selling all ADBE, `totals.day_pnl` −4.43 vs rows summing to −15.85; the +11.41 gap is ADBE's 4.9821 × (fill 220.89 − prev close 218.60); same in the brief (rounds/033/trader.md #1). Severity raised to medium (second report, a header that doesn't reconcile)
+- acceptance: the portfolio API (`/api/portfolios/{name}`) and the brief expose the session P&L of positions fully closed in the last session (e.g. `closed_today: [{symbol, qty, price, prev_close, day_pnl}]`), so held rows + closed rows add up to `totals.day_pnl`; the Dashboard Holdings card shows a "Closed this session" line/row (symbol and $ day P&L) under the holdings when there is one; nothing changes when no position was closed; tests: a position fully sold in the session → closed row equals qty × (fill − prev close) and rows reconcile with the total; visual check of the Dashboard
+- status: done (r033, 8fe5617)
 
 ### B-222 Declared dividends keep estimated dates when the declaration is in Argus's own news (META, TMUS)
 - kind: bug · severity: low
@@ -1645,12 +1649,41 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - kind: bug · severity: low
 - reported by: trader r032
 - evidence: alert 8 (NVDA ≤ 145) fired 12-04 and shows under Dashboard "Alerts this session"; the brief's `alerts_fired` is `[]` because it keeps only held symbols, though NVDA is on the `candidates` watchlist (rounds/032/trader.md #3)
-- status: open
+- r033: NVDA's alert 8 missing again; also ADBE's alert 1 drops out of `alerts_fired` once ADBE is sold in the same session, though it caused the sale and the Dashboard still shows it (rounds/033/trader.md #5)
+- acceptance: the brief's `alerts_fired` lists every alert of the signed-in account that fired in the last session (same set as the Dashboard's "Alerts this session"), each with `held: true|false` (and the watchlist name when it's a watchlist symbol); a position sold in the session keeps its fired alert in the list; other accounts' alerts never appear; tests: watchlist-only alert, alert on a position sold the same session, held alert unchanged
+- status: done (r033, 51ea3fc)
 
 ### B-228 Stock page alert rows cut off the "last fired" text at the card edge
 - kind: ux · severity: low
 - reported by: trader r032
 - evidence: /t/NVDA at 1400 px, Alerts card: rows with a long note end in "last fire", the rest clipped (rounds/032/trader.md #5)
+- status: open
+
+### B-229 Brief "theses due" lists superseded notes, notes written minutes ago and next week's reviews
+- kind: ux · severity: medium
+- reported by: trader r033 (earlier: macro r010, r013, trader r029 under B-127)
+- evidence: `argus brief bot0-sim --json` `theses_due` returned 12 rows, 8 of them SPY: notes 12 and 19 (due 12-04) superseded by later SPY notes, notes 30 and 32 written in the same round, notes 1/18/22/25 all SPY due 12-11..12-14; INTU's due note 14 (12-08) buried (rounds/033/trader.md #2)
+- acceptance: the brief's `theses_due` (and the Dashboard/Notes "due" list that uses the same logic) keeps only the newest non-archived note per symbol, with a count of older open notes on that symbol (e.g. `older: 3`); a note whose symbol has a newer note is not listed on its own; notes are split into `overdue` (review date before today, or today) and `due_soon` (within the next 7 days), or each row carries a `when: overdue|today|this_week` field the UI groups by; notes created today aren't listed as due unless their review date is today or earlier; tests: two notes on one symbol → only the newer, with older=1; a note created today due next week → in due_soon, not overdue; archived notes excluded
+- note: rows show the newest note per symbol; a symbol whose newest review is beyond 7 days drops off even if an older note is overdue (programmer r033)
+- status: done (r033, 313e3f2)
+
+### B-230 A multi-company headline scores positive for the company it calls out as the loser
+- kind: bug · severity: low
+- reported by: trader r033 (B-059/B-226 family)
+- evidence: "…See Bargains In MU And META Stocks While TMUS Faces A Starlink Reckoning" scores +1.0 for TMUS (rounds/033/trader.md #3)
+- status: open
+
+### B-231 Sector SPDR (XLV) relevance tags are inconsistent, so the brief gives the fund no headlines
+- kind: bug · severity: low
+- reported by: trader r033 (related to B-225)
+- evidence: "Sector Update: Healthcare Stocks Decline…" tagged about XLV on 12-01, two identical-style 12-07 items not; XLV news tone considers 3 of 21 (rounds/033/trader.md #4)
+- status: open
+
+### B-232 `sim.py` cash differs by a cent between consecutive orders
+- kind: bug · severity: low
+- reported by: trader r033
+- evidence: `cash_after` 1159.43 on one order, `cash_before` 1159.42 on the next (rounds/033/trader.md #6)
+- note: needs a `scripts/sim.py` change, which the loop may not make; for a human
 - status: open
 
 ## Done
