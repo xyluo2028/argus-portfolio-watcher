@@ -332,6 +332,11 @@ def test_full_sell_switches_off_position_alerts_and_drops_notes_from_due(make_ar
     today = datetime.now(NY).date()
     note = a.notes.add("AAA", "exit below 80", kind="thesis", review_on=today)["id"]
     a.notes.add("BBB", "BBB thesis", kind="thesis", review_on=today)
+    # Written days before the closing sell's session, reviewing on it: about the position (B-234).
+    from argus.db import session_scope
+    from argus.models import Note
+    with session_scope(a.engine) as s:
+        s.get(Note, note).created_at = datetime.now(UTC) - timedelta(days=5)
 
     def active():
         return {x["id"] for x in a.alerts.list()}
@@ -340,7 +345,7 @@ def test_full_sell_switches_off_position_alerts_and_drops_notes_from_due(make_ar
     out = a.add_transactions("growth", [TxnInput("SELL", "AAA", NOW - timedelta(days=1), 4, 100)])
     assert out["closed_positions"] == [] and active() == {exit_, cost, move, bbb}
     # The dry run of the closing sell previews what it would switch off, and switches off nothing.
-    sell_all = TxnInput("SELL", "AAA", NOW, 6, 100)
+    sell_all = TxnInput("SELL", "AAA", datetime.now(UTC), 6, 100)  # its session is the review day
     out = a.add_transactions("growth", [sell_all], dry_run=True)
     assert out["closed_positions"] == [{"symbol": "AAA", "still_held_elsewhere": False,
                                         "alerts_deactivated": [exit_, cost]}]
@@ -363,6 +368,45 @@ def test_full_sell_switches_off_position_alerts_and_drops_notes_from_due(make_ar
     assert "BBB" in [n["symbol"] for n in a.notes_due("all")]
     out = a.add_transactions("income", [TxnInput("SELL", "BBB", NOW, 5, 100)], dry_run=True)
     assert out["closed_positions"] == [{"symbol": "BBB", "still_held_elsewhere": False, "alerts_deactivated": [bbb]}]
+
+
+def test_notes_due_keep_a_sell_note_written_the_evening_of_the_sale(make_argus):
+    # B-234: the trader sells at the session's mid (stamped 21:00 UTC) and writes the sell note with its
+    # re-entry plan that evening (02:16 UTC the next day), seconds before recording the sale. That note,
+    # like ADBE note 31 (sell 12-07, written 12-08 02:16 UTC, review 12-10), stays due and is marked
+    # closed_position; a pre-sale note reviewing on or before the sell's session stays hidden.
+    from argus.db import session_scope
+    from argus.market_calendar import NY
+    from argus.models import Note
+
+    a = make_argus([FakeQuotes("fake", {s: (100, 100) for s in ("AAA", "BBB", "CCC", "SPY")})])
+    a.portfolios.create_portfolio("growth")
+    today = datetime.now(NY).date()
+    session = today - timedelta(days=2)
+    at = lambda d, h, m=0: datetime(d.year, d.month, d.day, h, m, tzinfo=UTC)  # noqa: E731
+    a.portfolios.add_transactions("growth", [TxnInput("BUY", s, NOW - timedelta(days=30), 5, 90)
+                                             for s in ("AAA", "BBB", "CCC")])
+    a.watchlists.add(["AAA", "BBB", "CCC"], name="candidates")
+    stale_aaa = a.notes.add("AAA", "AAA hold", review_on=session - timedelta(days=1))["id"]
+    plan = a.notes.add("AAA", "Sell all; re-buy if FQ4 holds", review_on=session + timedelta(days=3))["id"]
+    stale = a.notes.add("BBB", "BBB hold, review on the sell day", review_on=session)["id"]
+    evening = a.notes.add("CCC", "Sold; check the close tomorrow", review_on=session)["id"]
+    with session_scope(a.engine) as s:
+        s.get(Note, stale_aaa).created_at = at(session - timedelta(days=6), 2, 16)
+        s.get(Note, plan).created_at = at(session + timedelta(days=1), 2, 16)
+        s.get(Note, stale).created_at = at(session - timedelta(days=4), 2, 16)
+        s.get(Note, evening).created_at = at(session + timedelta(days=1), 2, 17)
+    a.add_transactions("growth", [TxnInput("SELL", s, at(session, 21), 5, 100) for s in ("AAA", "BBB", "CCC")])
+
+    due = a.notes_due("growth")
+    assert [(n["id"], n["held"], n["closed_position"], n["older"]) for n in due] == [
+        (evening, False, True, 0), (plan, False, True, 0)]
+    assert stale not in {n["id"] for n in a.notes_due("all")}
+    assert [(n["symbol"], n["closed_position"]) for n in a.daily_brief("growth", news=False)["theses_due"]] == [
+        ("CCC", True), ("AAA", True)]
+    # Bought back: an ordinary held row again, and the newest-note rule still applies.
+    a.portfolios.add_transactions("growth", [TxnInput("BUY", "BBB", NOW, 5, 100)])
+    assert {n["symbol"]: (n["id"], n["closed_position"]) for n in a.notes_due("growth")}["BBB"] == (stale, False)
 
 
 def test_daily_brief_movers_keep_their_sign(make_argus):

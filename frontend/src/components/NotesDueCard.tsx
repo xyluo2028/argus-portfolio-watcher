@@ -14,7 +14,7 @@ const GROUPS: { when: DueNote["when"]; label: string }[] = [
 
 /** The newest note with a review date on each of the portfolio's holdings and every watchlist
  * symbol, when that review is within a week or past (the brief's theses due), grouped overdue /
- * today / this week. Hidden when none are due. */
+ * today / this week. Hidden when none are due. A symbol you sold all of is tagged "sold" (B-234). */
 export function NotesDueCard({ portfolio }: { portfolio: string }) {
   const [notes, setNotes] = useState<DueNote[] | null>(null);
 
@@ -42,7 +42,8 @@ export function NotesDueCard({ portfolio }: { portfolio: string }) {
                     <Link to={`/t/${n.symbol}`} className="sym">{n.symbol}</Link>
                     {!n.held && (
                       <span className="tag" title={n.lists.length ? `On ${n.lists.join(", ")}` : undefined}>
-                        not held{portfolio === ALL ? "" : ` in ${portfolio}`}{n.lists.length ? ` · ${n.lists.join(", ")}` : ""}
+                        {n.closed_position ? "sold" : `not held${portfolio === ALL ? "" : ` in ${portfolio}`}`}
+                        {n.lists.length ? ` · ${n.lists.join(", ")}` : ""}
                       </span>
                     )}
                     <span className={`small ${when === "overdue" ? "down" : "muted"}`}>

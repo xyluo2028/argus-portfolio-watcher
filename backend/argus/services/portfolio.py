@@ -382,13 +382,15 @@ class PortfolioService:
             return [txn_to_dict(t) | {"portfolio": names.get(t.portfolio_id)}
                     for t in s.scalars(q.order_by(Transaction.ts, Transaction.id))]
 
-    def last_sell_recorded(self, symbols: list[str]) -> dict[str, datetime]:
-        """When the latest active SELL of each symbol was recorded, across the portfolios you own."""
+    def last_sells(self, symbols: list[str]) -> dict[str, tuple[datetime, datetime]]:
+        """(when it was recorded, when it traded) of the latest active SELL of each symbol, across the
+        portfolios you own."""
         with session_scope(self.engine) as s:
-            rows = s.execute(select(Transaction.symbol, func.max(Transaction.created_at)).where(
-                Transaction.portfolio_id.in_(self._own_ids(s)), Transaction.deleted.is_(False),
-                Transaction.type == TxnType.SELL.value, Transaction.symbol.in_(symbols)).group_by(Transaction.symbol))
-            return {sym: _aware(ts) for sym, ts in rows}
+            rows = s.execute(select(Transaction.symbol, func.max(Transaction.created_at), func.max(Transaction.ts))
+                             .where(Transaction.portfolio_id.in_(self._own_ids(s)), Transaction.deleted.is_(False),
+                                    Transaction.type == TxnType.SELL.value, Transaction.symbol.in_(symbols))
+                             .group_by(Transaction.symbol))
+            return {sym: (_aware(rec), _aware(ts)) for sym, rec, ts in rows}
 
     def active_transactions(self, portfolio: str | int) -> list[Transaction]:
         """Active transactions; ALL returns those of every portfolio you own (fine for value series, not FIFO)."""
