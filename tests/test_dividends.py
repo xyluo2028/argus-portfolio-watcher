@@ -342,3 +342,23 @@ def test_declared_ex_date_on_the_last_session_is_the_last_ex_date_and_in_the_tra
     out = analyze(rows, {"NVDA": hist}, lambda s, d: 4, dec3, {"NVDA": [date(2026, 12, 2)]})["holdings"][0]
     assert out["last_ex_date"] == "2026-12-02" and out["next_ex_date_est"] > "2027-02-15"
     assert out["trailing_12m"] == pytest.approx(before + 0.25) and out["received_ytd"] == pytest.approx(4 * 0.75 + 1.0)
+
+
+def test_position_sold_after_its_ex_date_still_counts_as_received():
+    # 10 BND held into 2026-09-01, all sold 09-15: September's 2.50 stays received, nothing projected.
+    rows = [{"symbol": "TSLA", "qty": 1, "avg_cost": 300, "cost_basis": 300, "price": 300, "market_value": 300},
+            {"symbol": "BND", "name": None, "qty": 0.0, "avg_cost": None, "cost_basis": 0.0, "price": None,
+             "market_value": 0.0, "closed": True},
+            {"symbol": "OLD", "name": None, "qty": 0.0, "avg_cost": None, "cost_basis": 0.0, "price": None,
+             "market_value": 0.0, "closed": True}]
+    hist = {s: [(f"2026-{m:02d}-01", 0.25) for m in range(1, 11)] for s in ("BND", "OLD")}
+    out = analyze(rows, hist, lambda s, d: 10 if s == "BND" and date(2026, 8, 20) < d <= date(2026, 9, 15) else 0,
+                  TODAY)
+    t = out["totals"]
+    assert t["received"] == pytest.approx(2.5) and t["projected"] == 0 and t["annual_income"] == 0
+    assert (t["payers"], t["positions"]) == (0, 1)
+    assert out["by_month"][8]["received"] == pytest.approx(2.5)
+    assert [(h["symbol"], h.get("closed", False)) for h in out["holdings"]] == [("TSLA", False), ("BND", True)]
+    bnd = out["holdings"][1]
+    assert bnd["received_ytd"] == pytest.approx(2.5) and bnd["projected_rest_of_year"] == 0
+    assert bnd["next_ex_date_est"] is None and [e["ex_date"] for e in bnd["events"]] == ["2026-09-01"]

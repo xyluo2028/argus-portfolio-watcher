@@ -259,6 +259,9 @@ def analyze(rows: list[dict], histories: dict[str, list[tuple[str, float]]],
             qty_at: Callable[[str, date], float], today: date,
             announced: dict[str, Iterable[date]] | None = None) -> dict:
     """`rows`: portfolio summary positions (symbol, name, qty, avg_cost, cost_basis, price, market_value).
+    A row with `closed: True` is a position sold since (qty 0): its ex-dates held through this year
+    count as received, listed as a sold holding, but it adds no forward income or projection and
+    isn't counted among the positions; one with nothing received this year is left out.
     `announced`: declared ex-dates per symbol (see analyze_holding)."""
     holdings = []
     months = [{"month": m, "received": 0.0, "projected": 0.0} for m in range(1, 13)]
@@ -269,10 +272,15 @@ def analyze(rows: list[dict], histories: dict[str, list[tuple[str, float]]],
         # Projected a year ahead so the next ex-date is known in December too; totals stay this year's.
         h = analyze_holding(histories.get(sym, []), r["qty"], lambda d, s=sym: qty_at(s, d), today,
                             (announced or {}).get(sym, ()), add_months(today, 12))
+        closed = bool(r.get("closed"))
+        if closed:
+            h["projected"] = []
         this_year = [x for x in h["projected"] if x["ex_date"] <= year_end]
         price, avg_cost = r.get("price"), r.get("avg_cost")
         income = h["rate"] * r["qty"]
         received = sum(x["amount"] for x in h["received"])
+        if closed and received <= 0:
+            continue
         projected = sum(x["amount"] for x in this_year)
         for x in h["received"]:
             months[int(x["ex_date"][5:7]) - 1]["received"] += x["amount"]
@@ -293,11 +301,12 @@ def analyze(rows: list[dict], histories: dict[str, list[tuple[str, float]]],
             "yield_on_cost_pct": h["rate"] / avg_cost * 100 if avg_cost else None,
             "received_ytd": received, "projected_rest_of_year": projected,
             "events": sorted(h["received"], key=lambda x: x["ex_date"]) + this_year,
-        })
+        } | ({"closed": True} if closed else {}))
 
     mv = sum(r.get("market_value") or 0 for r in rows)
     cost = sum(r.get("cost_basis") or 0 for r in rows)
-    holdings.sort(key=lambda x: (-x["annual_income"], x["symbol"]))
+    holdings.sort(key=lambda x: (x.get("closed", False), -x["annual_income"], x["symbol"]))
+    held = [h for h in holdings if not h.get("closed")]
     return {
         "year": today.year,
         "as_of": today.isoformat(),
@@ -305,7 +314,7 @@ def analyze(rows: list[dict], histories: dict[str, list[tuple[str, float]]],
             "year_total": tot["received"] + tot["projected"],
             "yield_pct": tot["annual_income"] / mv * 100 if mv else None,
             "yield_on_cost_pct": tot["annual_income"] / cost * 100 if cost else None,
-            "payers": sum(1 for h in holdings if h["pays"]), "positions": len(holdings),
+            "payers": sum(1 for h in held if h["pays"]), "positions": len(held),
         },
         "by_month": months,
         "holdings": holdings,
