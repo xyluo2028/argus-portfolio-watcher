@@ -35,6 +35,7 @@ export function DividendsCard({ portfolio }: { portfolio: string }) {
   const max = Math.max(...d.by_month.map((m) => m.received + m.projected), 0.01);
   const payers = d.holdings.filter((h) => h.pays);
   const rows = showAll ? d.holdings : payers;
+  const held = d.holdings.filter((h) => !h.closed).length;
   const thisMonth = Number(d.as_of.slice(5, 7));
 
   return (
@@ -100,13 +101,16 @@ export function DividendsCard({ portfolio }: { portfolio: string }) {
           </tr></thead>
           <tbody>
             {rows.map((h) => (
-              <tr key={h.symbol} style={{ cursor: "default" }} className={h.pays ? undefined : "muted"}>
-                <td><Link to={`/t/${h.symbol}`}>{h.symbol}</Link></td>
+              <tr key={h.symbol} style={{ cursor: "default" }} className={h.pays && !h.closed ? undefined : "muted"}>
+                <td>
+                  <Link to={`/t/${h.symbol}`}>{h.symbol}</Link>
+                  {h.closed && <span className="small" title="Sold since: counts the ex-dates you held through"> · sold</span>}
+                </td>
                 <td>{h.pays ? h.frequency : "–"}{h.irregular && <span className="muted" title="Missed recent payments; not projected"> · irregular</span>}</td>
-                <td>{h.pays ? `$${h.rate.toFixed(h.rate < 1 ? 3 : 2)}` : "–"}</td>
-                <td>{h.pays ? pctCell(h.yield_pct) : "–"}</td>
-                <td>{h.pays ? pctCell(h.yield_on_cost_pct) : "–"}</td>
-                <td>{h.pays ? money(h.annual_income) : "–"}</td>
+                <td>{h.pays && !h.closed ? `$${h.rate.toFixed(h.rate < 1 ? 3 : 2)}` : "–"}</td>
+                <td>{h.pays && !h.closed ? pctCell(h.yield_pct) : "–"}</td>
+                <td>{h.pays && !h.closed ? pctCell(h.yield_on_cost_pct) : "–"}</td>
+                <td>{h.pays && !h.closed ? money(h.annual_income) : "–"}</td>
                 <td>{h.received_ytd ? money(h.received_ytd) : "–"}</td>
                 <td>{h.projected_rest_of_year ? money(h.projected_rest_of_year) : "–"}</td>
                 <td>{h.next_ex_date_est ? nextEx(h.next_ex_date_est, h.next_ex_date_announced, d.year) : "–"}</td>
@@ -118,11 +122,11 @@ export function DividendsCard({ portfolio }: { portfolio: string }) {
       <div className="row" style={{ justifyContent: "space-between", marginTop: 8 }}>
         <p className="small muted" style={{ margin: 0 }}>
           Annual rate = latest payment × payments per year. “Received” counts each ex-date you held shares through (your
-          recorded lots only); payment usually follows 1–4 weeks later.
+          recorded lots only, including positions sold since); payment usually follows 1–4 weeks later.
         </p>
-        {d.holdings.length > payers.length && (
+        {held > payers.filter((h) => !h.closed).length && (
           <button className="btn ghost small" onClick={() => setShowAll((x) => !x)}>
-            {showAll ? "Payers only" : `Show all ${d.holdings.length}`}
+            {showAll ? "Payers only" : `Show all ${held}`}
           </button>
         )}
       </div>

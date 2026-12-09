@@ -24,7 +24,7 @@ from argus.importers import investing
 from argus.market_calendar import (NY, market_status, session_before, session_date, sessions_between,
                                    trade_session)
 from argus.models import (AuditLog, CompanyProfile, ValuationModel, DividendHistory, FundProfile, Instrument, PeerList, SecurityMap,
-                          Target)
+                          Target, TxnType)
 from argus.providers.base import Bar, ProviderError, Quote, short_reason
 from argus.providers.finnhub import FinnhubProvider
 from argus.providers.openfigi import OpenFigiProvider, yahoo_symbol
@@ -1434,6 +1434,12 @@ class Argus:
             pos = build_positions([t for t in by_sym.get(sym, []) if t.ts < cutoff]).get(sym)
             return pos.qty if pos else 0.0
 
+        # Positions sold since still earned the ex-dates they were held through this year.
+        held = {r["symbol"] for r in rows}
+        rows = rows + [{"symbol": s, "name": None, "qty": 0.0, "avg_cost": None, "cost_basis": 0.0,
+                        "price": None, "market_value": 0.0, "closed": True}
+                       for s in sorted(by_sym) if s not in held
+                       and any(TxnType(t.type) in (TxnType.BUY, TxnType.OPENING) for t in by_sym[s])]
         syms = [r["symbol"] for r in rows]
         histories = self.dividend_histories(syms)
         today = datetime.now(NY).date()

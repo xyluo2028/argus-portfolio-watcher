@@ -474,6 +474,7 @@ export interface DividendHolding {
   trailing_12m: number; last_ex_date: string | null; last_amount: number | null; irregular: boolean;
   next_ex_date_est: string | null; next_ex_date_announced: boolean; annual_income: number; yield_pct: number | null; yield_on_cost_pct: number | null;
   received_ytd: number; projected_rest_of_year: number;
+  closed?: boolean;  // sold since: only this year's received ex-dates, no forward income
 }
 export interface Dividends {
   portfolio: string; year: number; as_of: string;
