@@ -2,15 +2,15 @@
 
 Play money, started with $10,000.00. Orders fill at the middle of the last US session's range, (high + low) / 2; positions are valued at its close. No trades on days without a new session. Rewritten by `scripts/sim.py report` at the end of every round; the history is in `equity.csv`.
 
-**As of the 2026-12-07 close**
+**As of the 2026-12-08 close**
 
 | | |
 |---|---|
-| Account value | **$9,521.25** (-4.79% since the start) |
-| SPY over the same sessions | -4.41% |
-| Change since the previous session | −$4.43 |
+| Account value | **$9,572.97** (-4.27% since the start) |
+| SPY over the same sessions | -3.98% |
+| Change since the previous session | +$51.72 |
 | Cash | $1,759.93 |
-| Invested (market value) | $7,754.10 |
+| Invested (market value) | $7,805.82 |
 | Realized P&L | −$431.04 |
 | Dividends accrued, not yet recorded | $7.22 |
 | Trades so far | 19 |
@@ -19,26 +19,23 @@ Play money, started with $10,000.00. Orders fill at the middle of the last US se
 
 | Symbol | Shares | Avg cost | Close | Value | Weight | Unrealized |
 |---|---:|---:|---:|---:|---:|---:|
-| SPY | 3.9525 | 740.44 | 721.14 | $2,850.31 | 29.9% | −$76.28 (-2.61%) |
-| XLV | 6.3215 | 187.06 | 185.34 | $1,171.63 | 12.3% | −$10.88 (-0.92%) |
-| LNG | 3.234 | 309.21 | 320.56 | $1,036.69 | 10.9% | +$36.71 (+3.67%) |
-| META | 1.5764 | 634.35 | 650.60 | $1,025.61 | 10.8% | +$25.62 (+2.56%) |
-| TMUS | 5.2579 | 171.17 | 168.87 | $887.90 | 9.3% | −$12.09 (-1.34%) |
-| INTU | 2.8563 | 280.07 | 273.77 | $781.97 | 8.2% | −$18.00 (-2.25%) |
-| Cash | | | | $1,759.93 | 18.5% | |
+| SPY | 3.9525 | 740.44 | 724.36 | $2,863.03 | 29.9% | −$63.55 (-2.17%) |
+| XLV | 6.3215 | 187.06 | 185.10 | $1,170.11 | 12.2% | −$12.39 (-1.05%) |
+| LNG | 3.234 | 309.21 | 325.79 | $1,053.60 | 11.0% | +$53.62 (+5.36%) |
+| META | 1.5764 | 634.35 | 660.62 | $1,041.40 | 10.9% | +$41.41 (+4.14%) |
+| TMUS | 5.2579 | 171.17 | 165.34 | $869.34 | 9.1% | −$30.65 (-3.41%) |
+| INTU | 2.8563 | 280.07 | 283.00 | $808.33 | 8.4% | +$8.36 (+1.05%) |
+| Cash | | | | $1,759.93 | 18.4% | |
 
-## Trades for the 2026-12-07 session
+## Trades for the 2026-12-08 session
 
-| Side | Symbol | Shares | Mid price | Amount | Why |
-|---|---|---:|---:|---:|---|
-| SELL | SPY | 1.6 | 722.28 | $1,155.65 | Trim to ~30%: close 721.14 below 200d by 1.9%, alert 14 / note 30 |
-| SELL | ADBE | 4.9821 | 220.89 | $1,100.50 | Thesis price exit: close 214.91 < 215 (alert 1, note 31) |
-| BUY | XLV | 2.6945 | 185.56 | $499.99 | Defensive add to ~12% (note 32) |
+None.
 
 ## Last 30 sessions
 
 | Session | Account value | Return | SPY | Cash |
 |---|---:|---:|---:|---:|
+| 2026-12-08 | $9,572.97 | -4.27% | -3.98% | $1,759.93 |
 | 2026-12-07 | $9,521.25 | -4.79% | -4.41% | $1,759.93 |
 | 2026-12-04 | $9,525.68 | -4.74% | -3.49% | $3.78 |
 | 2026-12-03 | $9,563.36 | -4.37% | -2.01% | $3.78 |

@@ -1189,6 +1189,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - note: a fix probably needs a per-portfolio starting-cash/deposit concept; setting it on bot0-sim would be a change to the trader's account outside `scripts/sim.py`, so a human should decide how the loop applies it
 - r018: still open; Dashboard total $8,733 against a $9,933 account (trader r018)
 - r033: after raising $2,256 in sales the Dashboard total fell to $7,754 against a $9,521 account; per-stock caps computed by hand (trader r033 #7)
+- r034: Dashboard total $7,806 against a $9,573 account; SPY reads 36.7% of positions vs 29.9% of the account; the round's decision ("hold 18% cash") can't be seen in Argus (rounds/034/trader.md #5)
 - status: open
 
 ### B-169 SPY's quote day low (Finnhub 745.20) disagrees with Argus's own daily bar (Yahoo 747.88)
@@ -1546,6 +1547,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r030: screener and breadth unavailable 11.4 minutes after the restart (02:13–02:24 UTC); banner accurate (trader r030 #6)
 - r031: screener and breadth unavailable 13.0 minutes after the restart; fear & greed 31.5 → 41.4 when breadth arrived (rounds/031/trader.md #7)
 - r032: 11.0-minute build (02:12–02:23 UTC); fear & greed 26.5 (5 of 7) → 38.9 (7 of 7) when breadth arrived (rounds/032/trader.md #6)
+- r034: 13.2-minute build (02:12–02:25 UTC); fear & greed 19.8 → 30.8 when breadth arrived; the banner was accurate; persisting `data/cache` needs a `scripts/cloud-session.sh` change (for a human) (rounds/034/trader.md #6)
 - status: done (r028, 35b4572)
 
 ### B-213 A half-day sim trade is stamped 21:00 UTC (4 pm ET), after the 1 pm early close
@@ -1671,6 +1673,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - kind: bug · severity: low
 - reported by: trader r033 (B-059/B-226 family)
 - evidence: "…See Bargains In MU And META Stocks While TMUS Faces A Starlink Reckoning" scores +1.0 for TMUS (rounds/033/trader.md #3)
+- r034: "Goldman Downgrades Deutsche Telekom Over Starlink's Threat to T-Mobile…" is tagged `analyst_action: "down"` on TMUS though the downgrade is of Deutsche Telekom (programmer r034, while shipping B-235)
 - status: open
 
 ### B-231 Sector SPDR (XLV) relevance tags are inconsistent, so the brief gives the fund no headlines
@@ -1684,6 +1687,45 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - reported by: trader r033
 - evidence: `cash_after` 1159.43 on one order, `cash_before` 1159.42 on the next (rounds/033/trader.md #6)
 - note: needs a `scripts/sim.py` change, which the loop may not make; for a human
+- status: open
+
+### B-233 Dividends card drops a dividend earned on a position sold later ($6.15 vs $7.22 accrued)
+- kind: bug · severity: medium
+- reported by: trader r034
+- evidence: `/api/portfolios/bot0-sim/dividends` `totals.received` 6.15 ("2026 so far … from ex-dates you held through"), December 0; NVDA (4.2627 sh held 11-23 → 12-03) went ex on 12-02 at $0.25 (`/api/events` recent: `held: true`, 1.0657). `/performance` `dividends_accrued` and `sim.py` both say 7.22 = 6.15 + 1.07. The card iterates current holdings only (rounds/034/trader.md #1)
+- acceptance: "received" and `by_month` count every ex-date held through across all recorded lots, including fully closed positions (marked as sold, e.g. a row or a `closed: true` flag); for bot0-sim the received total equals `dividends_accrued` (7.22) and December shows NVDA's 1.07; projected/forward income still covers current holdings only; a unit test covers a position sold after its ex-date
+- status: done (r034, fcfc02a)
+
+### B-234 A sell note's review date (the re-entry plan) silently drops out of Notes due
+- kind: ux · severity: low
+- reported by: trader r034
+- evidence: ADBE note 31 (the 12-07 sell note, re-buy criteria, `review_on` 12-10) and NVDA note 24 (sell, `review_on` 12-08) are missing from `/api/portfolios/bot0-sim/notes-due` and the brief though both symbols are on `candidates`; notes written before the last sell are treated as being about the closed position, and the sell is stamped 21:00 of the session while the note was written at 02:16 the next day (rounds/034/trader.md #2)
+- acceptance: a note on a symbol with no open position still shows in Notes due (API, brief and Dashboard card) when its `review_on` is after the date of the closing sell, or it was written on/after the closing sell's session date; such rows carry `closed_position: true` and the UI marks them (e.g. "sold"); notes whose review date falls on or before the sell stay hidden; the newest-note-per-symbol rule (B-229) still applies; tests cover the ADBE case (sell session 12-07, note created 12-08 02:16 UTC, review 12-10) and a stale pre-sale note staying hidden
+- status: done (r034, 231f0ad)
+
+### B-235 A commentary headline about an old downgrade is tagged as a new analyst downgrade
+- kind: bug · severity: low
+- reported by: trader r034
+- evidence: `/api/research/TMUS` scores "Musk: Second SpaceX Launchpad Operational 'Next Month.' That T-Mobile Downgrade Looks Downright Prescient" (12-08) as `analyst_action: "down"`; no broker acted on 12-08 (it refers to the 12-04 Wells Fargo cut); it is one of TMUS's two brief headlines (rounds/034/trader.md #3); B-226/B-230 family
+- acceptance: `analyst_action` is set only when the headline describes an action being taken (a broker/analyst subject or an action verb form such as "downgrades", "cuts … to", "upgraded to", "initiates", "Downgrade:" prefix), not a retrospective noun use ("that downgrade", "the downgrade", "downgrade looks …"); the TMUS headline gets no analyst action (its tone may still be scored from other words); existing B-226 tests ("Wells Fargo Cuts T-Mobile Stock to Underweight", "Upgrades … to Overweight") still pass; a test covers the retrospective headline
+- status: done (r034, 6a35af5)
+
+### B-236 The brief quotes a headline's percentage move from the previous session (META "Climb 3.98%")
+- kind: ux · severity: low
+- reported by: trader r034
+- evidence: the 12-08 brief lists "Meta Stocks Climb 3.98% as Muse AI Agent Launches Across the European Union" (published 12-08 18:37 UTC); META rose 3.98% on 12-07 and 1.54% on 12-08 (rounds/034/trader.md #4)
+- status: open
+
+### B-237 Yield curve end labels collide at 30Y when two curves are close
+- kind: ux · severity: low
+- reported by: trader r034 (earlier: macro r001 under B-002)
+- evidence: Markets at 1400 px, the "today 5.38%" and "1 month ago 5.26%" end labels overlap at 30Y (rounds/034/trader.md #7)
+- status: open
+
+### B-238 10-year yield card shows "+0 bp" from a ^TNX bar whose open, close and previous close are identical (unconfirmed)
+- kind: bug · severity: low
+- reported by: trader r034
+- evidence: `argus quotes ^TNX` price 5.004, prev_close 5.004, open 5.004, high 5.012, low 4.967; the 12-07 and 12-08 history bars are both o/c 5.004 — looks carried forward (rounds/034/trader.md #8)
 - status: open
 
 ## Done

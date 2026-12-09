@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-12-08T02:35:45.719285+00:00",
+ "created_at": "2026-12-09T02:41:35.335581+00:00",
  "tables": {
   "portfolio": [
    {
@@ -384,6 +384,12 @@
    },
    {
     "watchlist_id": 1,
+    "symbol": "TEL",
+    "note": null,
+    "added_at": "2026-12-09T02:26:01.643043+00:00"
+   },
+   {
+    "watchlist_id": 1,
     "symbol": "TMUS",
     "note": null,
     "added_at": "2026-11-17T02:17:51.574578+00:00"
@@ -616,6 +622,14 @@
     "ts": "2026-12-08T02:12:39.625754+00:00",
     "value": 721.14,
     "message": "SPY: price 721.14 \u2264 725.00"
+   },
+   {
+    "id": 7,
+    "alert_id": 8,
+    "session_date": "2026-12-08",
+    "ts": "2026-12-09T02:12:42.233540+00:00",
+    "value": 129.86,
+    "message": "NVDA: price 129.86 \u2264 145.00"
    }
   ],
   "note": [
@@ -1026,6 +1040,18 @@
     "created_by": "cli",
     "created_at": "2026-12-08T02:17:37.446362+00:00",
     "updated_at": "2026-12-08T02:17:37.446367+00:00"
+   },
+   {
+    "id": 35,
+    "account_id": 1,
+    "symbol": "ADBE",
+    "kind": "note",
+    "text": "Re-entry plan, 12-08 round (not held since the 12-07 exit). ADBE 220.58 (+2.64%) into its FQ4 report 12-09 after the close (EPS est 6.46, rev est ~6.97B). Last three reports all sold off the next day (-6.8%, -7.6%, +1.4% after opening -2.7%). Re-buy ~00 only if FQ4 revenue growth >= 10% and op margin >= 33% and the stock holds above 215 at the 12-10 or 12-11 close; otherwise drop it from candidates.",
+    "review_on": "2026-12-10",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-12-09T02:19:13.388856+00:00",
+    "updated_at": "2026-12-09T02:19:13.388862+00:00"
    }
   ],
   "peer_list": [],
@@ -1120,6 +1146,15 @@
     "sector": "ETF",
     "industry": "Large Blend",
     "updated_at": "2026-11-16T02:16:25.912832+00:00"
+   },
+   {
+    "symbol": "TEL",
+    "name": null,
+    "exchange": null,
+    "type": null,
+    "sector": null,
+    "industry": null,
+    "updated_at": "2026-12-09T02:26:01.645329+00:00"
    },
    {
     "symbol": "TMUS",
