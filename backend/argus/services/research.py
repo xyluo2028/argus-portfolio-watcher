@@ -299,9 +299,18 @@ WORD = re.compile(r"[a-z][a-z\-]+")
 _RATING = (r"(?:underweight|overweight|equal[- ]weight|market[- ]weight|sell|strong\s+sell|buy|strong\s+buy|hold|neutral|"
            r"underperform|outperform|market\s+perform|sector\s+perform|peer\s+perform|in[- ]line|reduce|accumulate|"
            r"positive|negative)\b")
-_ACTION_DOWN = re.compile(r"\b(?:downgrade[sd]?|(?:cut|cuts|lowers?|lowered|slash(?:es|ed)?)\b[^.;]{0,60}?\b(?:to\s+"
+
+
+def _verb(word: str) -> str:
+    """An action's verb forms ("downgrades", "downgraded"); the bare word only as the headline's lead
+    ("Downgrade: ...") or with the new rating ("downgrade to sell"). A noun looking back at an earlier
+    action ("That T-Mobile Downgrade Looks Downright Prescient") isn't a new action (B-235)."""
+    return rf"{word}[sd]\b|^{word}\b|{word}\s+to\s+" + _RATING
+
+
+_ACTION_DOWN = re.compile(r"\b(?:" + _verb("downgrade") + r"|(?:cut|cuts|lowers?|lowered|slash(?:es|ed)?)\b[^.;]{0,60}?\b(?:to\s+"
                           + _RATING + r"|price\s+target))|^sell\b[^.;]*\bsays\b|\bsell\s+rating\b", re.I)
-_ACTION_UP = re.compile(r"\b(?:upgrade[sd]?|(?:raise[sd]?|lifts?|boost(?:s|ed)?)\b[^.;]{0,60}?\b(?:to\s+"
+_ACTION_UP = re.compile(r"\b(?:" + _verb("upgrade") + r"|(?:raise[sd]?|lifts?|boost(?:s|ed)?)\b[^.;]{0,60}?\b(?:to\s+"
                         + _RATING + r"|price\s+target))|^buy\b[^.;]*\bsays\b|\bbuy\s+rating\b", re.I)
 
 

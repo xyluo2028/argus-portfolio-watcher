@@ -106,6 +106,17 @@ def test_tone_analyst_actions():  # B-226
     assert "analyst_action" not in r.tone("Micron upgraded, Instacart downgraded: Wall Street's top analyst calls")
 
 
+def test_analyst_action_needs_an_action_not_a_look_back():  # B-235
+    old = "Musk: Second SpaceX Launchpad Operational 'Next Month.' That T-Mobile Downgrade Looks Downright Prescient"
+    assert r.analyst_action(old) is None and "analyst_action" not in r.tone(old)
+    assert r.analyst_action("Why the downgrade of Apple was wrong") is None
+    assert r.analyst_action("Carriers brace for an iPhone upgrade cycle") is None
+    assert r.analyst_action("Downgrade: Wells Fargo moves T-Mobile to underweight") == "down"
+    assert r.analyst_action("Upgrade to Buy for Apple at Jefferies") == "up"
+    assert r.analyst_action("T-Mobile upgraded to Overweight at Morgan Stanley") == "up"
+    assert r.analyst_action("Wells Fargo downgrades T-Mobile") == "down"
+
+
 def test_growth_profile_history_and_forward():
     quarterly = [{"period_end": f"{y}-{m:02d}-28", "revenue": rev, "net_income": ni, "gross_margin_pct": 60.0}
                  for (y, m), rev, ni in zip([(2025, 3), (2025, 6), (2025, 9), (2025, 12), (2026, 3), (2026, 6)],
