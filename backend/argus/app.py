@@ -1315,9 +1315,12 @@ class Argus:
         review supersedes older ones, which aren't listed on their own: `older` counts the symbol's
         other open notes written before it (B-229). Each row carries `when` (overdue / today /
         this_week, overdue first), `held` (in this portfolio; any of yours for "all") and the
-        watchlists it's on. Notes written before you sold all of a symbol (held in none of your
-        portfolios) are about the closed position and left out; nothing is archived, and notes
-        written after the sale (e.g. a re-entry plan) still show."""
+        watchlists it's on. On a symbol you sold all of (held in none of your portfolios; the row says
+        `closed_position: true`), notes written before the closing sell's session whose review falls
+        on or before that session are about the closed position and left out; nothing is archived.
+        A note written on the sell's session date or later (the trader writes the sell note and
+        re-entry plan the evening of the session, sometimes seconds before recording the sale), or
+        reviewing after that session, still shows (B-234)."""
         held_anywhere = set(self.held_positions())
         if held is None:
             held = held_anywhere if str(ref).lower() == ALL else set(self.open_symbols(ref))
@@ -1325,11 +1328,16 @@ class Argus:
         today = datetime.now(NY).date()
         due_by = today + timedelta(days=NOTES_DUE_DAYS_AHEAD)
         notes = [n for n in self.notes.list() if n["symbol"] in held or n["symbol"] in watched]
-        sold = self.portfolios.last_sell_recorded(sorted({n["symbol"] for n in notes} - held_anywhere))
+        sold = self.portfolios.last_sells(sorted({n["symbol"] for n in notes} - held_anywhere))
 
         def closed(n: dict) -> bool:
-            at = sold.get(n["symbol"])
-            return at is not None and _utc(datetime.fromisoformat(n["created_at"])) <= at
+            if (last := sold.get(n["symbol"])) is None:
+                return False
+            recorded, traded = last
+            session = _utc(traded).astimezone(NY).date()
+            created = _utc(datetime.fromisoformat(n["created_at"]))
+            return (created <= recorded and created.astimezone(NY).date() < session
+                    and (not n["review_on"] or date.fromisoformat(n["review_on"]) <= session))
 
         by_symbol: dict[str, list[dict]] = {}
         for n in notes:
@@ -1343,7 +1351,8 @@ class Argus:
                 continue
             when = "overdue" if review < today else "today" if review == today else "this_week"
             older = sum((n["created_at"], n["id"]) < (newest["created_at"], newest["id"]) for n in rows)
-            out.append(newest | {"when": when, "older": older, "held": sym in held, "lists": watched.get(sym, [])})
+            out.append(newest | {"when": when, "older": older, "held": sym in held, "lists": watched.get(sym, []),
+                                 "closed_position": sym in sold})
         return sorted(out, key=lambda n: (n["review_on"], n["symbol"]))
 
     def _brief_watchlists(self, held: set[str] | None, live_quotes: dict[str, Quote] | None) -> dict:
