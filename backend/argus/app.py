@@ -706,14 +706,7 @@ class Argus:
                 out["notes"].append("SEC_USER_AGENT" in str(e) and "Set SEC_USER_AGENT in .env to see every holding "
                                     "(from SEC filings); showing Yahoo's top 10." or f"SEC filing unavailable: {e}")
         if nport and nport["holdings"]:
-            rows = [{"symbol": None, "us_listed": False, "name": h["name"] or h["title"],
-                     "weight_pct": round(h["weight_pct"], 3), "value_usd": h["value_usd"], "country": h["country"],
-                     "kind": "stock" if h["asset_cat"] in ("EC", "EP")
-                     else "bond" if h["asset_cat"] in ("DBT", "ABS-MBS", "ABS-O", "ABS-CBDO", "ABS-APCP") else "other",
-                     "maturity": h.get("maturity"), "coupon_pct": h.get("coupon_pct"),
-                     "_ids": (h["isin"], h["cusip"], h["ticker"], h["currency"])} for h in nport["holdings"]]
-            self._name_holdings(rows, out["notes"])
-            rows = self._merge_lines(rows)
+            rows = self._nport_rows(nport, out["notes"])
             countries = list(nport["countries"].items())
             out |= {"source": "sec", "as_of": nport["as_of"], "filed": nport["filed"], "count": nport["count"],
                     "countries": [{"country": c, "weight_pct": round(w, 2)} for c, w in countries[:12]]
@@ -747,6 +740,17 @@ class Argus:
         for key in ("asset_classes", "bond_ratings"):
             out[key] = {k: round(v * 100, 2) for k, v in prof.get(key, {}).items()}
         return out
+
+    def _nport_rows(self, nport: dict, notes: list[str]) -> list[dict]:
+        """An N-PORT filing's holdings as rows, the largest stock lines named (see _name_holdings)."""
+        rows = [{"symbol": None, "us_listed": False, "name": h["name"] or h["title"],
+                 "weight_pct": round(h["weight_pct"], 3), "value_usd": h["value_usd"], "country": h["country"],
+                 "kind": "stock" if h["asset_cat"] in ("EC", "EP")
+                 else "bond" if h["asset_cat"] in ("DBT", "ABS-MBS", "ABS-O", "ABS-CBDO", "ABS-APCP") else "other",
+                 "maturity": h.get("maturity"), "coupon_pct": h.get("coupon_pct"),
+                 "_ids": (h["isin"], h["cusip"], h["ticker"], h["currency"])} for h in nport["holdings"]]
+        self._name_holdings(rows, notes)
+        return self._merge_lines(rows)
 
     def _name_holdings(self, rows: list[dict], notes: list[str]) -> None:
         """Give the largest stock holdings a quotable symbol: the filing's own ticker for US lines,
@@ -1378,15 +1382,22 @@ class Argus:
 
     # -- analysis: exposure, targets, drift, what-if -------------------------------
     FUND_PROFILE_MAX_AGE = timedelta(days=7)
+    FUND_PROFILE_EMPTY_RETRY = timedelta(hours=1)
 
     def fund_profiles(self, symbols: list[str]) -> dict[str, dict]:
-        """ETF look-through data, cached a week; non-funds are cached as empty profiles."""
+        """ETF look-through data, cached a week; non-funds are cached as empty profiles. A fund whose
+        profile came back empty (Yahoo fails now and then) is asked again after an hour, not a week."""
         now = datetime.now(UTC)
         out: dict[str, dict] = {}
         with session_scope(self.engine) as s:
-            for fp in s.scalars(select(FundProfile).where(FundProfile.symbol.in_(symbols))):
+            cached = list(s.scalars(select(FundProfile).where(FundProfile.symbol.in_(symbols))))
+            empty = [fp.symbol for fp in cached if not fp.data]
+            funds = {cp.symbol for cp in s.scalars(select(CompanyProfile).where(CompanyProfile.symbol.in_(empty)))
+                     if cp.data.get("quote_type") in self.FUND_TYPES} if empty else set()
+            for fp in cached:
+                max_age = self.FUND_PROFILE_EMPTY_RETRY if not fp.data and fp.symbol in funds else self.FUND_PROFILE_MAX_AGE
                 # Fund rows cached before asset classes were collected are refetched.
-                if now - fp.as_of < self.FUND_PROFILE_MAX_AGE and (not fp.data or "asset_classes" in fp.data):
+                if now - fp.as_of < max_age and (not fp.data or "asset_classes" in fp.data):
                     out[fp.symbol] = fp.data
         yahoo = self.market.profile_provider
         todo = [x for x in symbols if x not in out]
@@ -1397,7 +1408,43 @@ class Argus:
                 for sym, data in fetched.items():
                     upsert(s, FundProfile, symbol=sym, as_of=now, data=data)
             out |= fetched
+        missing = [x for x in symbols if not out.get(x)]
+        if missing and self.market.sec is not None:
+            with session_scope(self.engine) as s:
+                funds = [cp.symbol for cp in s.scalars(select(CompanyProfile).where(CompanyProfile.symbol.in_(missing)))
+                         if cp.data.get("quote_type") in self.FUND_TYPES]
+            for sym in funds:  # not stored: Yahoo is asked again within the hour
+                out[sym] = self._nport_profile(sym)
         return {k: v for k, v in out.items() if v}
+
+    NPORT_LOOKTHROUGH = 50  # largest stock holdings a fund's N-PORT look-through classifies
+
+    def _nport_profile(self, sym: str) -> dict:
+        """Look-through for a fund Yahoo has no profile for, from its latest SEC N-PORT: its largest US-listed
+        stock holdings as top holdings, and sector weights from those holdings' own sectors. The rest of
+        the fund stays unclassified."""
+        try:
+            nport = self.market.sec.fund_holdings(sym)
+        except ProviderError as e:
+            log.warning("N-PORT look-through %s: %s", sym, e)
+            return {}
+        if not nport:
+            return {}
+        # Named as on the holdings page: the filing's ticker, else OpenFIGI (cached per security).
+        named = [r for r in self._nport_rows(nport, []) if r["kind"] == "stock" and r["symbol"] and r["us_listed"]]
+        top = {r["symbol"]: {"symbol": r["symbol"], "name": r["name"], "weight": r["weight_pct"] / 100}
+               for r in named[:self.NPORT_LOOKTHROUGH]}
+        if not top:
+            return {}
+        self.market.refresh_instruments(list(top))
+        with session_scope(self.engine) as s:
+            sector_of = {i.symbol: i.sector for i in s.scalars(select(Instrument).where(Instrument.symbol.in_(top)))}
+        sectors: dict[str, float] = {}
+        for t, e in top.items():
+            if sector := sector_of.get(t):
+                sectors[sector] = sectors.get(sector, 0.0) + e["weight"]
+        return {"sectors": sectors, "top_holdings": list(top.values()), "asset_classes": {}, "bond_ratings": {},
+                "source": "sec", "as_of": nport["as_of"]}
 
     DIVIDEND_MAX_AGE = timedelta(hours=24)
 

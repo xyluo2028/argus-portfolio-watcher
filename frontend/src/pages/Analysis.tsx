@@ -36,6 +36,12 @@ function ExposureSection({ portfolio }: { portfolio: string }) {
           </div>
           <BarList items={topN(sectors.map((r) => [r.key, r.value] as [string, number]), 10)} total={e.total_value} />
           <p className="small muted">{look ? "ETFs split by their own sector weights." : "ETFs counted as one bucket."}</p>
+          {look && e.funds_without_profile.length > 0 && (
+            <p className="small warn-box">
+              No sector or holdings data yet for {e.funds_without_profile.join(", ")}, so {e.funds_without_profile.length > 1 ? "they count" : "it counts"} as
+              Unclassified and add nothing to single-stock exposure. Argus asks again within the hour.
+            </p>
+          )}
         </div>
         <div className="card">
           <h2>Single-stock exposure <span className="muted small">· incl. via ETF top holdings</span></h2>

@@ -284,3 +284,119 @@ def test_concurrent_first_requests_for_a_missing_profile_both_succeed(a):
     with session_scope(a.engine) as s:
         assert s.scalar(select(func.count()).select_from(CompanyProfile)) == 1
         assert s.scalar(select(func.count()).select_from(FundProfile)) == 1
+
+
+ATOM = """<feed><entry><content><filing-date>2026-11-28</filing-date>
+<filing-href>https://www.sec.gov/Archives/edgar/data/1/000000000126000009/0000000001-26-000009-index.htm</filing-href>
+<filing-type>NPORT-P/A</filing-type></content></entry>
+<entry><content><filing-date>2026-11-25</filing-date>
+<filing-href>https://www.sec.gov/Archives/edgar/data/1/000000000126000002/0000000001-26-000002-index.htm</filing-href>
+<filing-type>NPORT-P</filing-type></content></entry>
+<entry><content><filing-date>2026-08-28</filing-date>
+<filing-href>https://www.sec.gov/Archives/edgar/data/1/000000000126000001/0000000001-26-000001-index.htm</filing-href>
+<filing-type>NPORT-P</filing-type></content></entry></feed>"""
+
+
+def sec_with(tmp_path, seen, submissions=None):
+    """SecEdgarProvider over a fake EDGAR: XLV is a series in the fund ticker map, SPY only a company."""
+    import httpx
+
+    from argus.providers.sec_edgar import SecEdgarProvider
+
+    def handler(r):
+        seen.append(r.url)
+        path = r.url.path
+        if path.endswith("company_tickers_mf.json"):
+            return httpx.Response(200, json={"fields": ["cik", "seriesId", "classId", "symbol"],
+                                             "data": [[1, "S000006412", "C1", "XLV"]]})
+        if path.endswith("company_tickers.json"):
+            return httpx.Response(200, json={"0": {"cik_str": 884394, "ticker": "SPY", "title": "SPDR S&P 500"}})
+        if path == "/cgi-bin/browse-edgar":
+            # EDGAR answers 400 to any other count (round 035: count=1 broke every series lookup).
+            ok = r.url.params.get("count") in {"10", "20", "40", "100"}
+            return httpx.Response(200, text=ATOM) if ok else httpx.Response(400, text="Invalid count")
+        if path.startswith("/submissions/"):
+            return httpx.Response(200, json=submissions or {})
+        if path.endswith("/primary_doc.xml"):
+            return httpx.Response(200, text=NPORT_XML)
+        return httpx.Response(404)
+
+    return SecEdgarProvider("argus test", cache_dir=tmp_path, client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+
+def test_nport_lookup_by_series_asks_edgar_a_count_it_accepts_and_takes_the_newest_original(tmp_path):
+    seen = []
+    h = sec_with(tmp_path, seen).fund_holdings("XLV")
+    browse = next(u for u in seen if u.path == "/cgi-bin/browse-edgar")
+    assert dict(browse.params).items() >= {"action": "getcompany", "CIK": "S000006412", "type": "NPORT-P",
+                                           "count": "10", "output": "atom"}.items()
+    assert (h["series_id"], h["filed"], h["count"]) == ("S000006412", "2026-11-25", 7)  # the late amendment is skipped
+    assert str(seen[-1]).endswith("/000000000126000002/primary_doc.xml")
+
+
+def test_nport_lookup_for_a_trust_outside_the_fund_map_uses_its_submissions(tmp_path):
+    seen = []
+    subs = {"filings": {"recent": {"form": ["497", "NPORT-P", "NPORT-P"], "filingDate": ["2026-12-01", "2026-11-25", "2026-08-28"],
+                                   "accessionNumber": ["0001-26-9", "0001410368-26-123764", "0001410368-26-089410"]}}}
+    h = sec_with(tmp_path, seen, subs).fund_holdings("SPY")
+    assert (h["series_id"], h["filed"]) == (None, "2026-11-25") and h["holdings"]
+    assert str(seen[-1]) == "https://www.sec.gov/Archives/edgar/data/884394/000141036826123764/primary_doc.xml"
+    assert not any(u.path == "/cgi-bin/browse-edgar" for u in seen)
+
+
+def test_nport_lookup_without_a_filing_is_none(tmp_path):
+    assert sec_with(tmp_path, [], {"filings": {"recent": {"form": ["497"], "filingDate": ["2026-12-01"],
+                                                          "accessionNumber": ["0001-26-9"]}}}).fund_holdings("SPY") is None
+    assert sec_with(tmp_path, []).fund_holdings("QQQ") is None  # in neither ticker map
+
+
+def test_an_empty_fund_profile_is_asked_again_within_the_hour_but_a_stock_waits_a_week(fund):
+    from datetime import timedelta
+
+    from argus.db import session_scope
+    from argus.models import CompanyProfile, FundProfile
+
+    yahoo = fund.market.profile_provider
+    fund.company_profile("SPY")  # quote_type ETF
+    with session_scope(fund.engine) as s:
+        s.add(CompanyProfile(symbol="COHR", data={"quote_type": "EQUITY"}))
+    assert fund.fund_profiles(["SPY", "COHR"]) == {}  # Yahoo had nothing for either
+    yahoo.PROFILES = {**yahoo.PROFILES, "SPY": [("META", 0.03)], "COHR": [("X", 0.5)]}
+    assert fund.fund_profiles(["SPY"]) == {}  # still cached a little while
+    with session_scope(fund.engine) as s:
+        for fp in s.query(FundProfile):
+            fp.as_of -= timedelta(hours=2)
+    got = fund.fund_profiles(["SPY", "COHR"])
+    assert list(got) == ["SPY"] and got["SPY"]["top_holdings"][0]["symbol"] == "META"
+    from argus.services import analysis
+    rows = [{"symbol": "SPY", "market_value": 1000.0, "type": "ETP"}]
+    assert analysis.exposure(rows, {})["funds_without_profile"] == ["SPY"]
+    meta = analysis.exposure(rows, got)["top_stock_exposure"][0]
+    assert (meta["symbol"], meta["via_etfs"]) == ("META", pytest.approx(30.0))
+
+
+def test_exposure_looks_through_a_fund_yahoo_has_no_profile_for_with_its_nport_holdings(fund):
+    """B-239: Yahoo's profile for SPY and XLV failed once, and look-through showed them as 100% unclassified
+    with no single-stock exposure, although SEC's N-PORT lists every holding."""
+
+    class Yahoo(FakeFundYahoo):
+        SECTORS = {"AAPL": "Technology", "LIN": "Basic Materials"}
+
+        def get_info(self, symbol):
+            if symbol in self.SECTORS:
+                return {"longName": symbol, "quoteType": "EQUITY", "sector": self.SECTORS[symbol]}
+            return super().get_info(symbol)
+
+    fund.market.sec, fund.market.figi, fund.market.profile_provider = FakeSec(), FakeFigi(), Yahoo()
+    fund.company_profile("SPY")  # an ETF Yahoo has no fund profile for
+    p = fund.fund_profiles(["SPY"])["SPY"]
+    # US listings only: AAPL by the filing's ticker, Linde through OpenFIGI; Toyota and Samsung trade abroad.
+    assert [h["symbol"] for h in p["top_holdings"]] == ["AAPL", "LIN"]
+    assert p["sectors"] == {"Technology": pytest.approx(0.07), "Basic Materials": pytest.approx(0.05)}
+
+    from argus.services import analysis
+    e = analysis.exposure([{"symbol": "SPY", "market_value": 1000.0, "type": "ETP"}], fund.fund_profiles(["SPY"]))
+    assert e["funds_without_profile"] == []
+    assert {r["key"]: round(r["value"], 2) for r in e["by_sector_lookthrough"]} == \
+        {"Unclassified": 880.0, "Technology": 70.0, "Basic Materials": 50.0}
+    assert {x["symbol"]: round(x["via_etfs"], 2) for x in e["top_stock_exposure"]} == {"AAPL": 70.0, "LIN": 50.0}

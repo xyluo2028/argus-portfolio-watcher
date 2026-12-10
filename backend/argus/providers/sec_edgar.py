@@ -6,7 +6,7 @@ EDGAR requires a descriptive User-Agent with contact info and allows 10 req/s.
 value, so single quarters are derived by differencing cumulative periods.
 
 N-PORT is filed monthly but only each quarter's last month is public, about 60 days
-later, so holdings are 2-5 months old. Unit investment trusts (e.g. SPY, DIA) don't file it.
+later, so holdings are 2-5 months old.
 """
 
 from __future__ import annotations
@@ -201,17 +201,17 @@ class SecEdgarProvider:
         """Complete holdings from the latest public N-PORT filing, or None if the fund files none.
         Parsed filings are cached for good (they never change); the latest-filing lookup for a day."""
         series = self.fund_series(symbol)
-        if series is None:
+        # Some ETFs aren't in SEC's fund ticker map: SPY is a unit investment trust, a registrant of its
+        # own with no series, yet it files N-PORT. Its company CIK finds those.
+        cik = None if series is not None else self.cik_for(symbol)
+        key = series or (f"CIK{cik:010d}" if cik is not None else None)
+        if key is None:
             return None
-        latest = self._cache_dir / "sec" / f"nport-latest-{series}.json" if self._cache_dir else None
+        latest = self._cache_dir / "sec" / f"nport-latest-{key}.json" if self._cache_dir else None
         if latest and latest.exists() and time.time() - latest.stat().st_mtime < NPORT_LATEST_MAX_AGE_S:
             filing = json.loads(latest.read_text())
         else:
-            atom = self._fetch_text(FILINGS_URL, {"action": "getcompany", "CIK": series, "type": "NPORT-P",
-                                                  "dateb": "", "owner": "include", "count": "1", "output": "atom"})
-            href = re.search(r"<filing-href>(.*?)</filing-href>", atom)
-            filed = re.search(r"<filing-date>(.*?)</filing-date>", atom)
-            filing = {"index": href.group(1), "filed": filed.group(1) if filed else None} if href else None
+            filing = self._latest_nport_series(series) if series else self._latest_nport_cik(cik)
             if latest:
                 latest.parent.mkdir(parents=True, exist_ok=True)
                 latest.write_text(json.dumps(filing))
@@ -226,6 +226,17 @@ class SecEdgarProvider:
             if parsed:
                 parsed.write_text(json.dumps(data))
         return {"series_id": series, "filed": filing["filed"], **data}
+
+    def _latest_nport_series(self, series: str) -> dict | None:
+        """{"index", "filed"} of a fund series' newest N-PORT. EDGAR's company browser filters a trust's
+        filings by series; it answers 400 to a `count` outside 10, 20, ... 100, 500."""
+        atom = self._fetch_text(FILINGS_URL, nport_browse_params(series))
+        return latest_nport_from_atom(atom)
+
+    def _latest_nport_cik(self, cik: int) -> dict | None:
+        subs = self._fetch_json(SUBMISSIONS_URL.format(cik=cik), f"submissions/CIK{cik:010d}.json",
+                                SUBMISSIONS_MAX_AGE_S)
+        return latest_nport_from_submissions(subs, cik)
 
     def cik_for(self, symbol: str) -> int | None:
         rows = self._fetch_json(TICKERS_URL, "company_tickers.json", TICKERS_MAX_AGE_S)
@@ -860,6 +871,39 @@ def _num_or_none(v: str | None) -> float | None:
         return float(v) if v not in (None, "", "N/A") else None
     except ValueError:
         return None
+
+
+def nport_browse_params(series: str) -> dict:
+    """EDGAR company-browser query for a fund series' N-PORT filings, newest first (count 10: the
+    smallest it accepts)."""
+    return {"action": "getcompany", "CIK": series, "type": "NPORT-P", "dateb": "", "owner": "include",
+            "count": "10", "output": "atom"}
+
+
+def latest_nport_from_atom(atom: str) -> dict | None:
+    """The newest N-PORT in an EDGAR company-browser Atom feed, as {"index", "filed"}; None when empty.
+    Amendments are skipped: one filed late can restate an older quarter."""
+    entries = []
+    for e in re.findall(r"<entry>(.*?)</entry>", atom, re.S):
+        href, filed, form = (re.search(rf"<{tag}>(.*?)</{tag}>", e) for tag in ("filing-href", "filing-date", "filing-type"))
+        if href and (form is None or form.group(1) == "NPORT-P"):
+            entries.append((filed.group(1) if filed else "", href.group(1)))
+    if not entries:
+        return None
+    filed, href = max(entries, key=lambda x: x[0])
+    return {"index": href, "filed": filed or None}
+
+
+def latest_nport_from_submissions(subs: dict, cik: int) -> dict | None:
+    """The newest N-PORT (not an amendment) in a registrant's submissions index, as {"index", "filed"}."""
+    recent = subs.get("filings", {}).get("recent", {})
+    rows = [(d, a) for f, d, a in zip(recent.get("form", []), recent.get("filingDate", []),
+                                      recent.get("accessionNumber", []), strict=False) if f == "NPORT-P"]
+    if not rows:
+        return None
+    filed, accn = max(rows)
+    return {"index": f"https://www.sec.gov/Archives/edgar/data/{cik}/{accn.replace('-', '')}/{accn}-index.htm",
+            "filed": filed}
 
 
 def parse_nport(xml: str, keep: int = NPORT_KEEP) -> dict:
