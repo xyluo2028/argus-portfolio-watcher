@@ -742,17 +742,23 @@ class MarketService:
                 directory = {}
         with session_scope(self.engine) as s:
             known = {i.symbol: i for i in s.scalars(select(Instrument).where(Instrument.symbol.in_(symbols)))}
+        def fetch_info(sym: str) -> dict:
+            try:
+                return self.profile_provider.get_info(sym)
+            except ProviderError:
+                return {}
+
+        todo = [x for x in symbols if not (known.get(x) and known[x].sector)] if self.profile_provider else []
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            infos = dict(zip(todo, pool.map(fetch_info, todo)))
         rows = []
         for sym in symbols:
             inst = known.get(sym) or Instrument(symbol=sym)
             row = dict(symbol=sym, type=inst.type, name=inst.name, sector=inst.sector, industry=inst.industry)
             if info := directory.get(sym):
                 row["type"], row["name"] = inst.type or info.type, inst.name or info.name
-            if self.profile_provider is not None and not inst.sector:
-                try:
-                    prof = self.profile_provider.get_info(sym)
-                except ProviderError:
-                    prof = {}
+            if sym in infos:
+                prof = infos[sym]
                 row["sector"] = prof.get("sector") or ("ETF" if prof.get("quoteType") == "ETF" else None)
                 row["industry"] = prof.get("industry") or prof.get("category")
             rows.append(row)
