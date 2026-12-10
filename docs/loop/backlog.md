@@ -25,7 +25,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-002 Check every page at phone width
 - kind: ux · severity: medium
-- reported by: seed (docs/deployment.md, "Should do" #12), macro r001, income r001, multibagger r001, macro r003, income r003, multibagger r003, macro r005, multibagger r005, income r006, macro r006, macro r008, multibagger r013, income r013, macro r013, income r014, macro r015, income r015, macro r016, income r016, trader r017
+- reported by: seed (docs/deployment.md, "Should do" #12), macro r001, income r001, multibagger r001, macro r003, income r003, multibagger r003, macro r005, multibagger r005, income r006, macro r006, macro r008, multibagger r013, income r013, macro r013, income r014, macro r015, income r015, macro r016, income r016, trader r017, trader r035
 - evidence: pages were mostly designed and checked at desktop width. r001 at 390 px: Markets is 5,418 px tall
   with one gauge per row and clips the sector and calendar tables; Analysis tables (stress, dividends) and the
   Screener results table clip after the first columns; yield-curve end labels overlap on desktop
@@ -44,6 +44,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r015: Markets at 390 px overflows horizontally because the error banner prints an unbroken Nasdaq URL (macro #3); Analysis Stress scenarios at 390 px show only the name and a cut-off date column, every loss figure off-screen (income #3)
 - r016: at 390 px the Stress table still hides every loss figure (income r016)
 - r017: at 390 px the Dashboard Holdings table puts Price, Value and P&L behind a sideways scroll
+- r035: Markets calendar at 390 px shows Date, Time and Release only; the FOMC actual 4.25% is off-screen (rounds/035/trader.md #2)
 - status: open
 
 ### B-003 Header badge says "no Finnhub key" when the stream is only switched off
@@ -81,12 +82,14 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-012 Analysis "Stocks / ETFs" tile prints the values in weight order under a fixed label
 - kind: bug · severity: medium
-- reported by: income r001, still present r002, income r003
+- reported by: income r001, still present r002, income r003, trader r035
 - evidence: shows 51% / 49% while stocks are 49.4%, ETFs 50.6%; `frontend/src/pages/Analysis.tsx:23-25`
 - r003: still present; subtitle now reads "ETF / Stock" (income r003)
 - r004: still present (income r004)
 - r011: still "50% / 50%" under "Stock / ETF" (income r011)
-- status: open
+- r035: still "Stocks / ETFs 52% / 48%" with subtitle "ETF / Stock" while `by_type` is ETF 51.8%, Stock 48.2% (rounds/035/trader.md #8)
+- acceptance: each number on the Analysis tile carries its own label from `by_type` (e.g. "ETFs 52% · Stocks 48%"), so the order can never disagree with the title; works when only stocks or only ETFs are held (100% / 0% shown with labels); live on bot0-sim reads ETFs 52% · Stocks 48%; a frontend or backend test covers the ordering
+- status: done (r035, ebb9736)
 
 ### B-016 Market context figures frozen up to 15 min with no fetched-at time (XLI 1D 0.00%)
 - kind: bug · severity: medium
@@ -272,11 +275,12 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-035 Calendar shows no recent actuals or surprise vs consensus; 6 h cache leaves 08:30 actuals blank
 - kind: feature · severity: medium
-- reported by: macro r002, macro r008, macro r016
+- reported by: macro r002, macro r008, macro r016, trader r035
 - r005: still open (macro r005)
 - r008: no actual or outcome for the 10-28 FOMC decision anywhere; the FOMC strip still reads "October 27-28" with no outcome (macro r008 #1)
 - r009: PCE/GDP actuals from 10-29 gone from the calendar the same evening (see B-034 r009) (macro r009 #1)
 - r016: the calendar goes back one day, so the 11-10 CPI result isn't shown anywhere (macro r016 #2)
+- r035: on 12-09 at 21:13 ET the FOMC strip still leads with "December 8-9 · projections" as upcoming, with no outcome; the decision row has actual 4.25% (rounds/035/trader.md #2)
 - status: open
 
 ### B-036 Fear & greed jumps (24.6 → 38.3) when breadth loads; no component count; new-highs scored differently
@@ -308,14 +312,16 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-038 The brief has no macro events (next FOMC, major releases this week)
 - kind: feature · severity: low
-- reported by: macro r002, macro r006, macro r008, macro r009, macro r010, macro r013, macro r016
+- reported by: macro r002, macro r006, macro r008, macro r009, macro r010, macro r013, macro r016, trader r035
 - r006: still no FOMC (10-28) or this week's releases in the brief (macro r006)
 - r007: no FOMC in the brief the night before the decision (macro r007 #6)
 - r008: 12 theses due 10-29 "after FOMC/PCE", no macro section (macro r008 #6)
 - r009: no `macro` key; no PCE/GDP actuals, tomorrow's ECI/Chicago PMI or overnight ES −1.1% / NQ −2.4% (macro r009 #7)
 - r010: payrolls week and the brief still has no `macro` key (macro r010 #7)
 - r016: brief lists no releases while the calendar has PPI tomorrow
-- status: open
+- r035: FOMC night (Fed +25 bp to 4.25% on 12-09): the brief has no macro key, so no Fed result and no CPI 12-10 08:30; the Dashboard's Coming up shows earnings and dividends only (rounds/035/trader.md #2)
+- acceptance: `argus brief <portfolio> --json` (and the API brief) has a `macro` section: the most recent FOMC rate decision within the last 7 days with its actual vs previous (e.g. "Fed +25 bp to 4.25% (12-09)"), and the curated major releases in the next 2 US business days with date, ET time and consensus when known; the rendered brief (markdown/Dashboard brief) shows it as one or two lines; empty or missing calendar data gives an empty section, not an error; tests cover a recent decision, no recent decision, and upcoming releases; live on bot0-sim shows the 12-09 hike and CPI 12-10
+- status: done (r035, 9df0396)
 
 ### B-039 VIX and yield cards color a falling VIX/yield red and a yield rise green
 - kind: ux · severity: low
@@ -695,11 +701,12 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-094 Curated economic calendar drops the FOMC press conference, personal income/spending, ECI and Chicago PMI
 - kind: bug · severity: medium
-- reported by: macro r007, macro r008, macro r009
+- reported by: macro r007, macro r008, macro r009, trader r035
 - evidence: the `MAJOR` regex in `backend/argus/services/market_context.py` leaves out the 10-28 14:30 press conference, personal income and spending, ECI and Chicago PMI, yet lets in "Dallas Fed PCE" and "GDP Sales" (rounds/007/investor-macro.md #2; related to B-091)
 - r008: personal income/spending (10-29), ECI and Chicago PMI (10-30) still only in `all_events` (macro r008)
 - r009: ECI (10-30) can't be found even in `all_events`: the `\bIndex\b` noise filter drops it (see B-116) (macro r009 #2)
 - r011: curated list keeps three ISM sub-indices but drops construction spending (−1.9% vs +0.4%) and Chicago PMI (income r011 #6)
+- r035: no 14:30 press conference row on FOMC day 12-09; the FOMC Statement and Economic Projections rows are blank (rounds/035/trader.md #2)
 - status: open
 
 ### B-095 P/E isn't price ÷ the EPS shown on the same card (INOD 32.7 vs 34.7, RMBS 39.6 vs 36.7)
@@ -869,12 +876,13 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-119 Two EPS consensus figures for the same quarter on one stock page (INOD 0.17 vs 0.27)
 - kind: bug · severity: medium
-- reported by: multibagger r009, multibagger r010, multibagger r012, multibagger r013, multibagger r014
+- reported by: multibagger r009, multibagger r010, multibagger r012, multibagger r013, multibagger r014, trader r035
 - evidence: Events card / "EPS est." (Finnhub `next.eps_estimate`) vs Research → Estimates "This quarter" (Yahoo `trend.0q`): INOD 0.17 vs 0.27, BLLN 0.15 vs 0.30, TOST 0.26 vs 0.37, HRMY 1.17 vs 1.47; likely GAAP vs adjusted, neither labeled (rounds/009/investor-multibagger.md #1)
 - r010: PAYS 0.09 (Finnhub, Events) vs 0.13 (Yahoo, Estimates); KRYS 1.81 vs 1.92 (multibagger r010 #5)
 - r011: TOST (reports 11-03) consensus 0.256 (Finnhub) vs 0.37 (Yahoo); KRYS's surprise +13.5% or +6.9% by source (multibagger r011 #2)
 - r013: Finnhub 'adjusted' EPS is GAAP for INOD (0.29 = SEC 0.29; shows +68% beat vs Zacks +38%) but adjusted for LOAR (0.39 vs SEC 0.20)
 - r014: GRND Yahoo EPS 0.12 footnoted "can be GAAP" while SEC GAAP is −0.04; "EPS growth, latest quarter +19.0%" in a quarter net income fell 121%
+- r035: ADBE FQ4 12-09 shows EPS 6.38 vs 6.4551 "miss −1.2%" and revenue "miss" (Finnhub) while the feed's own headlines say "Q4 Earnings and Revenues Top Estimates"; Yahoo 0q was 6.77 (rounds/035/trader.md #3)
 - status: open
 
 ### B-120 Forward P/E is unlabeled and uses next fiscal year's adjusted consensus (HRMY 5.5 vs trailing GAAP 12.5)
@@ -1184,12 +1192,13 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-168 Argus has no cash balance: value, weights, exposure and risk leave cash out
 - kind: feature · severity: high
-- reported by: trader r017, trader r018
+- reported by: trader r017, trader r018, trader r035
 - evidence: bot0-sim holds $2,100 cash (21%) of a $10,033 account; the Dashboard shows total value $7,933 and SPY at 44.2% when it is 35% of the account, so the 25%/50% house-rule caps can't be checked in Argus (rounds/017/trader.md #1). Related: B-024
 - note: a fix probably needs a per-portfolio starting-cash/deposit concept; setting it on bot0-sim would be a change to the trader's account outside `scripts/sim.py`, so a human should decide how the loop applies it
 - r018: still open; Dashboard total $8,733 against a $9,933 account (trader r018)
 - r033: after raising $2,256 in sales the Dashboard total fell to $7,754 against a $9,521 account; per-stock caps computed by hand (trader r033 #7)
 - r034: Dashboard total $7,806 against a $9,573 account; SPY reads 36.7% of positions vs 29.9% of the account; the round's decision ("hold 18% cash") can't be seen in Argus (rounds/034/trader.md #5)
+- r035: Dashboard −4.52% vs SPY −3.71% against `sim.py` −4.64% vs −3.93%: different SPY base (11-13 mid vs close) and no cash (rounds/035/trader.md #6)
 - status: open
 
 ### B-169 SPY's quote day low (Finnhub 745.20) disagrees with Argus's own daily bar (Yahoo 747.88)
@@ -1538,7 +1547,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-212 Screener and breadth unavailable ~12 minutes after a restart; the banner says to press Build while a build runs
 - kind: perf · severity: medium
-- reported by: trader r027, trader r028, trader r030, trader r031, trader r032
+- reported by: trader r027, trader r028, trader r030, trader r031, trader r032, trader r035
 - evidence: `/api/screener` polled every minute 02:13–02:24 UTC; market-context breadth error says "Screener page → Build" while the startup build is already running; the trader's SPY decision flipped once breadth loaded (rounds/027/trader.md #4)
 - r028: `built: false, building: true, progress: "share bases"` 02:14–02:24, `built: true` at 02:26; the Markets banner said "needs the screener's universe (Screener page → Build)" the whole time; fear & greed read 16 "Partial" (rounds/028/trader.md #2)
 - acceptance: while the screener universe is building, `/api/market-context`'s breadth error (and the Markets/Screener banners) say it is building, with the current stage and minutes elapsed, and do not tell the user to press Build; "press Build" appears only when no build is running and no universe exists; tests: building state → building message with stage; idle unbuilt → Build hint. Where feasible, shorten the startup build (e.g. reuse cached share bases) without changing results
@@ -1548,6 +1557,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r031: screener and breadth unavailable 13.0 minutes after the restart; fear & greed 31.5 → 41.4 when breadth arrived (rounds/031/trader.md #7)
 - r032: 11.0-minute build (02:12–02:23 UTC); fear & greed 26.5 (5 of 7) → 38.9 (7 of 7) when breadth arrived (rounds/032/trader.md #6)
 - r034: 13.2-minute build (02:12–02:25 UTC); fear & greed 19.8 → 30.8 when breadth arrived; the banner was accurate; persisting `data/cache` needs a `scripts/cloud-session.sh` change (for a human) (rounds/034/trader.md #6)
+- r035: 11.4-minute cold build (02:12:14–02:23:40 UTC); fear & greed 18.7 (5 of 7) → 29.9 (7 of 7) once breadth loaded; banner wording now clear (rounds/035/trader.md #5)
 - status: done (r028, 35b4572)
 
 ### B-213 A half-day sim trade is stamped 21:00 UTC (4 pm ET), after the 1 pm early close
@@ -1724,8 +1734,22 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-238 10-year yield card shows "+0 bp" from a ^TNX bar whose open, close and previous close are identical (unconfirmed)
 - kind: bug · severity: low
-- reported by: trader r034
+- reported by: trader r034, trader r035
 - evidence: `argus quotes ^TNX` price 5.004, prev_close 5.004, open 5.004, high 5.012, low 4.967; the 12-07 and 12-08 history bars are both o/c 5.004 — looks carried forward (rounds/034/trader.md #8)
+- r035: still prev_close 5.004 (carried forward) for ^TNX, so the card shows −6.7 bp while the Treasury curve says 10Y 4.92% for 12-09 (rounds/035/trader.md #7)
+- status: open
+
+### B-239 ETF look-through is empty for SPY and XLV: Analysis shows 51.8% "Unclassified" and $0 exposure via ETFs
+- kind: bug · severity: high
+- reported by: trader r035
+- evidence: `/exposure` `funds_without_profile: ["SPY","XLV"]`, `by_sector_lookthrough` Unclassified 51.8%, `top_stock_exposure` META `via_etfs: 0`; `/api/holdings/SPY` and `/XLV` return `source: null, count: 0` with note "SEC filing unavailable: sec https://www.sec.gov/cgi-bin/browse-edgar: HTTP 400"; XLK and SCHD also get 400, VOO 504, though those fall back to Yahoo's top 10; SPY and XLV get no fallback. Worked in r026 (rounds/035/trader.md #1)
+- acceptance: find and fix why the SEC fund-holdings lookup (`browse-edgar`) answers 400 (or replace it with a working SEC endpoint within the allowed hosts), so SPY and XLV get holdings from SEC N-PORT again; when both SEC and Yahoo give nothing, the empty answer is not cached for long (retried on a later call), and the Analysis Sectors card names the funds without holdings instead of a silent "Unclassified"; tests cover the request built for the lookup and the no-holdings path; live on bot0-sim: `/api/holdings/SPY` and `/XLV` non-empty, Unclassified well under 51.8%, META `via_etfs` > 0
+- status: done (r035, b3ef6e4)
+
+### B-240 Filing status forgets an NT 10-Q once the late 10-Q is filed
+- kind: feature · severity: low
+- reported by: trader r035
+- evidence: `argus financials NVDA --json` `filing_status` has `nt_filed: null`, `overdue: false` after the 12-09 10-Q, though `recent_filings` lists an NT 10-Q on 12-04 (rounds/035/trader.md #4)
 - status: open
 
 ## Done

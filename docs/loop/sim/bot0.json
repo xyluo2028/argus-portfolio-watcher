@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-12-09T02:41:35.335581+00:00",
+ "created_at": "2026-12-10T02:53:56.126842+00:00",
  "tables": {
   "portfolio": [
    {
@@ -330,12 +330,6 @@
   "watchlist_item": [
    {
     "watchlist_id": 1,
-    "symbol": "ADBE",
-    "note": "round 017 screen",
-    "added_at": "2026-11-16T02:14:45.476720+00:00"
-   },
-   {
-    "watchlist_id": 1,
     "symbol": "CRM",
     "note": "12-03 screen: P/E TTM 15.7, Q rev +13.4% YoY, op margin TTM 20.3%, FCF yield 9.6%. Would add a third software name (ADBE+INTU 19.5%); re-look after ADBE 12-09.",
     "added_at": "2026-12-04T02:26:20.048896+00:00"
@@ -366,6 +360,12 @@
    },
    {
     "watchlist_id": 1,
+    "symbol": "NXPI",
+    "note": null,
+    "added_at": "2026-12-10T02:24:20.879243+00:00"
+   },
+   {
+    "watchlist_id": 1,
     "symbol": "PAYX",
     "note": "round 017 screen",
     "added_at": "2026-11-16T02:14:45.481805+00:00"
@@ -381,6 +381,12 @@
     "symbol": "RCL",
     "note": "11-25 screen (cap>=20B, P/E TTM 6-20, rev q>=5%, op margin TTM>=15%): PEP defensive but estimates being cut and median target below price; RCL above 50d/200d, fwd P/E 15",
     "added_at": "2026-11-26T02:15:40.526334+00:00"
+   },
+   {
+    "watchlist_id": 1,
+    "symbol": "REGN",
+    "note": null,
+    "added_at": "2026-12-10T02:24:20.883741+00:00"
    },
    {
     "watchlist_id": 1,
@@ -492,7 +498,7 @@
     "kind": "price_below",
     "threshold": 145.0,
     "note": "NVDA re-entry thesis exit (note 13)",
-    "active": true,
+    "active": false,
     "created_by": "cli",
     "created_at": "2026-11-24T02:18:15.941142+00:00"
    },
@@ -630,6 +636,14 @@
     "ts": "2026-12-09T02:12:42.233540+00:00",
     "value": 129.86,
     "message": "NVDA: price 129.86 \u2264 145.00"
+   },
+   {
+    "id": 8,
+    "alert_id": 8,
+    "session_date": "2026-12-09",
+    "ts": "2026-12-10T02:12:44.543838+00:00",
+    "value": 132.82,
+    "message": "NVDA: price 132.82 \u2264 145.00"
    }
   ],
   "note": [
@@ -1052,6 +1066,30 @@
     "created_by": "cli",
     "created_at": "2026-12-09T02:19:13.388856+00:00",
     "updated_at": "2026-12-09T02:19:13.388862+00:00"
+   },
+   {
+    "id": 36,
+    "account_id": 1,
+    "symbol": "ADBE",
+    "kind": "note",
+    "text": "Drop from candidates, 12-09 round. FQ4 (reported 12-09 amc): Argus earnings row says EPS 6.38 vs 6.46 est (miss) and revenue 6.866B vs 6.965B est (miss), +10.8% y/y vs 6.194B a year ago; headlines say Q4 beat but FY27 revenue guide disappointed. Stock closed 208.10 (-5.66%) before the report, after hours -3.7% (Argus reaction). My note 35 rule needed a hold above 215: failed. Software is still in a downtrend (CRM -4.7%, XLK below its 50d and 200d). No re-look before the FQ1 report unless it reclaims 230 with estimate revisions turning up.",
+    "review_on": null,
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-12-10T02:18:33.617495+00:00",
+    "updated_at": "2026-12-10T02:18:33.617501+00:00"
+   },
+   {
+    "id": 37,
+    "account_id": 1,
+    "symbol": "NVDA",
+    "kind": "note",
+    "text": "Still out, 12-09 round. The FQ3 10-Q (period 10-25) was filed 12-09, on the last day of the NT 10-Q extension (NT filed 12-04, Argus recent_filings), together with another officer/director-change 8-K (item 5.02, event 12-07). Argus SEC quarters: revenue 115.8B (+103% y/y), net income 65.3B, but operating cash flow only 48.3B (74% of NI) after 24.1B on 59.7B NI the quarter before (40%): earnings are running well ahead of cash, which is exactly the accounting worry. Price 132.82, -11.8% since my 12-03 sale at 149.22; P/E 14 TTM. Cheap, but I will not buy until I can see the 10-Q receivables/inventory and the auditor situation is clear and the 8-K churn stops. Alert 8 (the old 145 exit) turned off: it fires every session and no longer means anything.",
+    "review_on": "2026-12-17",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-12-10T02:18:43.291626+00:00",
+    "updated_at": "2026-12-10T02:18:43.291632+00:00"
    }
   ],
   "peer_list": [],
@@ -1100,7 +1138,7 @@
     "type": "Common Stock",
     "sector": "Communication Services",
     "industry": "Internet Content & Information",
-    "updated_at": "2026-11-16T02:16:26.415324+00:00"
+    "updated_at": "2026-12-10T02:51:47.598924+00:00"
    },
    {
     "symbol": "NVDA",
@@ -1109,7 +1147,16 @@
     "type": "Common Stock",
     "sector": "Technology",
     "industry": "Semiconductors",
-    "updated_at": "2026-11-19T02:15:53.053232+00:00"
+    "updated_at": "2026-12-10T02:51:47.595931+00:00"
+   },
+   {
+    "symbol": "NXPI",
+    "name": null,
+    "exchange": null,
+    "type": null,
+    "sector": null,
+    "industry": null,
+    "updated_at": "2026-12-10T02:24:20.883111+00:00"
    },
    {
     "symbol": "PAYX",
@@ -1137,6 +1184,15 @@
     "sector": null,
     "industry": null,
     "updated_at": "2026-11-26T02:15:40.526875+00:00"
+   },
+   {
+    "symbol": "REGN",
+    "name": "REGENERON PHARMACEUTICALS",
+    "exchange": null,
+    "type": "Common Stock",
+    "sector": "Healthcare",
+    "industry": "Biotechnology",
+    "updated_at": "2026-12-10T02:51:47.636171+00:00"
    },
    {
     "symbol": "SPY",
