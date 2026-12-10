@@ -3,12 +3,14 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
 import pytest
 
 from argus import access
 from argus.app import Argus
 from argus.config import Settings
 from argus.providers.base import Bar, ProviderError, Quote
+from argus.providers.macro import MacroProvider
 from argus.services.market import MarketService
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -42,6 +44,17 @@ class FakeHistory:
     def get_history(self, symbol, start, end, interval):
         self.calls += 1
         return [b for b in self.bars if b.ts >= start]
+
+
+@pytest.fixture(autouse=True)
+def offline_macro(monkeypatch):
+    """The brief and Coming up read the economic calendar: a MacroProvider made without a client (as
+    Argus makes it) gets one that answers 503 at once instead of going to the network."""
+    init = MacroProvider.__init__
+
+    def offline(self, client=None, cache_dir=None):
+        init(self, client or httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(503))), cache_dir)
+    monkeypatch.setattr(MacroProvider, "__init__", offline)
 
 
 @pytest.fixture(autouse=True)

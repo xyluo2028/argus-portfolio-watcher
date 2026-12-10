@@ -111,6 +111,7 @@ BRIEF_EARNINGS_DAYS_AHEAD = 7
 BRIEF_HEADLINE_SYMBOLS = 12  # holdings the brief fetches headlines for, biggest absolute movers first
 BRIEF_HEADLINES_EACH = 2
 NOTES_DUE_DAYS_AHEAD = 7  # the brief and the Dashboard list notes whose review falls within a week
+MACRO_WAIT_S = 3.0  # how long the brief waits for the economic calendar before using the releases kept on disk
 
 
 def _event_happened(e: dict, now: datetime, last_session: str | None = None) -> bool:
@@ -169,6 +170,7 @@ class Argus:
         self.screener_started: float | None = None  # time.time() the running screener job started
         self._jobs: set[str] = set()  # background refreshes in flight (single-flight by name)
         self._jobs_lock = threading.Lock()
+        self._econ_rows: tuple[date, list[dict]] | None = None  # (New York day, rows) of the last calendar fetch
         self._research: dict[str, tuple[float, dict]] = {}  # symbol -> (monotonic time, bundle)
         self._valuation: dict[str, tuple[float, dict]] = {}  # symbol -> (monotonic time, DCF inputs)
         self._fund_attempted: dict[str, float] = {}  # symbol -> monotonic time of the last background try
@@ -1111,7 +1113,8 @@ class Argus:
 
     def upcoming_events(self, days_ahead: int = EVENTS_DAYS_AHEAD, days_back: int = 7, refresh: bool = True,
                         symbols: list[str] | None = None, portfolio: str | None = None) -> dict:
-        """Events for `symbols`, else one portfolio's holdings, else (or for ALL) holdings + watchlist."""
+        """Events for `symbols`, else one portfolio's holdings, else (or for ALL) holdings + watchlist.
+        Without `symbols`, `macro` adds the week's FOMC decision and the next two days' major releases."""
         scoped = not symbols and portfolio and str(portfolio).lower() != ALL
         if symbols:
             syms = [normalize_symbol(x) for x in symbols]
@@ -1187,7 +1190,7 @@ class Argus:
             "upcoming": [r for r, done in zip(rows, past) if not done],
             "recent": [r for r, done in zip(rows, past) if done],
             "refresh_failed": refreshed["failed"],
-        }
+        } | ({} if symbols else {"macro": self.macro_brief()})  # the Dashboard's Coming up shows it (B-038)
 
     def evaluate_alerts(self, live_quotes: dict[str, Quote] | None = None) -> list[dict]:
         """Check active alerts now; returns the ones that newly fired this session."""
@@ -1273,10 +1276,36 @@ class Argus:
             "alerts_fired": self._brief_alerts(min(last_session, today), mine),
             "theses_due": self.notes_due(ref, mine),
             **self._brief_watchlists(mine, live_quotes),
+            "macro": events["macro"],
         }
         if news:
             out["headlines"] = self._brief_headlines(positions, last_session)
         return out
+
+    def macro_brief(self) -> dict:
+        """The FOMC decision of the last week and the major US releases on the next two trading days
+        (`market_context.macro_brief`), from the Markets calendar. The fetch runs in the background and
+        is waited on for MACRO_WAIT_S at most: a slow Nasdaq leaves the brief with the day's last answer
+        or the releases kept on disk, never hanging (B-038)."""
+        today = datetime.now(NY).date()
+
+        def fetch():
+            rows = self.macro.economic_calendar(21)[0]  # the Markets page's window, so the cache is shared
+            self._econ_rows = (datetime.now(NY).date(), rows)
+        self.run_background("econ-calendar", fetch)
+        deadline = time.monotonic() + MACRO_WAIT_S
+        while self.job_running("econ-calendar") and time.monotonic() < deadline:
+            time.sleep(0.02)
+        day, rows = self._econ_rows or (None, [])
+        rows = rows if day == today else []
+        # The calendar starts at the last session; a decision earlier in the week is in the kept store.
+        first = min((e["date"] for e in rows), default=None)
+        try:
+            kept = self.macro.kept_releases(today - timedelta(days=context_mod.MACRO_DECISION_DAYS))
+        except Exception as e:  # noqa: BLE001 - an unreadable store leaves the section to the fetch
+            log.warning("kept releases unavailable: %s", e)
+            kept = []
+        return context_mod.macro_brief([e for e in kept if first is None or e["date"] < first] + rows, datetime.now(NY))
 
     def _brief_alerts(self, since: date, held: set[str] | None) -> list[dict]:
         """Every alert of yours that fired since `since` (the Dashboard's "Alerts this session"), not only

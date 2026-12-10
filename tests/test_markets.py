@@ -1,3 +1,4 @@
+import time
 from datetime import UTC, date, datetime, timedelta
 
 import httpx
@@ -898,3 +899,91 @@ def test_market_context_errors_are_short_with_the_raw_text_kept(make_argus, monk
     assert out["errors"]["quotes"] == "yahoo quote batch: 'quoteResponse'"
     assert "quotes" not in out["error_details"]  # nothing more to say than the short line
     assert all("http" not in v and "mozilla" not in v for v in out["errors"].values())
+
+
+def _econ(d, t, event, actual=None, consensus=None, previous=None):
+    return {"date": d, "time_et": t, "event": event, "actual": actual, "consensus": consensus, "previous": previous}
+
+
+FOMC_WEEK = [
+    _econ("2026-12-09", "14:00", "Fed Interest Rate Decision", "4.25%", "4.25%", "4.00%"),
+    _econ("2026-12-09", "11:00", "Atlanta Fed GDPNow", "1.5%", "1.6%", "1.6%"),
+    _econ("2026-12-10", "08:30", "CPI", None, "3.7%", "3.7%"),
+    _econ("2026-12-10", "08:30", "CPI", None, "-0.1%", "0.4%"),
+    _econ("2026-12-10", "08:30", "CPI Index, s.a", None, None, "337.48"),  # a raw level: left out
+    _econ("2026-12-10", "08:30", "Initial Jobless Claims", None, "192K", "181K"),
+    _econ("2026-12-11", "09:40", "Fed Goolsbee Speaks"),  # speakers other than the Chair: left out
+    _econ("2026-12-11", "10:00", "Michigan Consumer Sentiment", None, "53.0", "51.0"),
+    _econ("2026-12-14", "10:00", "Retail Sales", None, "0.3%", "0.2%"),  # Monday: past the two sessions
+]
+
+
+def test_macro_brief_names_a_recent_rate_decision_and_the_next_two_sessions():
+    """B-038: the brief's macro section has the FOMC decision of the last week (actual vs previous)
+    and the major releases on the next two trading days with ET time and consensus."""
+    m = mc.macro_brief(FOMC_WEEK, datetime(2026, 12, 10, 7, tzinfo=mc.NY))  # before the open: today counts
+    assert m["fed_decision"]["text"] == "Fed +25 bp to 4.25% (12-09)"
+    assert (m["fed_decision"]["previous"], m["fed_decision"]["change_bp"]) == ("4.00%", 25)
+    assert m["days"] == ["2026-12-10", "2026-12-11"]
+    assert [(e["date"], e["time_et"], e["event"], e["consensus"]) for e in m["upcoming"]] == [
+        ("2026-12-10", "08:30", "CPI", "3.7%"), ("2026-12-10", "08:30", "CPI", "-0.1%"),
+        ("2026-12-10", "08:30", "Initial Jobless Claims", "192K"),
+        ("2026-12-11", "10:00", "Michigan Consumer Sentiment", "53.0")]
+    assert m["lines"] == ["Fed +25 bp to 4.25% (12-09)",
+                          "Next: CPI Thu 12-10 08:30, consensus 3.7% · -0.1%; Initial Jobless Claims Thu 12-10 08:30, "
+                          "consensus 192K; Michigan Consumer Sentiment Fri 12-11 10:00, consensus 53.0"]
+    # Once released, a row shows its actual against the consensus.
+    out = [dict(e, actual="192K" if e["event"] == "Initial Jobless Claims" else e["actual"]) for e in FOMC_WEEK]
+    assert "Initial Jobless Claims Thu 12-10 08:30: 192K vs 192K" in mc.macro_brief(out, datetime(2026, 12, 10, 9, tzinfo=mc.NY))["lines"][1]
+    # FOMC night: the decision's line, then the next two sessions, without the meeting's own rows.
+    night = mc.macro_brief(FOMC_WEEK + [_econ("2026-12-09", "14:00", "FOMC Statement")], datetime(2026, 12, 9, 21, tzinfo=mc.NY))
+    assert night["fed_decision"]["text"] == "Fed +25 bp to 4.25% (12-09)" and night["days"] == ["2026-12-10", "2026-12-11"]
+    assert night["upcoming"] == m["upcoming"]
+
+
+def test_macro_brief_without_a_recent_decision_or_any_rows():
+    # Eight days on, the decision is out of the window; a hold reads as such; no rows give an empty section.
+    later = mc.macro_brief(FOMC_WEEK, datetime(2026, 12, 18, 12, tzinfo=mc.NY))
+    assert later["fed_decision"] is None and later["upcoming"] == [] and later["lines"] == []
+    hold = [_econ("2026-12-09", "14:00", "Fed Interest Rate Decision", "4.00%", "4.00%", "4.00%")]
+    assert mc.macro_brief(hold, datetime(2026, 12, 12, 12, tzinfo=mc.NY))["lines"] == ["Fed holds at 4.00% (12-09)"]
+    # Before the 14:00 statement there's no actual yet: no decision, the meeting is listed as upcoming.
+    pending = [_econ("2026-12-09", "14:00", "Fed Interest Rate Decision", None, "4.25%", "4.00%")]
+    m = mc.macro_brief(pending, datetime(2026, 12, 9, 10, tzinfo=mc.NY))
+    assert m["fed_decision"] is None and m["lines"] == ["Next: Fed Interest Rate Decision Wed 12-09 14:00, consensus 4.25%"]
+    assert mc.macro_brief(None, datetime(2026, 12, 10, 12, tzinfo=mc.NY)) == {"fed_decision": None, "upcoming": [],
+                                                                 "days": ["2026-12-10", "2026-12-11"], "lines": []}
+
+
+def test_brief_and_coming_up_carry_the_macro_section(make_argus, monkeypatch, freeze_today, tmp_path):
+    """The brief and the Dashboard's events read the Markets calendar; a decision from earlier in the
+    week comes from the kept releases, and a calendar that hangs doesn't hold the brief up (B-038)."""
+    from tests.conftest import FakeQuotes
+    freeze_today(date(2026, 12, 10))
+    a = make_argus([FakeQuotes("fake", {"AAA": (110, 100), "SPY": (500, 495)})])
+    a.portfolios.create_portfolio("growth")
+    monkeypatch.setattr(a.macro, "economic_calendar", lambda *_a: ([e for e in FOMC_WEEK if e["date"] >= "2026-12-10"], None))
+    monkeypatch.setattr(a.macro, "kept_releases", lambda since: [e for e in FOMC_WEEK if e["date"] >= since.isoformat()])
+    b = a.daily_brief("growth", news=False)
+    assert b["macro"]["fed_decision"]["text"] == "Fed +25 bp to 4.25% (12-09)"
+    assert [e["event"] for e in b["macro"]["upcoming"]][:2] == ["CPI", "CPI"]
+    assert a.upcoming_events(portfolio="growth")["macro"] == b["macro"]
+    assert "macro" not in a.upcoming_events(symbols=["AAA"])
+
+    # A hung fetch: the brief waits MACRO_WAIT_S, then uses what's kept.
+    import threading
+    import argus.app as app_mod
+    release = threading.Event()
+    monkeypatch.setattr(app_mod, "MACRO_WAIT_S", 0.2)
+    monkeypatch.setattr(a, "_econ_rows", None)
+    monkeypatch.setattr(a.macro, "economic_calendar", lambda *_a: release.wait(5) and ([], None))
+    t0 = time.monotonic()
+    m = a.daily_brief("growth", news=False)["macro"]
+    assert time.monotonic() - t0 < 3 and m["fed_decision"]["change_bp"] == 25 and m["upcoming"]
+    release.set()
+
+    # Nothing anywhere: an empty section, not an error.
+    monkeypatch.setattr(a, "_econ_rows", None)
+    monkeypatch.setattr(a.macro, "economic_calendar", lambda *_a: ([], None))
+    monkeypatch.setattr(a.macro, "kept_releases", lambda since: [])
+    assert a.daily_brief("growth", news=False)["macro"]["lines"] == []
