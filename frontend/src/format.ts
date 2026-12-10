@@ -55,3 +55,14 @@ export function quoteTime(q: { as_of: string; session_date: string }, session: s
   const d = new Date(`${q.session_date}T12:00:00Z`);
   return `close ${d.toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" })}`;
 }
+
+const TYPE_LABELS: Record<string, string> = { ETF: "ETFs", Stock: "Stocks" };
+
+/** Exposure by_type as labelled parts, largest first: every number carries its own label, and stocks and
+ * ETFs both show (0% when none are held) so a one-type portfolio still reads e.g. "Stocks 100% · ETFs 0%". */
+export function typeMix(byType: { key: string; weight_pct: number }[]): { label: string; pct: string }[] {
+  const rows = new Map(byType.map((t) => [t.key, t.weight_pct]));
+  for (const key of Object.keys(TYPE_LABELS)) if (!rows.has(key)) rows.set(key, 0);
+  return [...rows].sort((a, b) => b[1] - a[1])
+    .map(([key, w]) => ({ label: TYPE_LABELS[key] ?? key, pct: `${w.toFixed(0)}%` }));
+}

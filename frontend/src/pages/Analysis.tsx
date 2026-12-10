@@ -4,7 +4,7 @@ import { DividendsCard } from "../components/DividendsCard";
 import { RiskCard } from "../components/RiskCard";
 import { ALL, ApiError, api, type Drift, type Exposure, type SimResult, type SimTrade } from "../api";
 import { BarList, topN } from "../components/BarList";
-import { money, tone } from "../format";
+import { money, tone, typeMix } from "../format";
 import { useSharedBy } from "../portfolioAccess";
 
 function ExposureSection({ portfolio }: { portfolio: string }) {
@@ -21,9 +21,11 @@ function ExposureSection({ portfolio }: { portfolio: string }) {
         <div className="tile"><div className="label">Top 5 positions</div><div className="value">{c.top5_pct.toFixed(1)}%</div></div>
         <div className="tile"><div className="label">Effective positions</div><div className="value">{c.effective_positions.toFixed(1)}</div>
           <div className="delta muted">of {c.positions} held (1 / HHI)</div></div>
-        <div className="tile"><div className="label">Stocks / ETFs</div>
-          <div className="value">{e.by_type.map((t) => `${t.weight_pct.toFixed(0)}%`).join(" / ")}</div>
-          <div className="delta muted">{e.by_type.map((t) => t.key).join(" / ")}</div></div>
+        <div className="tile"><div className="label">Holdings by type</div>
+          <div className="value">{typeMix(e.by_type).map((t, i) => (
+            <span key={t.label}>{i > 0 && " · "}<span style={{ whiteSpace: "nowrap" }}><span className="small muted">{t.label}</span> {t.pct}</span></span>
+          ))}</div>
+          <div className="delta muted">share of market value</div></div>
       </section>
       <section className="grid-2">
         <div className="card">

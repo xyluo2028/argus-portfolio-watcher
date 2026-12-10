@@ -93,7 +93,7 @@ export async function mockApi(page: Page) {
       series: { TEST: days.map((d, i) => [d, 6 + i / 20]), AAPL: days.map((d, i) => [d, 150 + i]) } });
     if (path === "/api/compare") return json({ rows: [position, { ...position, symbol: "AAPL", name: "Apple Inc." }],
       pending: [], errors: {}, fields: [] });
-    if (path.endsWith("/exposure")) return json({ concentration, by_type: [{ key: "Stocks", weight_pct: 100 }],
+    if (path.endsWith("/exposure")) return json({ concentration, by_type: [{ key: "Stock", value: 738, weight_pct: 100 }],
       by_sector_direct: [{ key: "Technology", weight_pct: 100 }], by_sector_lookthrough: [{ key: "Technology", weight_pct: 100 }],
       by_symbol: [{ key: "TEST", weight_pct: 100 }], funds_without_profile: [],
       top_stock_exposure: [{ symbol: "TEST", direct: 738, via_etfs: 0, via: [], total: 738, total_pct: 100 }], notes: [] });
