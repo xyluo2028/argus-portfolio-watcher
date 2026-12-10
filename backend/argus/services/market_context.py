@@ -321,6 +321,82 @@ def fear_greed(closes: dict[str, dict[date, float]], breadth: dict | None) -> di
             "missing": missing}
 
 
+def major_releases(events: list[dict]) -> list[dict]:
+    """The releases that move markets (MAJOR; of the Fed's speakers only the Chair), once each.
+    Expects rows already cleared of noise and labeled (`_noise`, `_label`)."""
+    seen, out = set(), []
+    for e in events:
+        name = e["event"] or ""
+        if not MAJOR.search(name) or (SPEAKER.search(name) and not re.search(r"Powell|Fed Chair", name)):
+            continue
+        key = (e["date"], e["time_et"], name, e["consensus"], e["previous"])
+        if key not in seen:  # Nasdaq lists some releases twice
+            seen.add(key)
+            out.append(e)
+    return out
+
+
+RATE_DECISION = re.compile(r"^Fed Interest Rate Decision$", re.I)
+MACRO_DECISION_DAYS = 7  # the brief names an FOMC decision this many days after it
+MACRO_SESSIONS_AHEAD = 2  # and the major releases on the next two trading days (today's until its close)
+
+
+def _rate(v: str | None) -> float | None:
+    m = re.fullmatch(r"\s*(-?\d+(?:\.\d+)?)\s*%\s*", v or "")
+    return float(m[1]) if m else None
+
+
+def macro_brief(events: list[dict] | None, now: datetime) -> dict:
+    """The brief's macro section (B-038), from the curated calendar's rows: the FOMC rate decision of
+    the last MACRO_DECISION_DAYS days (actual vs previous), the major releases on the next
+    MACRO_SESSIONS_AHEAD trading days with their ET time and consensus (today counts until its 4 pm
+    close, so the evening brief looks at tomorrow), and `lines`, the one or two lines every surface
+    shows. No rows give an empty section."""
+    now = now.astimezone(NY)
+    today = now.date()
+    rows = [_label(e) for e in events or [] if not _noise(e.get("event") or "")]
+    decision = None
+    since = (today - timedelta(days=MACRO_DECISION_DAYS)).isoformat()
+    for e in rows:
+        if RATE_DECISION.match(e["event"] or "") and since <= e["date"] <= today.isoformat() and e.get("actual"):
+            if decision is None or e["date"] >= decision["date"]:
+                decision = e
+    fed = None
+    if decision:
+        a, p = _rate(decision["actual"]), _rate(decision.get("previous"))
+        bp = round((a - p) * 100) if a is not None and p is not None else None
+        when = decision["date"][5:]
+        text = (f"Fed: {decision['actual']} ({when})" if bp is None else f"Fed holds at {decision['actual']} ({when})"
+                if bp == 0 else f"Fed {bp:+d} bp to {decision['actual']} ({when})")
+        fed = {"date": decision["date"], "time_et": decision["time_et"], "actual": decision["actual"],
+               "previous": decision.get("previous"), "consensus": decision.get("consensus"), "change_bp": bp, "text": text}
+
+    first = today if now.hour < 16 else today + timedelta(days=1)
+    days = sessions_between(first, first + timedelta(days=10))[:MACRO_SESSIONS_AHEAD]
+    wanted = {d.isoformat() for d in days}
+    upcoming = [{k: e.get(k) for k in ("date", "time_et", "event", "consensus", "previous", "actual")}
+                for e in major_releases([e for e in rows if e["date"] in wanted and e is not decision])]
+
+    lines = [fed["text"]] if fed else []
+    if upcoming:
+        # One entry per release and time; Nasdaq gives m/m and y/y rows the same name, so their figures
+        # are listed side by side rather than guessed at.
+        groups: dict[tuple, list[dict]] = {}
+        for e in upcoming:
+            groups.setdefault((e["date"], e["time_et"], e["event"]), []).append(e)
+        parts = []
+        for (d, t, name), es in groups.items():
+            day = date.fromisoformat(d).strftime("%a %m-%d")
+            if any(e["actual"] for e in es):
+                figs = " · ".join(f"{e['actual'] or '–'} vs {e['consensus'] or '–'}" for e in es)
+                parts.append(f"{name} {day} {t or ''}: {figs}".replace("  ", " "))
+            else:
+                cons = " · ".join(e["consensus"] for e in es if e["consensus"])
+                parts.append(f"{name} {day} {t or ''}".rstrip() + (f", consensus {cons}" if cons else ""))
+        lines.append("Next: " + "; ".join(parts))
+    return {"fed_decision": fed, "upcoming": upcoming, "days": sorted(wanted), "lines": lines}
+
+
 def build(closes: dict[str, dict[date, float]], curve: dict[date, dict[str, float]] | None,
           fomc: list[dict] | None, events: list[dict] | None, today: date, stocks: dict | None = None,
           quotes: list[dict] | None = None) -> dict:
@@ -378,16 +454,9 @@ def build(closes: dict[str, dict[date, float]], curve: dict[date, dict[str, floa
 
     calendar = None
     if events is not None or fomc is not None:
-        seen, upcoming, all_count = set(), [], len(events or [])
+        all_count = len(events or [])
         events = [_label(e) for e in events or [] if not _noise(e["event"] or "")] if events is not None else None
-        for e in events or []:
-            name = e["event"] or ""
-            if not MAJOR.search(name) or (SPEAKER.search(name) and not re.search(r"Powell|Fed Chair", name)):
-                continue
-            key = (e["date"], e["time_et"], name, e["consensus"], e["previous"])
-            if key not in seen:  # Nasdaq lists some releases twice
-                seen.add(key)
-                upcoming.append(e)
+        upcoming = major_releases(events or [])
         calendar = {
             "fomc": [m for m in (fomc or []) if m["date"] >= today.isoformat()][:4],
             "events": upcoming,

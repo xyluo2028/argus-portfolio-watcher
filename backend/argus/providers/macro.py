@@ -337,6 +337,28 @@ class MacroProvider:
         ttl = lambda _: ECON_RETRY_S if not complete[0] else ECON_GAP_S if gap[0] else ECON_TTL_S  # noqa: E731
         return self._memo(f"econ:{days}:{today.isoformat()}", ttl, fetch)
 
+    def _load_releases(self) -> dict[str, dict]:
+        """The kept store, read from disk on first use. Call with the lock held."""
+        if self._releases is None:
+            self._releases = {}
+            if self._releases_path and self._releases_path.exists():
+                try:
+                    saved = json.loads(self._releases_path.read_text())
+                    if isinstance(saved, dict) and saved.get("version") == ECON_STORE_VERSION:
+                        self._releases = saved["rows"]
+                    else:
+                        log.info("econ_releases.json from an older dating of Nasdaq's rows: starting over")
+                except (OSError, ValueError, KeyError) as e:
+                    log.warning("econ_releases.json unreadable, starting over: %s", e)
+        return self._releases
+
+    def kept_releases(self, since: date) -> list[dict]:
+        """Rows of the kept store dated `since` or later (the last ECON_KEEP_DAYS days and the days ahead
+        seen so far), by date and time, without fetching: what the brief falls back on (B-038)."""
+        with self._lock:
+            rows = [dict(e) for e in self._load_releases().values() if e["date"] >= since.isoformat()]
+        return sorted(rows, key=lambda e: (e["date"], e["time_et"] if re.fullmatch(r"\d{2}:\d{2}", e["time_et"] or "") else ""))
+
     def _keep_releases(self, rows: list[dict], start: date, today: date, end: date) -> list[dict]:
         """Merge the rows from `start` (the last session) through `end` into the kept store and return the
         window from the store. Through today, every row seen for a day: a later actual fills a blank, a row
@@ -354,18 +376,7 @@ class MacroProvider:
             seen[k] = seen.get(k, 0) + 1
             return "|".join(map(str, k + (seen[k],)))
         with self._lock:
-            if self._releases is None:
-                self._releases = {}
-                if self._releases_path and self._releases_path.exists():
-                    try:
-                        saved = json.loads(self._releases_path.read_text())
-                        if isinstance(saved, dict) and saved.get("version") == ECON_STORE_VERSION:
-                            self._releases = saved["rows"]
-                        else:
-                            log.info("econ_releases.json from an older dating of Nasdaq's rows: starting over")
-                    except (OSError, ValueError, KeyError) as e:
-                        log.warning("econ_releases.json unreadable, starting over: %s", e)
-            store = self._releases
+            store = self._load_releases()
             for k in [k for k, e in store.items() if e["date"] in ahead]:
                 del store[k]
             for e in rows:

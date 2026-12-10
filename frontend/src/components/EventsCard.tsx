@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, type CalEvent } from "../api";
+import { api, type CalEvent, type MacroBrief } from "../api";
 import { big, money, pct } from "../format";
 
 const KIND = { earnings: "Earnings", ex_dividend: "Ex-dividend", dividend_pay: "Dividend paid" } as const;
@@ -13,7 +13,7 @@ function day(iso: string): string {
 /** Upcoming earnings and dividends, and results reported in the last week: for one symbol, one
  * portfolio's holdings, or (no portfolio, or the All view) every holding plus the watchlist. */
 export function EventsCard({ symbol, portfolio }: { symbol?: string; portfolio?: string }) {
-  const [data, setData] = useState<{ upcoming: CalEvent[]; recent: CalEvent[] } | null>(null);
+  const [data, setData] = useState<{ upcoming: CalEvent[]; recent: CalEvent[]; macro?: MacroBrief } | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -28,10 +28,16 @@ export function EventsCard({ symbol, portfolio }: { symbol?: string; portfolio?:
   if (failed) return null;
   const upcoming = data?.upcoming ?? [];
   const recent = (data?.recent ?? []).filter((e) => e.kind === "earnings" && e.epsActual != null);
+  const macro = data?.macro?.lines ?? [];
 
   return (
     <section className="card">
       <h2>{symbol ? "Events" : "Coming up"} <span className="muted small">· earnings &amp; dividends{symbol ? "" : ", next 14 days"}</span></h2>
+      {macro.length > 0 && (
+        <div className="small text-2" style={{ marginBottom: 8, overflowWrap: "anywhere" }}>
+          {macro.map((l) => <div key={l}>{l}</div>)}
+        </div>
+      )}
       {!data ? <p className="muted">Loading…</p> : upcoming.length === 0 && recent.length === 0 ? (
         <p className="muted">Nothing scheduled.</p>
       ) : (

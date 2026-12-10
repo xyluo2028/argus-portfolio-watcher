@@ -554,6 +554,12 @@ export interface Research {
 
 export interface EconEvent { date: string; time_et: string | null; event: string; actual: string | null; consensus: string | null; previous: string | null }
 
+/** The brief's and Coming up's macro section: the week's FOMC decision and the next two trading days' major releases. */
+export interface MacroBrief {
+  fed_decision: (EconEvent & { change_bp: number | null; text: string }) | null;
+  upcoming: EconEvent[]; days: string[]; lines: string[];
+}
+
 export interface StockBreadth {
   count: number; as_of: string | null; advancers: number; decliners: number; unchanged: number;
   above_50d: number; below_50d: number; pct_above_50d: number | null;
@@ -677,7 +683,7 @@ export const api = {
     const qs = new URLSearchParams({ days_ahead: String(daysAhead), days_back: String(daysBack) });
     if (scope.portfolio) qs.set("portfolio", scope.portfolio);
     if (scope.symbol) qs.set("symbol", scope.symbol);
-    return get<{ as_of: string; upcoming: CalEvent[]; recent: CalEvent[] }>(`/api/events?${qs}`);
+    return get<{ as_of: string; upcoming: CalEvent[]; recent: CalEvent[]; macro?: MacroBrief }>(`/api/events?${qs}`);
   },
   alerts: (includeInactive = false) =>
     get<{ alerts: AlertRule[]; fired: FiredAlert[]; kinds: Record<string, { label: string; unit: string }> }>(

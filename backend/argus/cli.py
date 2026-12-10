@@ -390,6 +390,8 @@ def brief(portfolio: str, no_news: Annotated[bool, typer.Option("--no-news")] = 
                       f"{b['benchmark']['symbol']} {_pct(b['benchmark']['change_pct'])}")
         movers = ", ".join(f"{m['symbol']} {_pct(m['change_pct'])}" for m in b["top_gainers"][:3] + b["top_losers"][:3])
         console.print(f"Movers: {movers}")
+        for line in b.get("macro", {}).get("lines", []):
+            console.print(f"Macro: {line}")
         for e in b["earnings_upcoming"]:
             console.print(f"Earnings {e['date']} {e.get('hour') or ''} {e['symbol']}")
         for e in b["watchlist_earnings"]["upcoming"]:
@@ -415,6 +417,8 @@ def events(days: int = 14, as_json: JsonOpt = False):
             t.add_row(e["date"], e["symbol"], kind, e.get("hour") or "",
                       "-" if e.get("epsEstimate") is None else f"{e['epsEstimate']:.2f}", "yes" if e["held"] else "")
         console.print(t)
+        for line in d.get("macro", {}).get("lines", []):
+            console.print(f"Macro: {line}")
     _run(as_json, lambda: _argus().upcoming_events(days_ahead=days), render)
 
 
