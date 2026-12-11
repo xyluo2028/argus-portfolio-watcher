@@ -1293,6 +1293,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - evidence: NVDA mid 154.26 (11-17) vs ext_price 162.94 (+4.8%) after its beat; a buy books ~+5.6% for free; the trader passed by choice (rounds/019/trader.md #2)
 - note: needs `scripts/sim.py` or the schedule to change, which the loop may not edit; flagged for a human in r019's summary
 - r022: NVDA sold at mid 134.11 vs a known close of 125.53 (+6.8%); the two sells gained $71.65 over the close valuation (rounds/022/trader.md #6)
+- r036: on a −3% day the mid fill sits ~1.5% above the close (SPY mid 714.17 vs close 703.50), so dip buys book a loss at once; suggestion: show the fill estimate beside the close (rounds/036/trader.md #6)
 - status: open (human)
 
 ### B-180 Screener "latest quarter" can be two quarters stale with no flag (D: Q1 2026 in mid-November)
@@ -1305,9 +1306,11 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-181 Events mark a held stock's dividend payment `held: false` when the bot bought after the ex-date
 - kind: ux · severity: low
-- reported by: trader r019
+- reported by: trader r019, trader r036
 - evidence: `/api/events` LNG dividend_pay 11-17, ex 11-09, `held: false`, amount 0 while 3.234 LNG is held (bought 11-13); the stock page says "not owed" correctly (rounds/019/trader.md #5)
-- status: open
+- r036: the reverse case: `/api/events` marks sold NVDA's 12-23 dividend payment `held: true` (entitled via the 12-02 ex-date, sold 12-03); suggest a separate `entitled`/`held_on_ex_date` flag and keep `held` for current positions (rounds/036/trader.md #7)
+- acceptance: `/api/events` dividend rows (and the brief/Dashboard that use them) separate "held now" from "entitled": `held` is true only for a current position; a new `entitled` flag (true when shares were held on the ex-date) carries the amount; a position bought after the ex-date shows `held: true, entitled: false, amount: 0` and a sold position entitled via the ex-date shows `held: false, entitled: true` with its amount; the Dashboard Coming up keeps its current behaviour; tests cover both cases; live on bot0-sim: NVDA 12-23 payment `held: false, entitled: true, amount 1.07`
+- status: done (r036, 6e310d0)
 
 ### B-182 `argus fundamentals` (CLI) returns `pe_ttm: null` for a symbol the server hasn't quoted yet
 - kind: bug · severity: medium
@@ -1547,7 +1550,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-212 Screener and breadth unavailable ~12 minutes after a restart; the banner says to press Build while a build runs
 - kind: perf · severity: medium
-- reported by: trader r027, trader r028, trader r030, trader r031, trader r032, trader r035
+- reported by: trader r027, trader r028, trader r030, trader r031, trader r032, trader r035, trader r036
 - evidence: `/api/screener` polled every minute 02:13–02:24 UTC; market-context breadth error says "Screener page → Build" while the startup build is already running; the trader's SPY decision flipped once breadth loaded (rounds/027/trader.md #4)
 - r028: `built: false, building: true, progress: "share bases"` 02:14–02:24, `built: true` at 02:26; the Markets banner said "needs the screener's universe (Screener page → Build)" the whole time; fear & greed read 16 "Partial" (rounds/028/trader.md #2)
 - acceptance: while the screener universe is building, `/api/market-context`'s breadth error (and the Markets/Screener banners) say it is building, with the current stage and minutes elapsed, and do not tell the user to press Build; "press Build" appears only when no build is running and no universe exists; tests: building state → building message with stage; idle unbuilt → Build hint. Where feasible, shorten the startup build (e.g. reuse cached share bases) without changing results
@@ -1558,6 +1561,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r032: 11.0-minute build (02:12–02:23 UTC); fear & greed 26.5 (5 of 7) → 38.9 (7 of 7) when breadth arrived (rounds/032/trader.md #6)
 - r034: 13.2-minute build (02:12–02:25 UTC); fear & greed 19.8 → 30.8 when breadth arrived; the banner was accurate; persisting `data/cache` needs a `scripts/cloud-session.sh` change (for a human) (rounds/034/trader.md #6)
 - r035: 11.4-minute cold build (02:12:14–02:23:40 UTC); fear & greed 18.7 (5 of 7) → 29.9 (7 of 7) once breadth loaded; banner wording now clear (rounds/035/trader.md #5)
+- r036: breadth said "started under a minute ago" at the trader's first market-context call, well after the restart; the build may start on first request rather than at server start (rounds/036/trader.md #5)
 - status: done (r028, 35b4572)
 
 ### B-213 A half-day sim trade is stamped 21:00 UTC (4 pm ET), after the 1 pm early close
@@ -1588,9 +1592,10 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-217 Calendar's "days missing" note looks like a source failure; the last session's releases drop out of the key view
 - kind: ux · severity: low
-- reported by: trader r028, trader r030
+- reported by: trader r028, trader r030, trader r036
 - evidence: "Nasdaq calendar: no rows for Fri 12-11, Mon 12-14" shown in the red error box; Monday 11-30's Chicago PMI (57.4 vs 54.2) only under "all releases" while the key view jumps 11-27 → 12-01 (rounds/028/trader.md #5)
 - r030: the key view has no rows for 12-02, the session that just closed; ADP (76K vs 80K) only under all releases (rounds/030/trader.md #3)
+- r036: "Nasdaq calendar: no rows for Thu 12-31" still in the red error box; key view ends 12-23, nothing listed 12-24 → 12-31 (rounds/036/trader.md #4)
 - status: open
 
 ### B-218 Big watchlist moves come with no reason (analyst actions, 8-Ks, sector move)
@@ -1681,9 +1686,10 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-230 A multi-company headline scores positive for the company it calls out as the loser
 - kind: bug · severity: low
-- reported by: trader r033 (B-059/B-226 family)
+- reported by: trader r033, trader r036 (B-059/B-226 family)
 - evidence: "…See Bargains In MU And META Stocks While TMUS Faces A Starlink Reckoning" scores +1.0 for TMUS (rounds/033/trader.md #3)
 - r034: "Goldman Downgrades Deutsche Telekom Over Starlink's Threat to T-Mobile…" is tagged `analyst_action: "down"` on TMUS though the downgrade is of Deutsche Telekom (programmer r034, while shipping B-235)
+- r036: "NXP Semiconductors (NXPI) Stock Dips While Market Gains" scores positive (+1) for NXPI (rounds/036/trader.md #8)
 - status: open
 
 ### B-231 Sector SPDR (XLV) relevance tags are inconsistent, so the brief gives the fund no headlines
@@ -1750,6 +1756,27 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - kind: feature · severity: low
 - reported by: trader r035
 - evidence: `argus financials NVDA --json` `filing_status` has `nt_filed: null`, `overdue: false` after the 12-09 10-Q, though `recent_filings` lists an NT 10-Q on 12-04 (rounds/035/trader.md #4)
+- status: open
+
+### B-241 SEC N-PORT fund holdings map tickers only for the first 100 rows (SPY/VOO: 400 of 500 rows `symbol: null`)
+- kind: bug · severity: medium
+- reported by: trader r036 (follow-up to B-239; related B-041)
+- evidence: `/api/holdings/SPY` (source `sec`, 504 holdings) returns 500 rows; only rows 0–99 have a `symbol`, the rest `symbol: null, us_listed: false` (T-Mobile 0.119%, Intuit 0.114%, Medtronic, Fortinet …). VOO the same; XLV 6 of 65 and XLK 4 of 78 unmapped. `/exposure` gives INTU and TMUS `via_etfs: 0` though SPY ($2,780) holds them (expected ≈ $3.2 / $3.3). The Analysis footnote still says amounts count only "published top holdings" (rounds/036/trader.md #1)
+- acceptance: every N-PORT row with a CUSIP or an issuer name that matches SEC's company-tickers map (or the existing CUSIP/name lookups) gets its ticker, not just the first 100; a row whose match was never attempted isn't marked `us_listed: false`; live on bot0-sim: `/api/holdings/SPY` has ≥ 480 of 500 rows with a symbol, INTU and TMUS `via_etfs` > 0 in `/exposure`; the Analysis footnote describes the actual limit (holdings without a matched ticker / funds without data); no extra network calls per row beyond provider limits (SEC < 10 req/s); tests cover mapping beyond row 100 and the unattempted vs unmatched case
+- status: done (r036, d927d0c)
+
+### B-242 The brief's macro section drops the session's releases once they print (CPI day shows only the Fed line)
+- kind: bug · severity: medium
+- reported by: trader r036 (follow-up to B-038)
+- evidence: `/api/brief/bot0-sim` `macro` on 12-10 evening: `upcoming: []`, `lines: ["Fed +25 bp to 4.25% (12-09)"]`, though `/api/market-context`'s calendar has Core CPI 0.2% (cons 0.2%), 2.9% (2.9%), CPI −0.1% (−0.1%), 3.7% (3.7%), claims 193K (192K). Dashboard Coming up and `/api/events` `macro` the same (rounds/036/trader.md #2)
+- acceptance: the brief's macro section (JSON, text, `/api/events` macro and the Dashboard's Coming up) also lists major releases from the last completed session (and those within the brief's lookback, at most the last 2 sessions) with actual against consensus and an "in line / above / below" word, e.g. "CPI 12-10: core 0.2% m/m (cons 0.2%) · 2.9% y/y (2.9%): in line"; when the next two trading days have no major releases it says "No major releases through <date>"; releases without an actual yet stay in "Next"; tests: a released row → result line; unreleased → next; none upcoming → "no major releases" line; live on bot0-sim shows the 12-10 CPI result
+- status: done (r036, b238b45)
+
+### B-243 Announced stock splits aren't shown before they happen (META 2-for-1 in January)
+- kind: feature · severity: medium
+- reported by: trader r036
+- evidence: META Research news 12-10: "Meta's 2-for-1 Stock Split Arrives in January"; `/api/events` has no split kind, `split_warnings: []`, nothing on the stock page. B-140 handles a split only after it shows in history. `scripts/sim.py` has no split handling, so on the ex-date META (10.9% of the account) would read ≈ −50% unless sim.py adjusts qty (sim.py is off-limits to the loop: for a human) (rounds/036/trader.md #3)
+- acceptance: (to be written when picked) announced splits for held and watchlist symbols, from a free source within the allowed hosts, appear in `/api/events`, the brief and the stock page with ex-date and ratio
 - status: open
 
 ## Done

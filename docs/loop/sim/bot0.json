@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-12-10T02:53:56.126842+00:00",
+ "created_at": "2026-12-11T02:37:39.720539+00:00",
  "tables": {
   "portfolio": [
    {
@@ -644,6 +644,14 @@
     "ts": "2026-12-10T02:12:44.543838+00:00",
     "value": 132.82,
     "message": "NVDA: price 132.82 \u2264 145.00"
+   },
+   {
+    "id": 9,
+    "alert_id": 11,
+    "session_date": "2026-12-10",
+    "ts": "2026-12-11T02:12:43.317818+00:00",
+    "value": 134.17,
+    "message": "PEP: price 134.17 \u2264 135.00"
    }
   ],
   "note": [
@@ -1090,6 +1098,54 @@
     "created_by": "cli",
     "created_at": "2026-12-10T02:18:43.291626+00:00",
     "updated_at": "2026-12-10T02:18:43.291632+00:00"
+   },
+   {
+    "id": 38,
+    "account_id": 1,
+    "symbol": "SPY",
+    "kind": "note",
+    "text": "No trades, 12-10 round (CPI day). CPI in line (core 0.2% m/m, 2.9% y/y; headline -0.1% / 3.7%, all = consensus) but S&P -2.91%, NDX -3.25%, XLK -4.1%, VIX 26.2 (+26.5%), fear & greed 4.5 partial (all 5 parts extreme fear). Drivers per Research news: hawkish dot plot (8 officials see 3 more hikes in 2027), AI-credit worries (Nscale, NVDA -5.5%), shutdown possible Friday night. SPY closed 703.50: above my 700 trim line (alert 13), below the 735 re-add (alert 15), so neither rule fires. Account fell -1.52% vs SPY -2.93% thanks to 18.7% cash. Keep the cash through the 12-11 shutdown deadline; re-check NXPI and the re-add on the next session. Trim to ~24% on a close < 700.",
+    "review_on": "2026-12-11",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-12-11T02:18:38.614798+00:00",
+    "updated_at": "2026-12-11T02:18:38.614804+00:00"
+   },
+   {
+    "id": 39,
+    "account_id": 1,
+    "symbol": "NXPI",
+    "kind": "note",
+    "text": "Not buying yet, 12-10 round. NXPI -4.1% to 251.26 on export-curb fears (Research news 12-10 'Stocks Fall 3.9% on Export Fears'), after hours another -3.7% (~242); XLK -4.1%, below its 50d and 200d. Fundamentals unchanged (rev +19.3% y/y, op margin 32.4%, P/E 19.8 vs 5y median 21.1, target mean 301). Wait for semis to stop falling: buy ~$700 on a close above the 12-10 close with XLK not making a new low, after the shutdown deadline.",
+    "review_on": "2026-12-14",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-12-11T02:18:39.533098+00:00",
+    "updated_at": "2026-12-11T02:18:39.533103+00:00"
+   },
+   {
+    "id": 40,
+    "account_id": 1,
+    "symbol": "PEP",
+    "kind": "note",
+    "text": "Alert 11 fired (134.17 < 135), 12-10 round. Not buying: my condition was that estimate cuts stop, and they haven't: next quarter 10 down revisions in the last 7 days, current quarter 2.24 vs 2.43 60 days ago, FY+1 8.59 vs 8.98 90 days ago. Also leadership shake-up and paused supply-chain overhaul (news 12-10). Yield 4.36%, P/E 17.0. Re-look when the 7-day revisions are flat.",
+    "review_on": "2026-12-17",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-12-11T02:18:40.503023+00:00",
+    "updated_at": "2026-12-11T02:18:40.503030+00:00"
+   },
+   {
+    "id": 41,
+    "account_id": 1,
+    "symbol": "META",
+    "kind": "note",
+    "text": "Hold, 12-10 round. META 649.34 (-0.28% on a -2.9% S&P day), above the 200d and the 560 exit. Research headline 12-10: 'Meta's 2-for-1 Stock Split Arrives in January' (no date or ratio confirmation anywhere else in Argus). If it happens, check that Argus and sim.py halve the price and double the qty without a fake -50%. Ex-dividend 12-14 (0.525).",
+    "review_on": "2026-12-14",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-12-11T02:18:41.591484+00:00",
+    "updated_at": "2026-12-11T02:18:41.591491+00:00"
    }
   ],
   "peer_list": [],
