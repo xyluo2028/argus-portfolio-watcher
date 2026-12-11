@@ -1138,7 +1138,8 @@ class Argus:
     def upcoming_events(self, days_ahead: int = EVENTS_DAYS_AHEAD, days_back: int = 7, refresh: bool = True,
                         symbols: list[str] | None = None, portfolio: str | None = None) -> dict:
         """Events for `symbols`, else one portfolio's holdings, else (or for ALL) holdings + watchlist.
-        Without `symbols`, `macro` adds the week's FOMC decision and the next two days' major releases."""
+        Without `symbols`, `macro` adds the week's FOMC decision, the last session's major prints and the next
+        two days' major releases."""
         scoped = not symbols and portfolio and str(portfolio).lower() != ALL
         if symbols:
             syms = [normalize_symbol(x) for x in symbols]
@@ -1307,8 +1308,8 @@ class Argus:
         return out
 
     def macro_brief(self) -> dict:
-        """The FOMC decision of the last week and the major US releases on the next two trading days
-        (`market_context.macro_brief`), from the Markets calendar. The fetch runs in the background and
+        """The FOMC decision of the last week, the major US releases of the last session and the next two
+        trading days (`market_context.macro_brief`), from the Markets calendar. The fetch runs in the background and
         is waited on for MACRO_WAIT_S at most: a slow Nasdaq leaves the brief with the day's last answer
         or the releases kept on disk, never hanging (B-038)."""
         today = datetime.now(NY).date()

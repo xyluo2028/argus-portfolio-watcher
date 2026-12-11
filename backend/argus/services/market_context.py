@@ -18,7 +18,7 @@ import re
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from argus.market_calendar import session_date, sessions_between
+from argus.market_calendar import session_before, session_date, sessions_between
 from argus.services.dividends import add_months
 
 NY, LONDON = ZoneInfo("America/New_York"), ZoneInfo("Europe/London")
@@ -346,12 +346,48 @@ def _rate(v: str | None) -> float | None:
     return float(m[1]) if m else None
 
 
+def _figure(v: str | None) -> tuple[float, str] | None:
+    """A calendar figure as (number, unit): "-0.1%" -> (-0.1, "%"), "193K" -> (193.0, "K"), "55.7" -> (55.7, "")."""
+    m = re.fullmatch(r"\s*([-+\u2212]?\d+(?:\.\d+)?)\s*(%|[KMBT])?\s*", v or "")
+    return (float(m[1].replace("\u2212", "-")), m[2] or "") if m else None
+
+
+def surprise(actual: str | None, consensus: str | None) -> str | None:
+    """"in line", "above" or "below": a print against its consensus; None when either is missing or
+    they aren't comparable (different units)."""
+    a, c = _figure(actual), _figure(consensus)
+    if a is None or c is None or a[1] != c[1]:
+        return None
+    return "in line" if abs(a[0] - c[0]) < 1e-9 else "above" if a[0] > c[0] else "below"
+
+
+def _verdict(words: list[str | None]) -> str | None:
+    """One word for a release's figures (Nasdaq's m/m and y/y rows): their common word, else "mixed"."""
+    known = {w for w in words if w}
+    if not known:
+        return None
+    if len(known) == 1:
+        return known.pop()
+    return "mixed" if {"above", "below"} <= known else (known - {"in line"}).pop()
+
+
+def _grouped(rows: list[dict]) -> dict[tuple, list[dict]]:
+    # One entry per release and time; Nasdaq gives m/m and y/y rows the same name, so their figures are
+    # listed side by side rather than guessed at.
+    groups: dict[tuple, list[dict]] = {}
+    for e in rows:
+        groups.setdefault((e["date"], e["time_et"], e["event"]), []).append(e)
+    return groups
+
+
 def macro_brief(events: list[dict] | None, now: datetime) -> dict:
     """The brief's macro section (B-038), from the curated calendar's rows: the FOMC rate decision of
-    the last MACRO_DECISION_DAYS days (actual vs previous), the major releases on the next
-    MACRO_SESSIONS_AHEAD trading days with their ET time and consensus (today counts until its 4 pm
-    close, so the evening brief looks at tomorrow), and `lines`, the one or two lines every surface
-    shows. No rows give an empty section."""
+    the last MACRO_DECISION_DAYS days (actual vs previous); `released`, the major releases that printed
+    in the last completed session or so far today (at most two sessions, the brief's lookback) with
+    actual against consensus and an in line / above / below word (B-242); `upcoming`, those still
+    without an actual on the next MACRO_SESSIONS_AHEAD trading days with their ET time and consensus
+    (today counts until its 4 pm close, so the evening brief looks at tomorrow); and `lines`, what every
+    surface shows. No rows give an empty section."""
     now = now.astimezone(NY)
     today = now.date()
     rows = [_label(e) for e in events or [] if not _noise(e.get("event") or "")]
@@ -371,30 +407,39 @@ def macro_brief(events: list[dict] | None, now: datetime) -> dict:
         fed = {"date": decision["date"], "time_et": decision["time_et"], "actual": decision["actual"],
                "previous": decision.get("previous"), "consensus": decision.get("consensus"), "change_bp": bp, "text": text}
 
-    first = today if now.hour < 16 else today + timedelta(days=1)
+    keys = ("date", "time_et", "event", "consensus", "previous", "actual")
+    after_close = now.hour >= 16
+    # The last completed session (today once it has closed), and today's prints so far.
+    last_done = today if after_close and sessions_between(today, today) else session_before(today)
+    released = [{k: e.get(k) for k in keys} | {"surprise": surprise(e.get("actual"), e.get("consensus"))}
+                for e in major_releases([e for e in rows if last_done.isoformat() <= e["date"] <= today.isoformat()
+                                         and e.get("actual") and e is not decision])]
+
+    first = today + timedelta(days=1) if after_close else today
     days = sessions_between(first, first + timedelta(days=10))[:MACRO_SESSIONS_AHEAD]
     wanted = {d.isoformat() for d in days}
-    upcoming = [{k: e.get(k) for k in ("date", "time_et", "event", "consensus", "previous", "actual")}
-                for e in major_releases([e for e in rows if e["date"] in wanted and e is not decision])]
+    upcoming = [{k: e.get(k) for k in keys}
+                for e in major_releases([e for e in rows if e["date"] in wanted and not e.get("actual") and e is not decision])]
 
     lines = [fed["text"]] if fed else []
-    if upcoming:
-        # One entry per release and time; Nasdaq gives m/m and y/y rows the same name, so their figures
-        # are listed side by side rather than guessed at.
-        groups: dict[tuple, list[dict]] = {}
-        for e in upcoming:
-            groups.setdefault((e["date"], e["time_et"], e["event"]), []).append(e)
+    if released:
         parts = []
-        for (d, t, name), es in groups.items():
+        for (d, _t, name), es in _grouped(released).items():
+            figs = " · ".join(f"{e['actual']} (cons {e['consensus']})" if e["consensus"] else str(e["actual"]) for e in es)
+            word = _verdict([e["surprise"] for e in es])
+            parts.append(f"{name} {d[5:]}: {figs}" + (f": {word}" if word else ""))
+        lines.append("; ".join(parts))
+    if upcoming:
+        parts = []
+        for (d, t, name), es in _grouped(upcoming).items():
             day = date.fromisoformat(d).strftime("%a %m-%d")
-            if any(e["actual"] for e in es):
-                figs = " · ".join(f"{e['actual'] or '–'} vs {e['consensus'] or '–'}" for e in es)
-                parts.append(f"{name} {day} {t or ''}: {figs}".replace("  ", " "))
-            else:
-                cons = " · ".join(e["consensus"] for e in es if e["consensus"])
-                parts.append(f"{name} {day} {t or ''}".rstrip() + (f", consensus {cons}" if cons else ""))
+            cons = " · ".join(e["consensus"] for e in es if e["consensus"])
+            parts.append(f"{name} {day} {t or ''}".rstrip() + (f", consensus {cons}" if cons else ""))
         lines.append("Next: " + "; ".join(parts))
-    return {"fed_decision": fed, "upcoming": upcoming, "days": sorted(wanted), "lines": lines}
+    elif days and rows and max(e["date"] for e in rows) >= days[-1].isoformat():
+        # The calendar reaches past the window and has nothing major in it: say so, not silence.
+        lines.append(f"No major releases through {days[-1].strftime('%a %m-%d')}")
+    return {"fed_decision": fed, "released": released, "upcoming": upcoming, "days": sorted(wanted), "lines": lines}
 
 
 def build(closes: dict[str, dict[date, float]], curve: dict[date, dict[str, float]] | None,

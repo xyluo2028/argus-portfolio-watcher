@@ -932,9 +932,12 @@ def test_macro_brief_names_a_recent_rate_decision_and_the_next_two_sessions():
     assert m["lines"] == ["Fed +25 bp to 4.25% (12-09)",
                           "Next: CPI Thu 12-10 08:30, consensus 3.7% · -0.1%; Initial Jobless Claims Thu 12-10 08:30, "
                           "consensus 192K; Michigan Consumer Sentiment Fri 12-11 10:00, consensus 53.0"]
-    # Once released, a row shows its actual against the consensus.
+    # Once released, a row leaves Next for the results line, actual against consensus (B-242).
     out = [dict(e, actual="192K" if e["event"] == "Initial Jobless Claims" else e["actual"]) for e in FOMC_WEEK]
-    assert "Initial Jobless Claims Thu 12-10 08:30: 192K vs 192K" in mc.macro_brief(out, datetime(2026, 12, 10, 9, tzinfo=mc.NY))["lines"][1]
+    m9 = mc.macro_brief(out, datetime(2026, 12, 10, 9, tzinfo=mc.NY))
+    assert m9["lines"][1] == "Initial Jobless Claims 12-10: 192K (cons 192K): in line"
+    assert "Jobless" not in m9["lines"][2] and m9["lines"][2].startswith("Next: CPI Thu 12-10 08:30")
+    assert [e["event"] for e in m9["released"]] == ["Initial Jobless Claims"] and m9["released"][0]["surprise"] == "in line"
     # FOMC night: the decision's line, then the next two sessions, without the meeting's own rows.
     night = mc.macro_brief(FOMC_WEEK + [_econ("2026-12-09", "14:00", "FOMC Statement")], datetime(2026, 12, 9, 21, tzinfo=mc.NY))
     assert night["fed_decision"]["text"] == "Fed +25 bp to 4.25% (12-09)" and night["days"] == ["2026-12-10", "2026-12-11"]
@@ -951,8 +954,43 @@ def test_macro_brief_without_a_recent_decision_or_any_rows():
     pending = [_econ("2026-12-09", "14:00", "Fed Interest Rate Decision", None, "4.25%", "4.00%")]
     m = mc.macro_brief(pending, datetime(2026, 12, 9, 10, tzinfo=mc.NY))
     assert m["fed_decision"] is None and m["lines"] == ["Next: Fed Interest Rate Decision Wed 12-09 14:00, consensus 4.25%"]
-    assert mc.macro_brief(None, datetime(2026, 12, 10, 12, tzinfo=mc.NY)) == {"fed_decision": None, "upcoming": [],
-                                                                 "days": ["2026-12-10", "2026-12-11"], "lines": []}
+    assert mc.macro_brief(None, datetime(2026, 12, 10, 12, tzinfo=mc.NY)) == {
+        "fed_decision": None, "released": [], "upcoming": [], "days": ["2026-12-10", "2026-12-11"], "lines": []}
+
+
+CPI_DAY = [
+    _econ("2026-12-09", "14:00", "Fed Interest Rate Decision", "4.25%", "4.25%", "4.00%"),
+    _econ("2026-12-09", "10:00", "JOLTS Job Openings", "7.10M", "7.20M", "7.00M"),  # the session before: dropped
+    _econ("2026-12-10", "08:30", "Core CPI", "0.2%", "0.2%", "0.3%"),
+    _econ("2026-12-10", "08:30", "Core CPI", "2.9%", "2.9%", "2.6%"),
+    _econ("2026-12-10", "08:30", "CPI", "-0.1%", "-0.1%", "0.4%"),
+    _econ("2026-12-10", "08:30", "CPI", "3.7%", "3.7%", "3.7%"),
+    _econ("2026-12-10", "08:30", "Initial Jobless Claims", "193K", "192K", "181K"),
+    _econ("2026-12-15", "08:30", "PPI", None, None, "0.3%"),
+]
+
+
+def test_macro_brief_lists_the_sessions_prints_and_says_when_nothing_major_is_next():
+    """B-242: on CPI evening the brief kept only the Fed line. The last session's major prints now get a
+    line with actual against consensus and a word; with nothing major on the next two sessions it says so."""
+    m = mc.macro_brief(CPI_DAY, datetime(2026, 12, 10, 21, tzinfo=mc.NY))
+    assert m["lines"] == [
+        "Fed +25 bp to 4.25% (12-09)",
+        "Core CPI 12-10: 0.2% (cons 0.2%) · 2.9% (cons 2.9%): in line; CPI 12-10: -0.1% (cons -0.1%) · 3.7% (cons 3.7%): "
+        "in line; Initial Jobless Claims 12-10: 193K (cons 192K): above",
+        "No major releases through Mon 12-14"]
+    assert [e["surprise"] for e in m["released"]] == ["in line"] * 4 + ["above"] and m["upcoming"] == []
+    # The next morning the 12-10 prints are still the last completed session's.
+    assert mc.macro_brief(CPI_DAY, datetime(2026, 12, 11, 8, tzinfo=mc.NY))["lines"][1] == m["lines"][1]
+    # A session later they're gone; Tuesday's PPI, not yet out, is in Next.
+    later = mc.macro_brief(CPI_DAY, datetime(2026, 12, 14, 9, tzinfo=mc.NY))
+    assert later["released"] == [] and later["lines"][-1] == "Next: PPI Tue 12-15 08:30"
+    # A calendar that ends before the window can't vouch for it: no "no major releases" line.
+    assert mc.macro_brief(CPI_DAY[:-1], datetime(2026, 12, 10, 21, tzinfo=mc.NY))["lines"][-1].startswith("Core CPI")
+    # Mixed and below, and figures that can't be compared.
+    assert mc.surprise("0.3%", "0.2%") == "above" and mc.surprise("51.0", "53.0") == "below"
+    assert mc.surprise("193K", "0.2%") is None and mc.surprise(None, "1%") is None
+    assert mc._verdict(["above", "below"]) == "mixed" and mc._verdict(["in line", "below"]) == "below"
 
 
 def test_brief_and_coming_up_carry_the_macro_section(make_argus, monkeypatch, freeze_today, tmp_path):
