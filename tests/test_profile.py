@@ -400,3 +400,70 @@ def test_exposure_looks_through_a_fund_yahoo_has_no_profile_for_with_its_nport_h
     assert {r["key"]: round(r["value"], 2) for r in e["by_sector_lookthrough"]} == \
         {"Unclassified": 880.0, "Technology": 70.0, "Basic Materials": 50.0}
     assert {x["symbol"]: round(x["via_etfs"], 2) for x in e["top_stock_exposure"]} == {"AAPL": 70.0, "LIN": 50.0}
+
+
+def test_issuer_names_meet_sec_titles_and_names_two_companies_share_are_dropped():
+    from argus.providers.sec_edgar import issuer_index, issuer_key, match_issuer
+
+    pairs = [("T-Mobile US Inc", "T-MOBILE US, INC."), ("Lowe's Cos Inc", "LOWES COMPANIES INC"),
+             ("Cooper Cos Inc/The", "COOPER COMPANIES, INC."), ("O'Reilly Automotive Inc", "O REILLY AUTOMOTIVE INC"),
+             ("Amazon.com Inc", "AMAZON COM INC"), ("US Bancorp", "US BANCORP DE"), ("CRH PLC", "CRH PUBLIC LTD CO"),
+             ("Eli Lilly & Co", "ELI LILLY & Co"), ("Medtronic PLC", "Medtronic plc"),
+             ("LyondellBasell Industries NV", "LyondellBasell Industries N.V."),
+             # SEC's surname-first titles
+             ("DR Horton Inc", "HORTON D R INC /DE/"), ("T Rowe Price Group Inc", "PRICE T ROWE GROUP INC"),
+             ("JB Hunt Transport Services Inc", "HUNT J B TRANSPORT SERVICES INC"), ("W R Berkley Corp", "BERKLEY W R CORP")]
+    index = issuer_index([{"cik": i, "ticker": f"T{i}", "name": sec} for i, (_, sec) in enumerate(pairs)])
+    assert [match_issuer(index, nport) for nport, _ in pairs] == [f"T{i}" for i in range(len(pairs))]
+    assert issuer_key("Intuit Inc") != issuer_key("Intel Corp") and match_issuer(index, "Intel Corp") is None
+    index = issuer_index([{"cik": 1, "ticker": "ONB", "name": "OLD NATIONAL BANCORP /IN/"},
+                          {"cik": 1, "ticker": "ONBPO", "name": "OLD NATIONAL BANCORP /IN/"},
+                          {"cik": 2, "ticker": "FBP", "name": "FIRST BANCORP /PR/"},
+                          {"cik": 3, "ticker": "FBNC", "name": "FIRST BANCORP /NC/"}])
+    assert match_issuer(index, "Old National Bancorp") == "ONB"  # common shares first
+    assert match_issuer(index, "First Bancorp") is None  # two First Bancorps: ambiguous
+
+
+class NamedSec(FakeSec):
+    def __init__(self):
+        self.index_calls = 0
+
+    def issuer_tickers(self):
+        from argus.providers.sec_edgar import issuer_index
+        self.index_calls += 1
+        return issuer_index([{"cik": 1, "ticker": "LIN", "name": "Linde plc"},
+                             {"cik": 2, "ticker": "TM", "name": "TOYOTA MOTOR CORP/"}])
+
+
+def test_holdings_past_the_openfigi_budget_get_tickers_from_sec_issuer_names(fund):
+    """B-241: SPY's N-PORT lines past the 100th had no ticker (OpenFIGI was only asked about the largest 100)
+    and were all marked us_listed false, though SEC's company map names them."""
+    fund.market.sec, fund.market.figi = NamedSec(), FakeFigi()
+    fund.HOLDINGS_NAMED = 1  # only Apple (the filing's own ticker) is within the live-lookup budget
+    rows = {r["name"]: r for r in fund.fund_holdings("QQQ")["holdings"]}
+    assert fund.market.figi.jobs == []
+    assert (rows["Linde PLC"]["symbol"], rows["Linde PLC"]["us_listed"]) == ("LIN", True)  # by issuer name
+    # A yen line isn't matched by a US name map (Toyota's ADR is another listing), and OpenFIGI wasn't asked.
+    assert (rows["Toyota Motor Corp"]["symbol"], rows["Toyota Motor Corp"]["us_listed"]) == (None, None)
+    assert (rows["Samsung Electronics GDR"]["symbol"], rows["Samsung Electronics GDR"]["us_listed"]) == (None, False)
+    assert rows["United States Treasury"]["us_listed"] is None and rows["Cash fund"]["us_listed"] is None
+
+    fund.HOLDINGS_NAMED = 100  # OpenFIGI's answer, once asked, wins over the name match
+    rows = {r["name"]: r for r in fund.fund_holdings("QQQ")["holdings"]}
+    assert rows["Toyota Motor Corp"]["symbol"] == "7203.T" and rows["Linde PLC"]["symbol"] == "LIN"
+    assert ("ID_CINS", "G54950103") in fund.market.figi.jobs
+
+
+def test_exposure_counts_every_named_nport_holding_not_just_the_top_10(fund):
+    fund.market.sec, fund.market.figi = NamedSec(), FakeFigi()
+    fund.portfolio = lambda *a, **k: {"portfolio": {"name": "p"},
+                                      "positions": [{"symbol": "QQQ", "market_value": 1000.0, "type": "ETP"},
+                                                    {"symbol": "LIN", "market_value": 500.0, "sector": "Basic Materials"}]}
+    fund.company_profile("QQQ")
+    e = fund.exposure("p")
+    via = {x["symbol"]: round(x["via_etfs"], 2) for x in e["top_stock_exposure"]}
+    # Yahoo's top 10 for QQQ lists NVDA/MSFT; the filing (newer, complete) lists Apple, Linde, Toyota, Samsung.
+    assert via == {"LIN": 50.0, "AAPL": 70.0, "7203.T": 20.0, "005930.KS": 25.0}
+    assert e["lookthrough"] == [{"symbol": "QQQ", "source": "sec", "as_of": "2026-06-30", "holdings": 4,
+                                 "unmatched_pct": 0.0}]
+    assert {r["key"] for r in e["by_sector_lookthrough"]} >= {"Technology"}  # sectors still Yahoo's

@@ -1,8 +1,9 @@
 """Portfolio analysis: exposure (direct and ETF look-through), concentration, drift from
 targets, and what-if trades. Pure functions over summary rows so they're easy to test.
 
-Look-through uses each ETF's sector weights and its published top holdings (typically the
-top 10), so indirect single-stock exposure is a floor, not the full amount.
+Look-through uses each ETF's sector weights and its holdings: every one with a ticker from its latest
+SEC N-PORT filing where the app supplies them, else the published top 10 (then indirect single-stock
+exposure is a floor, not the full amount).
 """
 
 from __future__ import annotations

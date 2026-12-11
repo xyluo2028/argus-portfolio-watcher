@@ -427,6 +427,9 @@ export interface Exposure {
   portfolio: string; total_value: number; by_type: WeightRow[]; by_sector_direct: WeightRow[];
   by_sector_lookthrough: WeightRow[]; concentration: Concentration; funds_without_profile: string[];
   top_stock_exposure: { symbol: string; name?: string; direct: number; via_etfs: number; via: string[]; total: number; total_pct: number }[];
+  /** Per fund, what its look-through holdings come from: every holding with a ticker in its latest SEC
+   * filing ("sec"; unmatched_pct = stock weight with no ticker found), its published top 10, or nothing. */
+  lookthrough?: { symbol: string; source: "sec" | "top_holdings" | null; as_of: string | null; holdings: number; unmatched_pct: number | null }[];
 }
 
 export interface DriftRow { key: string; value: number; weight_pct: number; target_pct: number | null; drift_pp?: number; trade_to_target?: number; outside_band?: boolean }
@@ -460,7 +463,7 @@ export interface Peers extends CompareResult {
 }
 
 export interface FundHolding {
-  symbol: string | null; name: string | null; weight_pct: number; us_listed: boolean;
+  symbol: string | null; name: string | null; weight_pct: number; /** null: no ticker lookup was tried (bonds, cash) */ us_listed: boolean | null;
   value_usd: number | null; country: string | null; kind: "stock" | "bond" | "other";
   maturity?: string | null; coupon_pct?: number | null; price: number | null; change_pct: number | null;
 }

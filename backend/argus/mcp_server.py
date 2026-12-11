@@ -417,7 +417,9 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
     def get_exposure(portfolio: str) -> dict:
         """Where the money is: stock vs ETF split, sector weights direct and looked through ETFs,
         concentration (top-1/5/10 weight, HHI, effective number of positions), and single-stock
-        exposure including indirect holdings via ETFs' published top holdings (a lower bound)."""
+        exposure including indirect holdings via ETFs: every holding with a ticker from the fund's latest
+        SEC N-PORT filing, else its published top 10. `lookthrough` gives per fund the source, filing date
+        and the weight of stock holdings with no matched ticker (not counted)."""
         return argus.exposure(portfolio, quotes_now())
 
     @mcp.tool(annotations=READ)

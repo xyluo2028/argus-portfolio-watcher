@@ -7,6 +7,23 @@ import { BarList, topN } from "../components/BarList";
 import { money, tone, typeMix } from "../format";
 import { useSharedBy } from "../portfolioAccess";
 
+/** What the "via ETFs" amounts rest on, fund by fund (B-241). */
+function lookthroughNote(funds: NonNullable<Exposure["lookthrough"]>): string {
+  const sec = funds.filter((f) => f.source === "sec");
+  const top = funds.filter((f) => f.source === "top_holdings").map((f) => f.symbol);
+  const none = funds.filter((f) => f.source === null).map((f) => f.symbol);
+  const parts: string[] = [];
+  if (sec.length) {
+    const gaps = sec.filter((f) => (f.unmatched_pct ?? 0) >= 0.05).map((f) => `${f.unmatched_pct!.toFixed(1)}% of ${f.symbol}`);
+    const dates = [...new Set(sec.map((f) => f.as_of).filter(Boolean))].sort();
+    parts.push(`Via ETFs uses every holding in the latest SEC filing of ${sec.map((f) => f.symbol).join(", ")}${dates.length ? ` (as of ${dates.join(", ")})` : ""}.`
+      + (gaps.length ? ` Holdings with no matched ticker aren't counted: ${gaps.join(", ")}.` : ""));
+  }
+  if (top.length) parts.push(`For ${top.join(", ")} only the published top holdings count, so those amounts are a lower bound.`);
+  if (none.length) parts.push(`${none.join(", ")} ${none.length > 1 ? "have" : "has"} no holdings data, so nothing counts via ${none.length > 1 ? "them" : "it"}.`);
+  return parts.length ? parts.join(" ") : "No ETFs held.";
+}
+
 function ExposureSection({ portfolio }: { portfolio: string }) {
   const [e, setE] = useState<Exposure | null>(null);
   const [look, setLook] = useState(true);
@@ -46,7 +63,7 @@ function ExposureSection({ portfolio }: { portfolio: string }) {
           )}
         </div>
         <div className="card">
-          <h2>Single-stock exposure <span className="muted small">· incl. via ETF top holdings</span></h2>
+          <h2>Single-stock exposure <span className="muted small">· incl. via ETF holdings</span></h2>
           <div className="table-wrap">
             <table>
               <thead><tr><th>Stock</th><th>Direct</th><th>Via ETFs</th><th>Total</th></tr></thead>
@@ -61,7 +78,7 @@ function ExposureSection({ portfolio }: { portfolio: string }) {
               </tbody>
             </table>
           </div>
-          <p className="small muted">Indirect amounts only count each ETF's published top holdings, so they're a lower bound.</p>
+          <p className="small muted">{lookthroughNote(e.lookthrough ?? [])}</p>
         </div>
       </section>
     </>
