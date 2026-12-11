@@ -557,9 +557,10 @@ export interface Research {
 
 export interface EconEvent { date: string; time_et: string | null; event: string; actual: string | null; consensus: string | null; previous: string | null }
 
-/** The brief's and Coming up's macro section: the week's FOMC decision and the next two trading days' major releases. */
+/** The brief's and Coming up's macro section: the week's FOMC decision, the last session's major prints and the next two trading days' releases. */
 export interface MacroBrief {
   fed_decision: (EconEvent & { change_bp: number | null; text: string }) | null;
+  released: (EconEvent & { surprise: "in line" | "above" | "below" | null })[];
   upcoming: EconEvent[]; days: string[]; lines: string[];
 }
 

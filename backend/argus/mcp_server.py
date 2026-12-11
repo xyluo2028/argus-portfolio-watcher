@@ -305,8 +305,9 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
         Dashboard's Coming up window), every alert of yours fired in the last session (each marked held true/false with its
         lists), notes due for review within 7 days or overdue (on held and watchlist symbols, each
         marked held true/false with its lists), movers >= 3% and earnings (next 7 days, last 3) across every watchlist, each row naming
-        its lists, `macro` (the FOMC rate decision of the last 7 days with actual vs previous, the major US releases on
-        the next 2 trading days with ET time and consensus, and `lines` summing them up), and up to 2 headlines about each holding (up to 12, biggest movers first) since the close before
+        its lists, `macro` (the FOMC rate decision of the last 7 days with actual vs previous, `released`: the major US releases
+        of the last completed session and today so far with actual vs consensus and `surprise` in line/above/below, `upcoming`:
+        those not out yet on the next 2 trading days with ET time and consensus, and `lines` summing them up), and up to 2 headlines about each holding (up to 12, biggest movers first) since the close before
         the last completed session. Write the brief from these facts; say when a section is empty rather than inventing detail."""
         return argus.daily_brief(portfolio, quotes_now(), news=include_news)
 
@@ -316,8 +317,8 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
                    portfolio: str | None = None) -> dict:
         """Earnings (with hour, EPS/revenue estimates, and actuals once reported) and ex-dividend /
         payment dates for `symbols`, else one `portfolio`'s holdings, else all held + watchlist
-        symbols. `held` marks current holdings. Without `symbols`, `macro` has the week's FOMC decision and
-        the next 2 trading days' major US releases."""
+        symbols. `held` marks current holdings. Without `symbols`, `macro` has the week's FOMC decision, the last
+        session's major US releases with actual vs consensus, and the next 2 trading days' releases."""
         return argus.upcoming_events(days_ahead, days_back, symbols=symbols, portfolio=portfolio)
 
     @mcp.tool(annotations=READ)
