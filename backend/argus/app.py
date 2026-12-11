@@ -28,7 +28,7 @@ from argus.models import (AuditLog, CompanyProfile, ValuationModel, DividendHist
 from argus.providers.base import Bar, ProviderError, Quote, short_reason
 from argus.providers.finnhub import FinnhubProvider
 from argus.providers.openfigi import OpenFigiProvider, yahoo_symbol
-from argus.providers.sec_edgar import SecEdgarProvider
+from argus.providers.sec_edgar import SecEdgarProvider, match_issuer
 from argus.providers.yahoo import YahooProvider
 from argus.services import analysis
 from argus.services.accounts import AccountService
@@ -683,7 +683,7 @@ class Argus:
                         self.holdings_overlap(own, profiles.get(row["symbol"], {}))
         return out
 
-    HOLDINGS_NAMED = 100  # largest stock holdings given tickers (OpenFIGI, cached for good)
+    HOLDINGS_NAMED = 100  # largest stock holdings OpenFIGI is asked about per load (its free limit; cached for good)
     HOLDINGS_QUOTED = 50  # of those, quoted for the heatmap
     SECURITY_MAP_RETRY = timedelta(days=30)  # retry ids OpenFIGI couldn't map
 
@@ -744,8 +744,9 @@ class Argus:
         return out
 
     def _nport_rows(self, nport: dict, notes: list[str]) -> list[dict]:
-        """An N-PORT filing's holdings as rows, the largest stock lines named (see _name_holdings)."""
-        rows = [{"symbol": None, "us_listed": False, "name": h["name"] or h["title"],
+        """An N-PORT filing's holdings as rows, the stock lines named (see _name_holdings). `us_listed` is
+        None for a line no lookup was tried on (bonds, cash), False when every lookup came back empty."""
+        rows = [{"symbol": None, "us_listed": None, "name": h["name"] or h["title"],
                  "weight_pct": round(h["weight_pct"], 3), "value_usd": h["value_usd"], "country": h["country"],
                  "kind": "stock" if h["asset_cat"] in ("EC", "EP")
                  else "bond" if h["asset_cat"] in ("DBT", "ABS-MBS", "ABS-O", "ABS-CBDO", "ABS-APCP") else "other",
@@ -755,11 +756,13 @@ class Argus:
         return self._merge_lines(rows)
 
     def _name_holdings(self, rows: list[dict], notes: list[str]) -> None:
-        """Give the largest stock holdings a quotable symbol: the filing's own ticker for US lines,
-        else OpenFIGI's listing in the currency the fund holds (cached, so each id is asked once)."""
-        todo = [r for r in rows if r["kind"] == "stock"][:self.HOLDINGS_NAMED]
+        """Give every stock holding a quotable symbol: the filing's own ticker for US lines, else the
+        listing OpenFIGI gave its CUSIP/ISIN in the currency the fund holds (cached per id, so each is asked
+        once; only the largest HOLDINGS_NAMED are asked per load), else, for a USD line, the ticker SEC's
+        company map gives its issuer name (B-241: SPY's lines past the 100th had no ticker)."""
         keyed: dict[str, tuple[list[dict], dict]] = {}  # id -> (rows holding it, OpenFIGI job)
-        for r in todo:
+        stocks = [r for r in rows if r["kind"] == "stock"]
+        for r in stocks:
             isin, cusip, ticker, currency = r["_ids"]
             country = r["country"]
             if ticker and currency == "USD" and is_plausible_symbol(normalize_symbol(ticker)):
@@ -774,36 +777,57 @@ class Argus:
                 id_type = "ID_ISIN" if key == isin else "ID_CINS" if key[0].isalpha() else "ID_CUSIP"
                 keyed[key] = ([r], {"id_type": id_type, "id": key, "isin": isin, "country": country,
                                     "currency": currency if us_line or currency != "USD" else None})
-        if not keyed:
-            return
-        now = datetime.now(UTC)
-        with session_scope(self.engine) as s:
-            known = {m.id: (m.symbol, m.exchange) for m in s.scalars(select(SecurityMap).where(SecurityMap.id.in_(keyed)))
-                     if m.symbol or now - m.as_of < self.SECURITY_MAP_RETRY}
-        missing = [k for k in keyed if k not in known]
-        figi = self.market.figi
-        if missing and figi is not None:
-            for i in range(0, len(missing), figi.batch):
-                chunk = missing[i:i + figi.batch]
-                try:
-                    got = figi.map([keyed[k][1] for k in chunk])
-                except ProviderError as e:  # rate limited: the rest get names on a later load
-                    log.warning("holdings tickers: %s", e)
-                    notes.append("Some holdings are still being matched to tickers; reload in a minute.")
-                    break
-                with session_scope(self.engine) as s:
-                    for k in chunk:
-                        listing = got.get(k)
-                        ys = yahoo_symbol(*listing) if listing else None
-                        if ys and listing[1] == "US":
-                            ys = normalize_symbol(ys)
-                        upsert(s, SecurityMap, id=k, ticker=listing[0] if listing else None,
-                               exchange=listing[1] if listing else None, symbol=ys, as_of=now)
-                        known[k] = (ys, listing[1] if listing else None)
-        for k, (rs, _) in keyed.items():
-            ys, exch = known.get(k, (None, None))
-            for r in rs if ys else []:
-                r["symbol"], r["us_listed"] = ys, exch == "US"
+        known: dict[str, tuple[str | None, str | None]] = {}
+        if keyed:
+            now = datetime.now(UTC)
+            with session_scope(self.engine) as s:
+                known = {m.id: (m.symbol, m.exchange)
+                         for m in s.scalars(select(SecurityMap).where(SecurityMap.id.in_(keyed)))
+                         if m.symbol or now - m.as_of < self.SECURITY_MAP_RETRY}
+            # Live lookups only for the largest lines: the free OpenFIGI tier answers 250 ids a minute.
+            largest = {id(r) for r in stocks[:self.HOLDINGS_NAMED]}
+            missing = [k for k, (rs, _) in keyed.items() if k not in known and any(id(r) in largest for r in rs)]
+            figi = self.market.figi
+            if missing and figi is not None:
+                for i in range(0, len(missing), figi.batch):
+                    chunk = missing[i:i + figi.batch]
+                    try:
+                        got = figi.map([keyed[k][1] for k in chunk])
+                    except ProviderError as e:  # rate limited: the rest get names on a later load
+                        log.warning("holdings tickers: %s", e)
+                        notes.append("Some holdings are still being matched to tickers; reload in a minute.")
+                        break
+                    with session_scope(self.engine) as s:
+                        for k in chunk:
+                            listing = got.get(k)
+                            ys = yahoo_symbol(*listing) if listing else None
+                            if ys and listing[1] == "US":
+                                ys = normalize_symbol(ys)
+                            upsert(s, SecurityMap, id=k, ticker=listing[0] if listing else None,
+                                   exchange=listing[1] if listing else None, symbol=ys, as_of=now)
+                            known[k] = (ys, listing[1] if listing else None)
+            for k, (rs, _) in keyed.items():
+                if k not in known:
+                    continue
+                ys, exch = known[k]
+                for r in rs:
+                    r["symbol"], r["us_listed"] = (ys, exch == "US") if ys else (None, False)
+        by_name = self._issuer_tickers() if any(r["symbol"] is None and r["_ids"][3] == "USD" for r in stocks) else {}
+        for r in stocks:
+            if r["symbol"] is None and r["_ids"][3] == "USD" and by_name:
+                t = match_issuer(by_name, r["name"])
+                r["symbol"], r["us_listed"] = (normalize_symbol(t), True) if t else (None, False)
+
+    def _issuer_tickers(self) -> dict[str, str]:
+        """SEC's company-name -> ticker index, or {} without SEC access."""
+        sec = self.market.sec
+        if sec is None or not hasattr(sec, "issuer_tickers"):
+            return {}
+        try:
+            return sec.issuer_tickers()
+        except ProviderError as e:
+            log.warning("issuer tickers: %s", e)
+            return {}
 
     @staticmethod
     def _merge_lines(rows: list[dict]) -> list[dict]:
@@ -1954,8 +1978,43 @@ class Argus:
     def exposure(self, ref: str, live_quotes: dict[str, Quote] | None = None) -> dict:
         summ = self.portfolio(ref, True, False, live_quotes)
         rows = summ["positions"]
-        return {"portfolio": summ["portfolio"]["name"],
-                **analysis.exposure(rows, self.fund_profiles([r["symbol"] for r in rows]))}
+        profiles = self.fund_profiles([r["symbol"] for r in rows])
+        # Single-stock look-through counts every holding of a fund's latest N-PORT that has a ticker, not
+        # just the top 10 Yahoo publishes (B-241); `lookthrough` says what each fund's amounts rest on.
+        lookthrough = []
+        for r in rows:
+            sym = r["symbol"]
+            if not analysis.is_fund(r, profiles):
+                continue
+            prof = profiles.get(sym, {})
+            full = self._nport_lookthrough(sym)
+            if full:
+                profiles[sym] = {**prof, "top_holdings": full.pop("top_holdings")}
+                lookthrough.append({"symbol": sym, "source": "sec", **full})
+            else:
+                lookthrough.append({"symbol": sym, "source": "top_holdings" if prof.get("top_holdings") else None,
+                                    "as_of": None, "holdings": len(prof.get("top_holdings", [])), "unmatched_pct": None})
+        return {"portfolio": summ["portfolio"]["name"], **analysis.exposure(rows, profiles), "lookthrough": lookthrough}
+
+    def _nport_lookthrough(self, sym: str) -> dict | None:
+        """Every stock holding with a ticker from a fund's latest N-PORT as look-through top holdings, with
+        the filing date and the weight (percent) of stock holdings no ticker was found for; None without one."""
+        if self.market.sec is None:
+            return None
+        try:
+            nport = self.market.sec.fund_holdings(sym)
+        except ProviderError as e:
+            log.warning("N-PORT look-through %s: %s", sym, e)
+            return None
+        if not nport or not nport["holdings"]:
+            return None
+        stocks = [r for r in self._nport_rows(nport, []) if r["kind"] == "stock"]
+        named = [r for r in stocks if r["symbol"]]
+        if not named:
+            return None
+        return {"top_holdings": [{"symbol": r["symbol"], "name": r["name"], "weight": r["weight_pct"] / 100} for r in named],
+                "as_of": nport["as_of"], "holdings": len(named),
+                "unmatched_pct": round(sum(r["weight_pct"] for r in stocks if not r["symbol"]) + 0.0, 2)}
 
     def targets(self, ref: str, level: str) -> dict[str, float]:
         p = self.portfolios.get_portfolio(ref)

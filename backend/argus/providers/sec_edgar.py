@@ -148,6 +148,7 @@ class SecEdgarProvider:
         self._client = client or httpx.Client(timeout=20.0)
         self._pace = threading.Lock()
         self._last_request = 0.0
+        self._issuers: tuple[float, dict[str, str]] | None = None
 
     def _wait_turn(self) -> None:
         with self._pace:
@@ -251,6 +252,16 @@ class SecEdgarProvider:
         A company with several share classes appears once per ticker."""
         rows = self._fetch_json(TICKERS_URL, "company_tickers.json", TICKERS_MAX_AGE_S)
         return [{"cik": int(r["cik_str"]), "ticker": r["ticker"], "name": r.get("title")} for r in rows.values()]
+
+    def issuer_tickers(self) -> dict[str, str]:
+        """issuer_key(company name) -> ticker, from SEC's ticker map (cached for a week; the index is
+        rebuilt hourly). A name two companies share is left out; a company with several tickers keeps
+        the first, as SEC lists common shares ahead of preferreds."""
+        if self._issuers is not None and time.monotonic() - self._issuers[0] < 3600:
+            return self._issuers[1]
+        index = issuer_index(self.company_tickers())
+        self._issuers = (time.monotonic(), index)
+        return index
 
     def frame(self, concept: str, unit: str, period: str, taxonomy: str = "us-gaap") -> dict[int, dict]:
         """One XBRL fact per company for a period ("CY2025" = a calendar year, "CY2026Q1I" = an
@@ -904,6 +915,60 @@ def latest_nport_from_submissions(subs: dict, cik: int) -> dict | None:
     filed, accn = max(rows)
     return {"index": f"https://www.sec.gov/Archives/edgar/data/{cik}/{accn.replace('-', '')}/{accn}-index.htm",
             "filed": filed}
+
+
+# Words that end a company name without telling companies apart ("Cooper Cos Inc/The", "CRH PUBLIC LTD CO",
+# "US BANCORP DE").
+_NAME_TAIL = {"inc", "incorporated", "corp", "corporation", "co", "company", "plc", "public", "ltd", "limited",
+              "llc", "lp", "sa", "nv", "ag", "se", "the", "new", "class", "cl", "a", "b", "c", "shs", "de"}
+
+
+def _name_words(name: str | None) -> list[str]:
+    n = re.sub(r"[/\\][a-z ]*[/\\]?", " ", (name or "").lower().replace("&", " and "))
+    words = re.sub(r"[^a-z0-9 ]", "", re.sub(r"[.,\-]", " ", n)).split()
+    while words and words[0] == "the":
+        words = words[1:]
+    out: list[str] = []
+    initial = False
+    for w in words:  # initials run together ("D R" -> "dr", "N V" -> "nv") so "HORTON D R" meets "DR Horton"
+        if len(w) == 1 and w.isalpha() and initial:
+            out[-1] += w
+        else:
+            out.append("companies" if w == "cos" else w)
+        initial = len(w) == 1 and w.isalpha()
+    while len(out) > 1 and out[-1] in _NAME_TAIL:
+        out = out[:-1]
+    return out
+
+
+def issuer_key(name: str | None) -> str:
+    """A company name reduced so N-PORT's issuer names meet SEC's ticker-map titles: case, punctuation,
+    spacing, a state tag (/DE/) and legal suffixes dropped ("T-Mobile US Inc" and "T-MOBILE US, INC." ->
+    "tmobileus"; "Lowe's Cos Inc" and "LOWES COMPANIES INC" -> "lowescompanies")."""
+    return "".join(_name_words(name))
+
+
+def _loose_key(name: str | None) -> str:
+    """issuer_key in any word order, for SEC's surname-first titles ("HORTON D R INC", "PRICE T ROWE GROUP")."""
+    return "~" + "".join(sorted(_name_words(name)))
+
+
+def issuer_index(tickers: list[dict]) -> dict[str, str]:
+    """Name keys -> ticker for company_tickers() rows (see match_issuer); a name two companies (CIKs)
+    share is dropped, and a company with several tickers keeps the first."""
+    out: dict[str, tuple[str, int]] = {}
+    clash: set[str] = set()
+    for r in tickers:
+        for k in {issuer_key(r["name"]), _loose_key(r["name"])} - {"", "~"}:
+            if k in out and out[k][1] != r["cik"]:
+                clash.add(k)
+            out.setdefault(k, (r["ticker"], r["cik"]))
+    return {k: t for k, (t, _) in out.items() if k not in clash}
+
+
+def match_issuer(index: dict[str, str], name: str | None) -> str | None:
+    """The ticker issuer_index gives a company name: exact key first, else the same words in any order."""
+    return index.get(issuer_key(name)) or index.get(_loose_key(name)) if name else None
 
 
 def parse_nport(xml: str, keep: int = NPORT_KEEP) -> dict:
