@@ -397,7 +397,8 @@ export interface WatchItem {
 export interface CalEvent {
   symbol: string; kind: "earnings" | "ex_dividend" | "dividend_pay"; date: string; hour: string | null; held: boolean;
   epsEstimate?: number; epsActual?: number; epsSurprisePct?: number; revenueEstimate?: number; revenueActual?: number;
-  ex_date?: string;  // dividend_pay: the ex-date it belongs to; `held` means shares were held going into it
+  ex_date?: string;  // dividend_pay: the ex-date it belongs to
+  entitled?: boolean | null;  // dividends: shares were held going into the ex-date (`held` = a position now); null: ex-date unknown
   estimated?: boolean;  // ex_dividend projected from the payment rhythm
   per_share?: number; amount?: number;  // dividends: expected cash per share, and for the shares held into the ex-date
 }

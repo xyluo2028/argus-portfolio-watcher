@@ -1183,30 +1183,31 @@ class Argus:
                 r["per_share"], r["amount"] = per_share, per_share * shares_at(sym, ex)
 
         for r in rows:
+            # `held`: a current position. Dividends also carry `entitled`: shares were held going into
+            # the ex-date (for a payment, the latest ex-date before it), which is who gets the cash -
+            # not shares bought since, and still shares sold since (B-181).
+            r["held"] = r["symbol"] in held
             if r["kind"] == "earnings":
-                r["held"] = r["symbol"] in held
                 continue
-            # A dividend belongs to whoever held shares going into its ex-date (for a payment, the
-            # latest ex-date before it), not to shares bought since.
             ex = date.fromisoformat(r["date"])
             if r["kind"] == "dividend_pay":
                 prior = [d for d in ex_dates[r["symbol"]] if ex - timedelta(days=dividends_mod.MATCH_DAYS) <= d <= ex]
-                if not prior:  # ex-date unknown: all we can say is whether it's held now
-                    r["held"] = r["symbol"] in held
+                if not prior:  # ex-date unknown: whether it's owed can't be told
+                    r["entitled"] = None
                     continue
                 ex = max(prior)
                 r["ex_date"] = ex.isoformat()
-            r["held"] = shares_at(r["symbol"], ex) > 0
+            r["entitled"] = shares_at(r["symbol"], ex) > 0
             expected(r, r["symbol"], ex)
         if scoped:  # a portfolio's calendar lists only the payments it's owed
-            rows = [r for r in rows if r["kind"] != "dividend_pay" or r["held"]]
+            rows = [r for r in rows if r["kind"] != "dividend_pay" or r["entitled"] is not False]
         # Ex-dates the Dividends page estimates in the window (declared ones are already rows).
         for sym in syms:
             for x in proj[sym]["projected"]:
                 if x["estimated_date"] and x["ex_date"] <= end.isoformat():
                     rows.append({"symbol": sym, "kind": "ex_dividend", "date": x["ex_date"], "hour": None,
                                  "estimated": True, "per_share": x["per_share"], "amount": x["amount"],
-                                 "source": "estimate", "held": x["shares"] > 0})
+                                 "source": "estimate", "held": sym in held, "entitled": x["shares"] > 0})
         rows.sort(key=lambda r: (r["date"], r["symbol"]))
         last = market_status(now)["last_session"]
         past = [_event_happened(r, now, last) for r in rows]

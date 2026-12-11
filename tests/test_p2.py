@@ -635,9 +635,10 @@ def test_dividend_events_follow_ex_date_ownership_and_projection(make_argus, fre
     b = a.daily_brief("late", news=False)
     assert [e["symbol"] for e in b["dividends_upcoming"] if e["kind"] == "dividend_pay"] == []
     early = a.upcoming_events(refresh=False, portfolio="early")["upcoming"]
-    assert [(e["symbol"], e["held"], e["ex_date"]) for e in early] == [("JJJ", True, ex.isoformat())]
+    assert [(e["symbol"], e["held"], e["entitled"], e["ex_date"]) for e in early] == [("JJJ", True, True, ex.isoformat())]
+    assert early[0]["amount"] == pytest.approx(5.0)
     jjj = a.upcoming_events(refresh=False, symbols=["JJJ"])["upcoming"]  # stock page: any portfolio
-    assert [(e["kind"], e["held"]) for e in jjj] == [("dividend_pay", True)]
+    assert [(e["kind"], e["held"], e["entitled"]) for e in jjj] == [("dividend_pay", True, True)]
 
     # (2) + (3) MMM's projected ex-date (moved to a trading day) shows as an estimate, the same date as
     # the Dividends page; AAA's announced ex-date replaces its estimate
@@ -649,6 +650,35 @@ def test_dividend_events_follow_ex_date_ownership_and_projection(make_argus, fre
                           key=lambda r: (r[1], r[0]))
     mmm = next(e for e in b["dividends_upcoming"] if e["symbol"] == "MMM")
     assert mmm["amount"] == pytest.approx(2.5)
+
+
+def test_dividend_events_separate_held_now_from_entitled(make_argus):
+    """B-181: `held` is a current position; `entitled` (and the amount) follows the ex-date."""
+    from argus.db import session_scope
+    from argus.market_calendar import NY
+    from argus.models import DividendHistory, Event
+    from argus.services.dividends import add_months
+
+    today = datetime.now(NY).date()
+    ex, pay = today - timedelta(days=20), today + timedelta(days=3)
+    a = make_argus([FakeQuotes("fake", {s: (100, 100) for s in ("KKK", "LLL", "SPY")})])
+    a.portfolios.create_portfolio("p")
+    now = datetime.now(UTC)
+    a.portfolios.add_transactions("p", [TxnInput("BUY", "KKK", now - timedelta(days=10), 10, 90),   # after the ex-date
+                                        TxnInput("BUY", "LLL", now - timedelta(days=30), 4, 90),    # before it ...
+                                        TxnInput("SELL", "LLL", now - timedelta(days=5), 4, 95)])   # ... sold since
+    a.events.refresh(["KKK", "LLL"])
+    with session_scope(a.engine) as s:
+        for sym in ("KKK", "LLL"):
+            s.add(DividendHistory(symbol=sym, as_of=now, data=[[add_months(ex, -3).isoformat(), 0.5], [ex.isoformat(), 0.5]]))
+            s.add(Event(symbol=sym, kind="dividend_pay", d=pay, data={}, source="t"))
+    rows = {e["symbol"]: e for e in a.upcoming_events(refresh=False, symbols=["KKK", "LLL"])["upcoming"]
+            if e["kind"] == "dividend_pay"}
+    assert (rows["KKK"]["held"], rows["KKK"]["entitled"], rows["KKK"]["amount"]) == (True, False, 0)
+    assert (rows["LLL"]["held"], rows["LLL"]["entitled"]) == (False, True)
+    assert rows["LLL"]["amount"] == pytest.approx(2.0)
+    # The portfolio's own calendar (and so the brief) lists only payments it's owed
+    assert [e for e in a.upcoming_events(refresh=False, portfolio="p")["upcoming"] if e["kind"] == "dividend_pay"] == []
 
 
 def test_announced_ex_date_replaces_a_distant_estimate_and_projections_cross_the_year_end(make_argus):

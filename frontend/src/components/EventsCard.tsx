@@ -51,7 +51,7 @@ export function EventsCard({ symbol, portfolio }: { symbol?: string; portfolio?:
                   <td style={{ textAlign: "left" }}>
                     {KIND[e.kind]}{e.hour && HOUR[e.hour] ? <span className="muted"> · {HOUR[e.hour]}</span> : null}
                     {e.estimated ? <span className="muted" title="Estimated from the payment rhythm"> · est.</span> : null}
-                    {e.kind === "dividend_pay" && !e.held && e.ex_date ? (
+                    {e.kind === "dividend_pay" && e.entitled === false && e.ex_date ? (
                       <span className="muted" title={`No shares held going into the ${day(e.ex_date)} ex-date`}> · not owed</span>
                     ) : null}
                   </td>
