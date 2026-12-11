@@ -317,8 +317,11 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
                    portfolio: str | None = None) -> dict:
         """Earnings (with hour, EPS/revenue estimates, and actuals once reported) and ex-dividend /
         payment dates for `symbols`, else one `portfolio`'s holdings, else all held + watchlist
-        symbols. `held` marks current holdings. Without `symbols`, `macro` has the week's FOMC decision, the last
-        session's major US releases with actual vs consensus, and the next 2 trading days' releases."""
+        symbols. `held` marks current holdings; dividend rows add `entitled` (shares were held going into
+        the ex-date, so the cash is owed; `amount` counts those shares): a stock bought after its ex-date
+        is `held` but not `entitled`, one sold after it is `entitled` but not `held`. Without `symbols`,
+        `macro` has the week's FOMC decision, the last session's major US releases with actual vs
+        consensus, and the next 2 trading days' releases."""
         return argus.upcoming_events(days_ahead, days_back, symbols=symbols, portfolio=portfolio)
 
     @mcp.tool(annotations=READ)
