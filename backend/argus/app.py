@@ -1141,24 +1141,28 @@ class Argus:
         Without `symbols`, `macro` adds the week's FOMC decision, the last session's major prints and the next
         two days' major releases."""
         scoped = not symbols and portfolio and str(portfolio).lower() != ALL
+        now = datetime.now(NY)
+        today = now.date()
+        start, end = today - timedelta(days=days_back), today + timedelta(days=days_ahead)
+        by_pf: dict = {}
+        for t in self.portfolios.active_transactions(portfolio if scoped else ALL):
+            by_pf.setdefault(t.portfolio_id, []).append(t)
         if symbols:
             syms = [normalize_symbol(x) for x in symbols]
         elif scoped:
             syms = sorted(s for s, p in self.portfolios.positions(portfolio).items() if p.is_open)
+            # Positions closed recently may still be owed a payment in the window (shares held into its ex-date).
+            reach = datetime.combine(start - timedelta(days=dividends_mod.MATCH_DAYS), datetime.min.time(), NY)
+            syms += sorted({t.symbol for txns in by_pf.values() for t in txns if t.ts >= reach} - set(syms))
         else:
             syms = self.tracked_symbols()
         refreshed = self.events.refresh(syms) if refresh else {"refreshed": [], "failed": {}}
-        now = datetime.now(NY)
-        today = now.date()
-        start, end = today - timedelta(days=days_back), today + timedelta(days=days_ahead)
-        held = set(syms) if scoped else set(self.held_positions())  # `held` means held in that portfolio
+        held = ({s for s, p in self.portfolios.positions(portfolio).items() if p.is_open} if scoped
+                else set(self.held_positions()))  # `held` means held in that portfolio
         rows = self.events.between(syms, start, end, ["earnings", "ex_dividend", "dividend_pay"])
         announced_ex = self.events.between(syms, start - timedelta(days=dividends_mod.MATCH_DAYS),
                                            end + timedelta(days=ANNOUNCED_REACH_DAYS), ["ex_dividend"])
         histories = self.dividend_histories(syms)
-        by_pf: dict = {}
-        for t in self.portfolios.active_transactions(portfolio if scoped else ALL):
-            by_pf.setdefault(t.portfolio_id, []).append(t)
 
         def shares_at(sym: str, d: date) -> float:
             """Shares held going into day `d` (in this portfolio, else across all), as Dividends counts them."""
@@ -1199,12 +1203,17 @@ class Argus:
                 r["ex_date"] = ex.isoformat()
             r["entitled"] = shares_at(r["symbol"], ex) > 0
             expected(r, r["symbol"], ex)
-        if scoped:  # a portfolio's calendar lists only the payments it's owed
-            rows = [r for r in rows if r["kind"] != "dividend_pay" or r["entitled"] is not False]
+        if scoped:
+            # A portfolio's calendar keeps a closed position's dividends only where it's owed them, and a
+            # payment it isn't owed only beside the ex-date row that explains it (B-247).
+            shown_ex = {(r["symbol"], r["date"]) for r in rows if r["kind"] == "ex_dividend"}
+            rows = [r for r in rows if r.get("entitled") if r["symbol"] not in held] + [
+                r for r in rows if r["symbol"] in held and (r["kind"] != "dividend_pay" or r["entitled"] is not False
+                                                            or (r["symbol"], r.get("ex_date")) in shown_ex)]
         # Ex-dates the Dividends page estimates in the window (declared ones are already rows).
         for sym in syms:
             for x in proj[sym]["projected"]:
-                if x["estimated_date"] and x["ex_date"] <= end.isoformat():
+                if x["estimated_date"] and x["ex_date"] <= end.isoformat() and (sym in held or x["shares"] > 0):
                     rows.append({"symbol": sym, "kind": "ex_dividend", "date": x["ex_date"], "hour": None,
                                  "estimated": True, "per_share": x["per_share"], "amount": x["amount"],
                                  "source": "estimate", "held": sym in held, "entitled": x["shares"] > 0})

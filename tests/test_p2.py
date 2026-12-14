@@ -661,7 +661,7 @@ def test_dividend_events_separate_held_now_from_entitled(make_argus):
 
     today = datetime.now(NY).date()
     ex, pay = today - timedelta(days=20), today + timedelta(days=3)
-    a = make_argus([FakeQuotes("fake", {s: (100, 100) for s in ("KKK", "LLL", "SPY")})])
+    a = make_argus([FakeQuotes("fake", {s: (100, 100) for s in ("KKK", "LLL", "NNN", "SPY")})])
     a.portfolios.create_portfolio("p")
     now = datetime.now(UTC)
     a.portfolios.add_transactions("p", [TxnInput("BUY", "KKK", now - timedelta(days=10), 10, 90),   # after the ex-date
@@ -677,8 +677,25 @@ def test_dividend_events_separate_held_now_from_entitled(make_argus):
     assert (rows["KKK"]["held"], rows["KKK"]["entitled"], rows["KKK"]["amount"]) == (True, False, 0)
     assert (rows["LLL"]["held"], rows["LLL"]["entitled"]) == (False, True)
     assert rows["LLL"]["amount"] == pytest.approx(2.0)
-    # The portfolio's own calendar (and so the brief) lists only payments it's owed
-    assert [e for e in a.upcoming_events(refresh=False, portfolio="p")["upcoming"] if e["kind"] == "dividend_pay"] == []
+    # The portfolio's own calendar (and so the brief) lists the payments it's owed, a sold position's too
+    # (B-247); KKK's isn't owed and its ex-date is out of the window, so it stays out
+    pays = [(e["symbol"], e["held"], e["entitled"]) for e in a.upcoming_events(refresh=False, portfolio="p")["upcoming"]
+            if e["kind"] == "dividend_pay"]
+    assert pays == [("LLL", False, True)]
+    brief = a.daily_brief("p", news=False)["dividends_upcoming"]
+    assert [(e["symbol"], e["kind"]) for e in brief if e["kind"] == "dividend_pay"] == [("LLL", "dividend_pay")]
+    # With the ex-date in the window, KKK's unowed payment shows beside it (amount 0); LLL's ex-date shows
+    # (owed), and a symbol the portfolio never held stays out
+    a.portfolios.create_portfolio("q")
+    a.portfolios.add_transactions("q", [TxnInput("BUY", "NNN", now - timedelta(days=400), 1, 90)])
+    with session_scope(a.engine) as s:
+        for sym in ("KKK", "LLL", "NNN"):
+            s.add(Event(symbol=sym, kind="ex_dividend", d=ex, data={}, source="t"))
+        s.add(Event(symbol="NNN", kind="dividend_pay", d=pay, data={}, source="t"))
+    wide = a.upcoming_events(refresh=False, portfolio="p", days_back=30)
+    rows = [(e["symbol"], e["kind"], e["entitled"]) for e in wide["recent"] + wide["upcoming"]]
+    assert sorted(rows) == [("KKK", "dividend_pay", False), ("KKK", "ex_dividend", False),
+                            ("LLL", "dividend_pay", True), ("LLL", "ex_dividend", True)]
 
 
 def test_announced_ex_date_replaces_a_distant_estimate_and_projections_cross_the_year_end(make_argus):
