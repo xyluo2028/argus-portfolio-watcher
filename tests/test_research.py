@@ -406,3 +406,81 @@ def test_brief_headlines_on_a_weekend_keep_fridays_session(make_argus, monkeypat
     assert [n["headline"] for n in got["LNG"]] == ["Cheniere Energy to join the S&P 500"]
     assert [n["headline"] for n in got["META"]] == ["Meta launches a new model"]
     assert len(a.events.finnhub.calls) <= 6  # one fetch each, plus the session's days when the answer stops short
+
+
+# -- B-244: a bundle whose Yahoo sections came back empty is a failure, cached only briefly ---------
+
+class _Yahoo:
+    name = "yahoo"
+
+    def __init__(self, info, analyst):
+        self.info, self.analyst, self.calls = info, analyst, 0
+
+    def get_info(self, symbol):
+        self.calls += 1
+        return self.info
+
+    def get_analyst(self, symbol):
+        return self.analyst
+
+    def get_statements(self, symbol):
+        return {}
+
+
+NXPI_INFO = {"quoteType": "EQUITY", "longName": "NXP Semiconductors N.V.", "numberOfAnalystOpinions": 28,
+             "targetMeanPrice": 300.89, "recommendationKey": "buy", "recommendationMean": 1.9}
+NXPI_ANALYST = {"recommendations": [_month("0m", sb=8, b=14, h=6)], "eps_trend": {"0y": {"current": 11.2}},
+                "eps_revisions": None, "institutions": None}
+
+
+def test_research_empty_yahoo_sections_are_errors_and_refetched(make_argus):
+    fh = _ColdFinnhub()
+    a = make_argus(fundamentals=[fh])
+    a.market.directory = fh
+    a.market.profile_provider = y = _Yahoo({}, {k: None for k in NXPI_ANALYST})
+
+    first = a.research("NXPI")
+    assert first["partial"] and "info" in first["errors"] and "analyst" in first["errors"]
+    assert a.research("NXPI")["as_of"] == first["as_of"]  # kept briefly...
+    a._research["NXPI"] = (a._research["NXPI"][0] - a.RESEARCH_RETRY_S - 1, first)  # ...then rebuilt
+
+    y.info, y.analyst = NXPI_INFO, NXPI_ANALYST
+    out = a.research("NXPI")
+    assert out["as_of"] != first["as_of"] and not out["partial"]
+    assert "info" not in out["errors"] and "analyst" not in out["errors"]
+    assert out["analysts"]["target_mean"] == 300.89 and out["analysts"]["count"] == 28
+    calls = y.calls
+    assert a.research("NXPI")["as_of"] == out["as_of"] and y.calls == calls  # a full bundle keeps the hour
+
+
+def test_research_funds_and_uncovered_stocks_without_analysts_are_not_flagged(make_argus):
+    fh = _ColdFinnhub()
+    a = make_argus(fundamentals=[fh])
+    a.market.directory = fh
+    empty = {k: None for k in NXPI_ANALYST}
+    a.market.profile_provider = _Yahoo({"quoteType": "ETF", "longName": "SPDR S&P 500 ETF"}, empty)
+    out = a.research("SPY")
+    assert out["fund"] and not out["errors"].get("analyst") and not out["errors"].get("info") and not out["partial"]
+
+    a.market.profile_provider = _Yahoo({"quoteType": "EQUITY", "longName": "Tiny Co"}, empty)  # no coverage
+    out = a.research("TINY")
+    assert "analyst" not in out["errors"] and not out["partial"]
+
+
+def test_yahoo_does_not_keep_an_empty_answer(monkeypatch):
+    from argus.providers import yahoo
+
+    answers = [{}, {"quoteType": "EQUITY"}]
+
+    class T:
+        def __init__(self, sym):
+            self.info = answers.pop(0)
+    monkeypatch.setattr(yahoo, "_yf", lambda: type("yf", (), {"Ticker": T}))
+    p = yahoo.YahooProvider()
+    assert p.get_info("NXPI") == {} and p.get_info("NXPI") == {"quoteType": "EQUITY"}
+    assert p.get_info("NXPI") == {"quoteType": "EQUITY"}  # a real answer is kept
+    calls = []
+    monkeypatch.setattr(yahoo, "_yf", lambda: type("yf", (), {"Ticker": lambda s: calls.append(s) or object()}))
+    p.get_analyst("NXPI")
+    p.get_analyst("NXPI")
+    assert len(calls) == 2  # all-empty analyst data is asked for again

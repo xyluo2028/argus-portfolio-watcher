@@ -214,13 +214,15 @@ class YahooProvider:
         cutoff = datetime.now(UTC).date() - timedelta(days=366 * years)
         return [(ts.date().isoformat(), float(v)) for ts, v in s.items() if ts.date() >= cutoff and v > 0]
 
-    def _memo(self, key: str, fn, ttl: float = INFO_TTL_S):
+    def _memo(self, key: str, fn, ttl: float = INFO_TTL_S, keep=lambda value: True):
         now = time.monotonic()
         with self._info_lock:
             hit = self._info.get(key)
         if hit and now - hit[0] < ttl:
             return hit[1]
         value = fn()
+        if not keep(value):  # an empty answer may be a hiccup: ask again next time (B-244)
+            return value
         with self._info_lock:
             self._info[key] = (now, value)
         return value
@@ -248,7 +250,7 @@ class YahooProvider:
                     out[name] = {str(h): {str(k): (_num(v) if not isinstance(v, str) else v) for k, v in vals.items()}
                                  for h, vals in df.to_dict("index").items()}
             return out
-        return self._memo(f"analyst2:{symbol}", fetch)
+        return self._memo(f"analyst2:{symbol}", fetch, keep=lambda out: any(v is not None for v in out.values()))
 
     def get_statements(self, symbol: str) -> dict:
         """Annual statements, newest first: {"years": [...], "balance"|"income"|"cashflow": {row: [values]}}."""
@@ -281,6 +283,8 @@ class YahooProvider:
             info = _yf().Ticker(to_yahoo(symbol)).info or {}
         except Exception as e:  # noqa: BLE001
             raise ProviderError(f"yahoo info {symbol}: {e}") from e
+        if not info:  # Yahoo sometimes answers with nothing; don't keep that for hours (B-244)
+            return info
         with self._info_lock:
             self._info[symbol] = (now, info)
         return info

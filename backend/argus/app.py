@@ -1818,6 +1818,15 @@ class Argus:
             errors["price_history"] = err
         info = got["info"][0] or {}
         fund = info.get("quoteType") in ("ETF", "MUTUALFUND")
+        # Yahoo can answer with nothing at all (B-244): that's a failure, not a stock without coverage.
+        # An empty `info` is flagged for any symbol; empty analyst data only when the stock has coverage
+        # (or `info` is missing too), since funds and uncovered small caps legitimately have none.
+        if yahoo and not got["info"][1] and not info:
+            errors["info"] = "Yahoo returned no company data"
+        analyst_vals = (got["analyst"][0] or {}).values()
+        if (yahoo and not fund and not got["analyst"][1] and not any(v is not None for v in analyst_vals)
+                and (not info or info.get("numberOfAnalystOpinions"))):
+            errors["analyst"] = "Yahoo returned no analyst data"
         m = cached["metrics"] if cached else {}
         have_fundamentals = bool(m)
         m = m | stats
@@ -1868,8 +1877,9 @@ class Argus:
             "growth": None if fund else research_mod.growth_profile(got["quarterly"][0] or [], got["annual"][0] or [], m, analyst),
             "errors": errors,
             # Inputs missing for a reason that may pass (a rate limit, a provider hiccup): cached only briefly.
-            "partial": _transient(errors.get("price_history")) or not fund and (
-                not have_fundamentals or any(_transient(errors.get(k)) for k in ("fundamentals", "series", "quarterly"))),
+            "partial": _transient(errors.get("price_history")) or _transient(errors.get("info")) or not fund and (
+                not have_fundamentals
+                or any(_transient(errors.get(k)) for k in ("fundamentals", "series", "quarterly", "analyst"))),
         }
 
     # -- DCF calculator ----------------------------------------------------------
