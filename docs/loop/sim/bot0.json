@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-12-11T02:37:39.720539+00:00",
+ "created_at": "2026-12-14T02:29:41.489858+00:00",
  "tables": {
   "portfolio": [
    {
@@ -317,6 +317,22 @@
     "external_id": "sim-2026-12-07-BUY-XLV-2.6945",
     "deleted": false,
     "created_at": "2026-12-08T02:16:09.028187+00:00"
+   },
+   {
+    "id": 20,
+    "portfolio_id": 1,
+    "type": "BUY",
+    "symbol": "NXPI",
+    "qty": 2.7519,
+    "price": 254.3625,
+    "fee": 0.0,
+    "amount": 0.0,
+    "ts": "2026-12-11T21:00:00+00:00",
+    "note": "Starter per note 39 trigger (close 252.00 > 12-10 close 251.26, XLK up, off its low). Thesis note 42: cycle recovery, fwd P/E 13.7, target 301. Exit close < 232.",
+    "source": "api",
+    "external_id": "sim-2026-12-11-BUY-NXPI-2.7519",
+    "deleted": false,
+    "created_at": "2026-12-14T02:16:20.827597+00:00"
    }
   ],
   "target": [],
@@ -578,6 +594,28 @@
     "active": true,
     "created_by": "cli",
     "created_at": "2026-12-08T02:16:23.693901+00:00"
+   },
+   {
+    "id": 16,
+    "account_id": 1,
+    "symbol": "NXPI",
+    "kind": "price_below",
+    "threshold": 232.0,
+    "note": "NXPI thesis exit (note 42)",
+    "active": true,
+    "created_by": "api",
+    "created_at": "2026-12-14T02:16:27.928459+00:00"
+   },
+   {
+    "id": 17,
+    "account_id": 1,
+    "symbol": "NXPI",
+    "kind": "price_above",
+    "threshold": 270.0,
+    "note": "NXPI add to ~10% if XLK back above 50d (note 42)",
+    "active": true,
+    "created_by": "api",
+    "created_at": "2026-12-14T02:16:27.944696+00:00"
    }
   ],
   "alert_event": [
@@ -652,6 +690,14 @@
     "ts": "2026-12-11T02:12:43.317818+00:00",
     "value": 134.17,
     "message": "PEP: price 134.17 \u2264 135.00"
+   },
+   {
+    "id": 10,
+    "alert_id": 11,
+    "session_date": "2026-12-11",
+    "ts": "2026-12-14T02:12:59.764476+00:00",
+    "value": 133.97,
+    "message": "PEP: price 133.97 \u2264 135.00"
    }
   ],
   "note": [
@@ -1146,6 +1192,30 @@
     "created_by": "cli",
     "created_at": "2026-12-11T02:18:41.591484+00:00",
     "updated_at": "2026-12-11T02:18:41.591491+00:00"
+   },
+   {
+    "id": 42,
+    "account_id": 1,
+    "symbol": "NXPI",
+    "kind": "thesis",
+    "text": "BUY ~$700 (starter, ~7.4% of account), 12-11 session, round 037. Note 39's trigger met: NXPI closed 252.00 above the 12-10 close 251.26; XLK closed up 1.2% (156.07) and well above its 11-20 low 148.09; the 12-11 shutdown deadline has passed (Argus has no headline on the outcome). Thesis: analog/auto-industrial cycle recovery at a fair price. Q rev +19.3% y/y, EPS +40% q/q y/y, op margin 33%, FCF margin 25%, P/E TTM 19.8 vs 5y median ~21, fwd P/E 13.7; 28 analysts, target mean 300.9 (+19%). Price sits on the 50d (249.5) and 200d (250.0). Risks: export curbs (12-10 -4.1%), beta 1.85, semis downtrend. Exit: close < 232 (~-9%, below the 50/200d and the post-earnings gap). Add to ~10% on a close > 270 with XLK back above its 50d. Fill is the session mid 254.36 vs close 252.00, so it starts ~-0.9%.",
+    "review_on": "2026-12-28",
+    "archived": false,
+    "created_by": "api",
+    "created_at": "2026-12-14T02:16:18.665210+00:00",
+    "updated_at": "2026-12-14T02:16:18.665216+00:00"
+   },
+   {
+    "id": 43,
+    "account_id": 1,
+    "symbol": "SPY",
+    "kind": "note",
+    "text": "Round 037 (12-11 session). S&P +0.28% (7066), NDX +1.28%, VIX 23.2 (-11%), fear & greed 9.3 partial. SPY 705.29: still between the 700 trim line (alert 13) and the 735 re-add (alert 15), no action. Deployed $700 of cash into NXPI (note 42); cash now ~$1,060 (~11%). Holdings: META +5.9% (JPMorgan top 2027 pick), LNG -3.6% with XLE -4.8% (no company news; Bernstein PT 337), TMUS -2.0% (Starlink noise). Next: PPI Tue 12-15, retail sales Wed 12-16; SPY ex-div est. 12-18. Keep remaining cash for SPY re-add at > 735 or PEP if estimate cuts stop.",
+    "review_on": "2026-12-15",
+    "archived": false,
+    "created_by": "api",
+    "created_at": "2026-12-14T02:16:27.987882+00:00",
+    "updated_at": "2026-12-14T02:16:27.987887+00:00"
    }
   ],
   "peer_list": [],
@@ -1207,12 +1277,12 @@
    },
    {
     "symbol": "NXPI",
-    "name": null,
+    "name": "NXP SEMICONDUCTORS NV",
     "exchange": null,
-    "type": null,
-    "sector": null,
-    "industry": null,
-    "updated_at": "2026-12-10T02:24:20.883111+00:00"
+    "type": "Common Stock",
+    "sector": "Technology",
+    "industry": "Semiconductors",
+    "updated_at": "2026-12-14T02:16:20.832483+00:00"
    },
    {
     "symbol": "PAYX",

@@ -45,6 +45,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r016: at 390 px the Stress table still hides every loss figure (income r016)
 - r017: at 390 px the Dashboard Holdings table puts Price, Value and P&L behind a sideways scroll
 - r035: Markets calendar at 390 px shows Date, Time and Release only; the FOMC actual 4.25% is off-screen (rounds/035/trader.md #2)
+- r037: Dashboard Coming up clips the amount column at 390 px (split out as B-246)
 - status: open
 
 ### B-003 Header badge says "no Finnhub key" when the stream is only switched off
@@ -1203,9 +1204,10 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-169 SPY's quote day low (Finnhub 745.20) disagrees with Argus's own daily bar (Yahoo 747.88)
 - kind: bug · severity: medium
-- reported by: trader r017
+- reported by: trader r017, trader r037
 - evidence: 11-13 session; the quote's low is out of line with the S&P 500 index, VOO and IVV; `sim.py` fills at the quote's (high + low)/2, so the SPY fill was 752.66 rather than ~754.00 from the bar (rounds/017/trader.md #2)
 - note: any fix changes the referee's fill input; flagged for a human
+- r037: NXPI 12-11 quote low 250.575 vs bar low 250.08; fill 254.3625 vs bar mid 254.125, ~$0.65 on the order (rounds/037/trader.md #7)
 - status: open
 
 ### B-170 No alert for a close below the 50-day or 200-day moving average
@@ -1550,7 +1552,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-212 Screener and breadth unavailable ~12 minutes after a restart; the banner says to press Build while a build runs
 - kind: perf · severity: medium
-- reported by: trader r027, trader r028, trader r030, trader r031, trader r032, trader r035, trader r036
+- reported by: trader r027, trader r028, trader r030, trader r031, trader r032, trader r035, trader r036, trader r037
 - evidence: `/api/screener` polled every minute 02:13–02:24 UTC; market-context breadth error says "Screener page → Build" while the startup build is already running; the trader's SPY decision flipped once breadth loaded (rounds/027/trader.md #4)
 - r028: `built: false, building: true, progress: "share bases"` 02:14–02:24, `built: true` at 02:26; the Markets banner said "needs the screener's universe (Screener page → Build)" the whole time; fear & greed read 16 "Partial" (rounds/028/trader.md #2)
 - acceptance: while the screener universe is building, `/api/market-context`'s breadth error (and the Markets/Screener banners) say it is building, with the current stage and minutes elapsed, and do not tell the user to press Build; "press Build" appears only when no build is running and no universe exists; tests: building state → building message with stage; idle unbuilt → Build hint. Where feasible, shorten the startup build (e.g. reuse cached share bases) without changing results
@@ -1562,6 +1564,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r034: 13.2-minute build (02:12–02:25 UTC); fear & greed 19.8 → 30.8 when breadth arrived; the banner was accurate; persisting `data/cache` needs a `scripts/cloud-session.sh` change (for a human) (rounds/034/trader.md #6)
 - r035: 11.4-minute cold build (02:12:14–02:23:40 UTC); fear & greed 18.7 (5 of 7) → 29.9 (7 of 7) once breadth loaded; banner wording now clear (rounds/035/trader.md #5)
 - r036: breadth said "started under a minute ago" at the trader's first market-context call, well after the restart; the build may start on first request rather than at server start (rounds/036/trader.md #5)
+- r037: breadth said "started 1 min ago" at 02:13 UTC; breadth and two fear & greed price components missing for the whole review (rounds/037/trader.md #8)
 - status: done (r028, 35b4572)
 
 ### B-213 A half-day sim trade is stamped 21:00 UTC (4 pm ET), after the 1 pm early close
@@ -1600,9 +1603,10 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-218 Big watchlist moves come with no reason (analyst actions, 8-Ks, sector move)
 - kind: feature · severity: low
-- reported by: trader r028, trader r031
+- reported by: trader r028, trader r031, trader r037
 - evidence: brief `watchlist_movers` UTHR −7.26%, ADBE −3.56% on an up day, with no analyst action, filing or sector comparison in Argus (rounds/028/trader.md #7)
 - r031: TMUS's monthly analyst trend still shows 0 sells after Wells Fargo's downgrade to Sell moved the stock; no analyst-action feed (rounds/031/trader.md #5)
+- r037: LNG −3.6% with no explanation while XLE fell 4.8%; a "moved with its sector" hint would explain it; META +5.9% cause (JPMorgan top pick) only in Research news (rounds/037/trader.md #4)
 - status: open
 
 ### B-219 Yield curve missing from Markets: Treasury's CSV export returns 404, and one failed year drops the whole curve
@@ -1653,6 +1657,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - reported by: trader r032 (related to B-110)
 - evidence: brief run Sunday 21:13 ET has headlines for SPY, META, ADBE only: `movers = by_pct[:3] + by_pct[-3:]` drops the 4th of 7 holdings (LNG, whose S&P 500 inclusion was the weekend's news), and `events.news(days=2)` counts back from now, so Friday's INTU items were already gone; SPY's slot filled with weekend roundups (rounds/032/trader.md #2)
 - acceptance: every holding (up to a cap of ~12, biggest movers first) gets up to 2 headlines that are about it; the news window starts at the last completed session's open (or earlier), not "now − 2 days", so on a weekend or holiday the last session's and since-close news are included; a Sunday-evening brief with a Friday-session item for a non-mover holding includes it; tests: 7 holdings → all 7 get headlines when news exists; weekend timing keeps Friday items; live check on bot0-sim includes LNG and INTU
+- r037 (note): brief META headlines were weekend opinion pieces; the 12-11 cause (JPMorgan top pick) was only in Research news; tracked under B-218 (rounds/037/trader.md #4)
 - status: done (r032, f9024d1)
 
 ### B-226 A broker downgrade to Underweight scores as positive news
@@ -1778,6 +1783,34 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - evidence: META Research news 12-10: "Meta's 2-for-1 Stock Split Arrives in January"; `/api/events` has no split kind, `split_warnings: []`, nothing on the stock page. B-140 handles a split only after it shows in history. `scripts/sim.py` has no split handling, so on the ex-date META (10.9% of the account) would read ≈ −50% unless sim.py adjusts qty (sim.py is off-limits to the loop: for a human) (rounds/036/trader.md #3)
 - acceptance: (to be written when picked) announced splits for held and watchlist symbols, from a free source within the allowed hosts, appear in `/api/events`, the brief and the stock page with ex-date and ratio
 - status: open
+
+### B-244 Research bundle with every Yahoo section empty is reported as success and cached (NXPI)
+- kind: bug · severity: medium
+- reported by: trader r037
+- evidence: `GET /api/research/NXPI` returned analysts all null, `estimates` trend/revisions null, short interest null, with `errors: {}` and `partial: false`; repeats served the same cached bundle; `?refresh=true` returned 28 analysts, target mean 300.89. `_build_research` treats `{}` from `yahoo.get_info` / `get_analyst` as success (rounds/037/trader.md #1)
+- acceptance: for a non-fund symbol, an empty Yahoo `info` or `analyst` result is recorded in `errors` (naming the section), sets `partial: true`, and the bundle gets the short (transient-error) cache lifetime so a later call refetches; a normal non-empty result is cached as before; funds/ETFs, which legitimately lack analyst data, are not flagged; tests cover the empty-info and normal paths
+- status: done (r037, 3f05dcd)
+
+### B-245 No market-wide news: a political or macro event that isn't about one company is invisible
+- kind: feature · severity: medium
+- reported by: trader r037
+- evidence: the 12-11 government shutdown deadline drove the trader's cash plan, but ~140 holding headlines across SPY, META, LNG, TMUS, NXPI had no mention of shutdown/government/funding; Argus has no general news feed (rounds/037/trader.md #2)
+- suggestion: a short "Market news" list from Finnhub `/news?category=general` (already-configured key) on Markets and in the brief
+- status: open
+
+### B-246 Dashboard "Coming up" clips the amount column at phone width
+- kind: ux · severity: low
+- reported by: programmer r036, trader r037
+- evidence: at 390 px rows read "Mon, Dec 14 META Ex-dividend ≈ $0.8|" and "Fri, Dec 18 SPY Ex-dividend · est. ≈ $7.4|", cut at the card edge; no page-level horizontal overflow (rounds/037/trader.md #3)
+- acceptance: at 390 px every Coming up row shows its full amount (e.g. "≈ $0.88", "≈ $7.40") inside the card, with the event label wrapping or truncating instead; no horizontal overflow; desktop layout unchanged; checked with a 390 px and a 1280 px screenshot
+- status: done (r037, ceb8a81)
+
+### B-247 Portfolio-scoped events drop a dividend still owed on a sold position (NVDA 12-23, $1.07)
+- kind: bug · severity: low
+- reported by: trader r037 (follows B-181)
+- evidence: `/api/events` has `NVDA dividend_pay 2026-12-23 held: false, entitled: true, 1.07`, but `/api/events?portfolio=bot0-sim` drops it, and so do the brief's `dividends_upcoming` and Dashboard Coming up; the same filter drops `LNG dividend_pay 11-17` while keeping LNG's 11-09 ex-date (rounds/037/trader.md #5)
+- acceptance: with a portfolio filter, events (and the brief and Coming up, which use them) keep dividend rows of that portfolio's transactions where `entitled` is true even when the symbol is no longer held, and keep pay rows paired with a kept ex-date row of a held symbol; rows for symbols the portfolio never held stay out; a test with a sold-after-ex-date position covers it
+- status: done (r037, 9eaf875)
 
 ## Done
 ### B-134 When Yahoo's daily bar for the last completed session is missing, performance and earnings reactions use the previous close
@@ -1947,6 +1980,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r005: brief top_gainers includes IEF −0.16% (macro r005 #7); also seen by multibagger r005
 - acceptance: the brief's top_gainers contain only positions with change_pct > 0 and top_losers only < 0 (empty lists allowed); Day % and Day P&L for a position bought today use the same base (the fill price, not the prior close) so they agree in sign; tests cover both
 - r006: mover lists confirmed (macro, income, multibagger r006); same-session Day % not checkable with the market closed
+- r037 (note, not reopened): after a same-session buy the Dashboard headline reads "−$0.09 (−0.00%)" while holdings held all session made +$6.42; each figure follows its rule, but the trader suggests splitting held-all-session P&L from today's buys (rounds/037/trader.md #6)
 - status: done (r005, cb40ff3)
 
 ### B-066 Markets "1D" for indexes, futures, FX and crypto uses the wrong prior close
