@@ -529,6 +529,10 @@ td.pick input, th.pick input { cursor: pointer; }
   .bar-row { grid-template-columns: minmax(65px, 100px) minmax(0, 1fr) 56px; }
   .tooltip { left: 12px !important; right: 12px; top: auto !important; bottom: max(12px, env(safe-area-inset-bottom)); }
   .curve-tip { left: 0 !important; transform: none; max-width: 100%; white-space: normal; }
+  /* Coming up: cells wrap between their parts (never inside one) so the amount stays inside the card. */
+  .events-table td { padding: 10px 6px; }
+  .events-table td.wrap { white-space: normal; }
+  .events-table td.wrap > span { white-space: nowrap; }
 }
 
 /* notes due (Dashboard) */
