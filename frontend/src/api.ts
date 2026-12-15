@@ -37,6 +37,8 @@ export interface Quote {
   ext_session: ExtSession | null;
   ext_change: number | null;
   ext_change_pct: number | null;
+  // Cash per share that went ex this session: `change` is then the price move from the unadjusted close.
+  ex_dividend?: number | null;
 }
 
 export type ExtSession = "pre" | "post";

@@ -185,6 +185,11 @@ export function Ticker({ portfolio, live }: { portfolio: string; live: StreamUpd
             <div className="hero-value">{price(quote?.price)}</div>
             <div className={`hero-delta ${tone(quote?.change)}`}>
               {quote?.change == null ? "–" : `${quote.change > 0 ? "+" : quote.change < 0 ? "−" : ""}${Math.abs(quote.change).toFixed(2)}`} ({pct(quote?.change_pct)})
+              {quote?.ex_dividend != null && (
+                <span className="muted small" title="Went ex-dividend this session: the change is the price move from the unadjusted previous close; the dividend counts as income separately">
+                  {" "}· ex-div ${quote.ex_dividend.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 })}
+                </span>
+              )}
               <span className="muted small"> {quote ? `· ${quoteTime(quote, live?.market.session ?? "closed")} · ${quote.source}` : ""}</span>
             </div>
             {quote?.ext_price != null && (

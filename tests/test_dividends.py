@@ -362,3 +362,61 @@ def test_position_sold_after_its_ex_date_still_counts_as_received():
     bnd = out["holdings"][1]
     assert bnd["received_ytd"] == pytest.approx(2.5) and bnd["projected_rest_of_year"] == 0
     assert bnd["next_ex_date_est"] is None and [e["ex_date"] for e in bnd["events"]] == ["2026-09-01"]
+
+
+# -- ex-dividend quotes (B-248) ------------------------------------------------
+EX_DAY, PRIOR = date(2026, 12, 14), date(2026, 12, 11)  # a Monday ex-date and the Friday before it
+
+
+def _ex_date_argus(make_argus, quotes, history=(), declared=False):
+    from argus.db import session_scope, upsert
+    from argus.market_calendar import NY
+    from argus.models import DividendHistory, Event
+    from argus.providers.base import Bar
+    from tests.conftest import FakeQuotes
+
+    a = make_argus([FakeQuotes("yahoo", quotes)])
+    for sym in quotes:
+        a.market._store_bars(sym, "1d", [Bar(datetime.combine(PRIOR, datetime.min.time(), NY), 690, 695, 680, 687.34, 1e7)])
+    with session_scope(a.engine) as s:
+        upsert(s, DividendHistory, symbol="META", as_of=datetime.now(UTC), data=[list(x) for x in history])
+        if declared:
+            s.add(Event(symbol="META", kind="ex_dividend", d=EX_DAY, hour=None, data={}, source="yahoo"))
+    return a
+
+
+def test_ex_date_quote_reports_the_price_move_and_the_dividend(make_argus, freeze_today):
+    freeze_today(EX_DAY)
+    # Yahoo's previous close on the ex-date is the dividend-adjusted 687.34 − 0.525.
+    a = _ex_date_argus(make_argus, {"META": (659.14, 686.815)},
+                       [("2026-09-21", 0.525), ("2026-12-14", 0.525)])
+    [q] = a.quotes(["META"])["quotes"]
+    assert q["prev_close"] == pytest.approx(687.34) and q["ex_dividend"] == 0.525
+    assert q["change"] == pytest.approx(-28.20) and q["change_pct"] == pytest.approx(-4.103, abs=1e-3)
+    # Day P&L is the price move; the dividend is income once, in the accrual, not in the move too.
+    a.portfolios.create_portfolio("p")
+    a.portfolios.add_transactions("p", [TxnInput("BUY", "META", datetime(2026, 11, 2, 15, tzinfo=UTC), 10, 600)])
+    tot = a.portfolio("p")["totals"]
+    assert tot["day_pnl"] == pytest.approx(10 * (659.14 - 687.34), abs=1e-6)
+    assert tot["dividends_accrued"] == pytest.approx(5.25)
+
+
+def test_declared_ex_date_and_unadjusted_provider(make_argus, freeze_today):
+    freeze_today(EX_DAY)
+    # Declared in the calendar before the history has the row: the last payment is the amount.
+    a = _ex_date_argus(make_argus, {"META": (659.14, 686.815)}, [("2026-09-21", 0.525)], declared=True)
+    [q] = a.quotes(["META"])["quotes"]
+    assert (q["prev_close"], q["ex_dividend"]) == (pytest.approx(687.34), 0.525)
+    # A provider whose previous close is already unadjusted keeps it, and still says what went ex.
+    a = _ex_date_argus(make_argus, {"META": (659.14, 687.34)}, [("2026-12-14", 0.525)])
+    [q] = a.quotes(["META"])["quotes"]
+    assert (q["prev_close"], q["ex_dividend"]) == (687.34, 0.525)
+
+
+def test_normal_day_quote_is_unchanged(make_argus, freeze_today):
+    freeze_today(EX_DAY)
+    # No ex-date this session (the last one was in September): the provider's figures stand.
+    a = _ex_date_argus(make_argus, {"META": (659.14, 686.815)}, [("2026-09-21", 0.525)])
+    [q] = a.quotes(["META"])["quotes"]
+    assert (q["prev_close"], q["ex_dividend"]) == (686.815, None)
+    assert q["change_pct"] == pytest.approx(-4.029, abs=1e-3)

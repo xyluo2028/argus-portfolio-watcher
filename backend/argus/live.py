@@ -160,7 +160,7 @@ class LiveHub:
             if live and live.source == "finnhub-ws" and live.as_of > q.as_of:
                 day_figures = {}
                 if q.as_of.astimezone(NY).date() == live.as_of.astimezone(NY).date():
-                    day_figures = {"prev_close": q.prev_close, "open": q.open,
+                    day_figures = {"prev_close": q.prev_close, "ex_dividend": q.ex_dividend, "open": q.open,
                                    "high": max(x for x in (q.high, live.price) if x is not None),
                                    "low": min(x for x in (q.low, live.price) if x is not None)}
                 q = replace(live, ext_price=q.ext_price, ext_as_of=q.ext_as_of, ext_session=q.ext_session, **day_figures)
@@ -303,7 +303,7 @@ class LiveHub:
                 # open/high/low start over (the minute's REST refresh confirms them).
                 self.quotes[symbol] = replace(
                     base, price=price, as_of=ts, source="finnhub-ws", delayed=False,
-                    prev_close=base.price, open=price, high=price, low=price,
+                    prev_close=base.price, ex_dividend=None, open=price, high=price, low=price,
                 )
             else:
                 self.quotes[symbol] = replace(

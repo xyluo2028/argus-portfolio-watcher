@@ -155,7 +155,8 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
     @_tool
     def get_quotes(symbols: list[str]) -> dict:
         """Latest quotes for up to ~50 tickers in one call (price, prev_close, change_pct, as_of,
-        session_date, source). Unknown tickers are listed under `errors`."""
+        session_date, source). On an ex-dividend session `ex_dividend` is the cash per share that went ex and
+        the change is the price move from the unadjusted previous close. Unknown tickers are listed under `errors`."""
         live = quotes_now() or {}
         out = argus.quotes(symbols)
         for q in out["quotes"]:  # prefer streamed prices when the server is running

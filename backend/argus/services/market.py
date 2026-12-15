@@ -24,7 +24,7 @@ from argus.config import Settings
 from argus.db import session_scope, upsert
 from argus.errors import ArgusError
 from argus.market_calendar import NY, market_status, session_before, session_date
-from argus.models import (DividendHistory, ExtQuote, Fundamental, Instrument, PriceBar, QuoteCache, RefreshLog,
+from argus.models import (DividendHistory, Event, ExtQuote, Fundamental, Instrument, PriceBar, QuoteCache, RefreshLog,
                           StockSplit)
 from argus.providers.base import Bar, ProviderError, Quote
 from argus.providers.sec_edgar import freshness, ttm_figures, ttm_free_cash_flow, with_filing_status
@@ -234,7 +234,61 @@ class MarketService:
             errors.setdefault(sym, "unknown symbol or no provider returned a quote")
         for sym in quotes:
             errors.pop(sym, None)
-        return self.attach_extended(quotes, status), errors
+        return self.attach_extended(self.mark_ex_dividends(quotes), status), errors
+
+    def mark_ex_dividends(self, quotes: dict[str, Quote]) -> dict[str, Quote]:
+        """On a symbol's ex-dividend session, measure the day from the unadjusted previous close and
+        say what went ex (B-248). Yahoo's previous close is dividend-adjusted on an ex-date (close − cash),
+        so its change is the total return, not the price move the daily bars show; the dividend is
+        accrued as income on its own (dividends.accrue), so leaving it in the move would count it twice.
+        Ex-dates come from the stored dividend history and declared calendar; the unadjusted close is
+        the stored daily bar. Reads the cache only; quotes it can't place are left as they are."""
+        days = {sym: session_date(q.as_of) for sym, q in quotes.items() if q.prev_close}
+        if not days:
+            return quotes
+        lo, hi = min(days.values()), max(days.values())
+        with session_scope(self.engine) as s:
+            hist = {r.symbol: sorted((date.fromisoformat(d), a) for d, a in r.data or [])
+                    for r in s.scalars(select(DividendHistory).where(DividendHistory.symbol.in_(list(days))))}
+            declared = set(s.execute(select(Event.symbol, Event.d).where(
+                Event.symbol.in_(list(days)), Event.kind == "ex_dividend", Event.d >= lo, Event.d <= hi)).all())
+        # (amount, whether the history holds that ex-date's own row rather than the last one's amount)
+        due: dict[str, tuple[float, bool]] = {}
+        for sym, d in days.items():
+            rows = hist.get(sym, [])
+            if own := [a for x, a in rows if x == d and a > 0]:
+                due[sym] = (own[-1], True)
+            elif (sym, d) in declared and (before := [a for x, a in rows if x < d and a > 0]):
+                due[sym] = (before[-1], False)
+        if not due:
+            return quotes
+        closes = self._closes_on({sym: session_before(days[sym]) for sym in due})
+        out = dict(quotes)
+        for sym, (amount, exact) in due.items():
+            q, c = quotes[sym], closes.get(sym)
+            if not c:
+                continue
+            gap, tol = c - q.prev_close, 0.011 + 0.02 * amount
+            if abs(gap) <= tol:  # the provider's previous close is already the unadjusted one
+                out[sym] = replace(q, ex_dividend=amount)
+            elif abs(gap - amount) <= tol or (not exact and 0.5 * amount <= gap <= 2 * amount):
+                # Adjusted by the cash that went ex; a declared ex-date the history doesn't show yet
+                # (an ETF's varying payout) takes the gap itself as its amount.
+                out[sym] = replace(q, prev_close=c, ex_dividend=amount if abs(gap - amount) <= tol else round(gap, 4))
+        return out
+
+    def _closes_on(self, sessions: dict[str, date]) -> dict[str, float]:
+        """Stored daily close per symbol on the given session, where there is one."""
+        if not sessions:
+            return {}
+        lo = datetime.combine(min(sessions.values()) - timedelta(days=3), datetime.min.time(), UTC)
+        out: dict[str, float] = {}
+        with session_scope(self.engine) as s:
+            for sym, ts, c in s.execute(select(PriceBar.symbol, PriceBar.ts, PriceBar.c).where(
+                    PriceBar.symbol.in_(list(sessions)), PriceBar.interval == "1d", PriceBar.ts >= lo)):
+                if _aware(ts).astimezone(NY).date() == sessions[sym]:
+                    out[sym] = c
+        return out
 
     def attach_extended(self, quotes: dict[str, Quote], status: dict | None = None) -> dict[str, Quote]:
         """Add pre-market / after-hours prices traded since the last regular close (none during the
@@ -290,9 +344,10 @@ class MarketService:
         """Quotes already in the cache and younger than `max_age_s`; never calls a provider."""
         now = datetime.now(UTC)
         with session_scope(self.engine) as s:
-            return {r.symbol: Quote(r.symbol, r.price, r.prev_close, r.open, r.high, r.low, r.as_of, r.source, r.delayed)
-                    for r in s.scalars(select(QuoteCache).where(QuoteCache.symbol.in_(symbols)))
-                    if (now - r.fetched_at).total_seconds() <= max_age_s}
+            quotes = {r.symbol: Quote(r.symbol, r.price, r.prev_close, r.open, r.high, r.low, r.as_of, r.source, r.delayed)
+                      for r in s.scalars(select(QuoteCache).where(QuoteCache.symbol.in_(symbols)))
+                      if (now - r.fetched_at).total_seconds() <= max_age_s}
+        return self.mark_ex_dividends(quotes)
 
     def store_quotes(self, quotes) -> None:
         rows = [dict(symbol=q.symbol, price=q.price, prev_close=q.prev_close, open=q.open, high=q.high, low=q.low,
@@ -466,17 +521,10 @@ class MarketService:
         split-like factor: a split Yahoo's history hasn't caught up with (its quotes adjust first).
         Maps symbol -> (the quote's session, likely ratio). Reads the cache only."""
         prev = {sym: session_before(session_date(q.as_of)) for sym, q in quotes.items() if q.prev_close}
-        if not prev:
-            return {}
-        lo = datetime.combine(min(prev.values()) - timedelta(days=3), datetime.min.time(), UTC)
-        stored: dict[str, dict[date, float]] = {}
-        with session_scope(self.engine) as s:
-            for sym, ts, c in s.execute(select(PriceBar.symbol, PriceBar.ts, PriceBar.c).where(
-                    PriceBar.symbol.in_(list(prev)), PriceBar.interval == "1d", PriceBar.ts >= lo)):
-                stored.setdefault(sym, {})[_aware(ts).astimezone(NY).date()] = c
+        closes = self._closes_on(prev)
         out = {}
         for sym, d in prev.items():
-            c, pc = stored.get(sym, {}).get(d), quotes[sym].prev_close
+            c, pc = closes.get(sym), quotes[sym].prev_close
             if c and rebased(c, pc):
                 out[sym] = (session_date(quotes[sym].as_of), clean_ratio(c / pc))
         return out

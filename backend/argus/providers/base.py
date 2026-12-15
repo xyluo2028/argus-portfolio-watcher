@@ -78,6 +78,9 @@ class Quote:
     ext_price: float | None = None
     ext_as_of: datetime | None = None
     ext_session: str | None = None  # "pre" | "post"
+    # Cash per share going ex in this quote's session (B-248). `prev_close` is then the unadjusted close,
+    # so `change` is the price move; the dividend is income beside it, not part of it.
+    ex_dividend: float | None = None
 
     @property
     def change(self) -> float | None:
