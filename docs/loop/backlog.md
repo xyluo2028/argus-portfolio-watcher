@@ -686,10 +686,11 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-092 ETF pages request SEC financials (502) and show an empty ownership card
 - kind: removal · severity: low
-- reported by: macro r006, macro r008, macro r013, macro r014
+- reported by: macro r006, macro r008, macro r013, macro r014, trader r038
 - evidence: /t/IEF: `GET /api/financials/IEF` 502, "Reported financials" card says ETFs have none; Ownership & short all dashes (rounds/006/investor-macro.md #9)
 - r007: SCHP page still fires a 502 SEC financials call (macro r007 #9)
 - r008: no longer 502s, but GLD's page shows an SEC "Reported financials" table (net income −19.38B, gold mark-to-market) (macro r008)
+- r038: /t/XLV still logs `GET /api/financials/XLV` 502 PROVIDER_ERROR "ETFs and funds have no financials", plus /api/valuation/XLV 404 and /api/fundamental-series/XLV 400 (rounds/038/trader.md #6)
 - status: open
 
 ### B-093 Dividends page ignores announced ex-dates; projections stop at Dec 31
@@ -1193,13 +1194,14 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-168 Argus has no cash balance: value, weights, exposure and risk leave cash out
 - kind: feature · severity: high
-- reported by: trader r017, trader r018, trader r035
+- reported by: trader r017, trader r018, trader r035, trader r038
 - evidence: bot0-sim holds $2,100 cash (21%) of a $10,033 account; the Dashboard shows total value $7,933 and SPY at 44.2% when it is 35% of the account, so the 25%/50% house-rule caps can't be checked in Argus (rounds/017/trader.md #1). Related: B-024
 - note: a fix probably needs a per-portfolio starting-cash/deposit concept; setting it on bot0-sim would be a change to the trader's account outside `scripts/sim.py`, so a human should decide how the loop applies it
 - r018: still open; Dashboard total $8,733 against a $9,933 account (trader r018)
 - r033: after raising $2,256 in sales the Dashboard total fell to $7,754 against a $9,521 account; per-stock caps computed by hand (trader r033 #7)
 - r034: Dashboard total $7,806 against a $9,573 account; SPY reads 36.7% of positions vs 29.9% of the account; the round's decision ("hold 18% cash") can't be seen in Argus (rounds/034/trader.md #5)
 - r035: Dashboard −4.52% vs SPY −3.71% against `sim.py` −4.64% vs −3.93%: different SPY base (11-13 mid vs close) and no cash (rounds/035/trader.md #6)
+- r038: Dashboard excess return −0.05% vs SPY while the account with cash is ~0.5 pp ahead (−7.04% vs −7.55%); SPY shows 34.0% of positions vs 24% of the account (rounds/038/trader.md #2)
 - status: open
 
 ### B-169 SPY's quote day low (Finnhub 745.20) disagrees with Argus's own daily bar (Yahoo 747.88)
@@ -1211,11 +1213,13 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - status: open
 
 ### B-170 No alert for a close below the 50-day or 200-day moving average
-- kind: feature · severity: low
-- reported by: trader r017, trader r025
+- kind: feature · severity: medium
+- reported by: trader r017, trader r025, trader r038
 - evidence: two of the trader's exit rules are MA breaks; alerts only take price/percent conditions (rounds/017/trader.md #6)
 - r025: no "close below" alert at all: NVDA's intraday low 141.17 broke the 145 `price_below` level but the alert didn't fire and nothing shows whether or when it was checked; the trader's exits are close-based (rounds/025/trader.md #2)
-- status: open
+- r038: XLV closed 178.40 below its 50-day 180.67 on 12-14; the fixed 177 alert set when the 50-day was ~177.4 didn't fire, so the exit was only caught by pulling indicators by hand; SPY's 735 re-add line has drifted from the 200-day (735.39) (rounds/038/trader.md #1)
+- acceptance: alerts accept `close_below_sma` / `close_above_sma` with a period (50 or 200), via API, CLI and the alert form; they are evaluated on the last completed session's close against that session's SMA (not intraday), fire once per crossing, and record the close and SMA in the event; tests cover above→below crossing, no fire while already below, and a period with too little history
+- status: done (r038, d9888c5)
 
 ### B-171 Market context's top-level date is Sunday 11-15 while its data is from Friday 11-13
 - kind: ux · severity: low
@@ -1472,8 +1476,9 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-201 An unknown URL renders a blank page (`/stock/BYND`)
 - kind: ux · severity: low
-- reported by: trader r025
+- reported by: trader r025, trader r038
 - evidence: `/stock/BYND` shows an empty body with no not-found message; the stock route is `/t/:symbol` (rounds/025/trader.md #6)
+- r038: `/portfolio` signed in shows only the header and an empty body; the signed-in router has no `*` route while the signed-out one does (frontend/src/App.tsx) (rounds/038/trader.md #7)
 - status: open
 
 ### B-202 Screener EPS TTM mixes share bases across a reverse split (BYND +32.91)
@@ -1552,7 +1557,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-212 Screener and breadth unavailable ~12 minutes after a restart; the banner says to press Build while a build runs
 - kind: perf · severity: medium
-- reported by: trader r027, trader r028, trader r030, trader r031, trader r032, trader r035, trader r036, trader r037
+- reported by: trader r027, trader r028, trader r030, trader r031, trader r032, trader r035, trader r036, trader r037, trader r038
 - evidence: `/api/screener` polled every minute 02:13–02:24 UTC; market-context breadth error says "Screener page → Build" while the startup build is already running; the trader's SPY decision flipped once breadth loaded (rounds/027/trader.md #4)
 - r028: `built: false, building: true, progress: "share bases"` 02:14–02:24, `built: true` at 02:26; the Markets banner said "needs the screener's universe (Screener page → Build)" the whole time; fear & greed read 16 "Partial" (rounds/028/trader.md #2)
 - acceptance: while the screener universe is building, `/api/market-context`'s breadth error (and the Markets/Screener banners) say it is building, with the current stage and minutes elapsed, and do not tell the user to press Build; "press Build" appears only when no build is running and no universe exists; tests: building state → building message with stage; idle unbuilt → Build hint. Where feasible, shorten the startup build (e.g. reuse cached share bases) without changing results
@@ -1565,6 +1570,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r035: 11.4-minute cold build (02:12:14–02:23:40 UTC); fear & greed 18.7 (5 of 7) → 29.9 (7 of 7) once breadth loaded; banner wording now clear (rounds/035/trader.md #5)
 - r036: breadth said "started under a minute ago" at the trader's first market-context call, well after the restart; the build may start on first request rather than at server start (rounds/036/trader.md #5)
 - r037: breadth said "started 1 min ago" at 02:13 UTC; breadth and two fear & greed price components missing for the whole review (rounds/037/trader.md #8)
+- r038: `progress: "share bases"` unchanged 02:12–02:19+ UTC with no count or ETA; fear & greed 5 of 7 for the whole review; suggests n-of-N progress (rounds/038/trader.md #3)
 - status: done (r028, 35b4572)
 
 ### B-213 A half-day sim trade is stamped 21:00 UTC (4 pm ET), after the 1 pm early close
@@ -1595,10 +1601,11 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-217 Calendar's "days missing" note looks like a source failure; the last session's releases drop out of the key view
 - kind: ux · severity: low
-- reported by: trader r028, trader r030, trader r036
+- reported by: trader r028, trader r030, trader r036, trader r038
 - evidence: "Nasdaq calendar: no rows for Fri 12-11, Mon 12-14" shown in the red error box; Monday 11-30's Chicago PMI (57.4 vs 54.2) only under "all releases" while the key view jumps 11-27 → 12-01 (rounds/028/trader.md #5)
 - r030: the key view has no rows for 12-02, the session that just closed; ADP (76K vs 80K) only under all releases (rounds/030/trader.md #3)
 - r036: "Nasdaq calendar: no rows for Thu 12-31" still in the red error box; key view ends 12-23, nothing listed 12-24 → 12-31 (rounds/036/trader.md #4)
+- r038: "no rows for Thu 12-31" again (17 days ahead); near-term calendar complete; the trader judges it the source's publishing horizon and asks to warn only within the next week (rounds/038/trader.md #8)
 - status: open
 
 ### B-218 Big watchlist moves come with no reason (analyst actions, 8-Ks, sector move)
@@ -1793,10 +1800,12 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-245 No market-wide news: a political or macro event that isn't about one company is invisible
 - kind: feature · severity: medium
-- reported by: trader r037
+- reported by: trader r037, trader r038
 - evidence: the 12-11 government shutdown deadline drove the trader's cash plan, but ~140 holding headlines across SPY, META, LNG, TMUS, NXPI had no mention of shutdown/government/funding; Argus has no general news feed (rounds/037/trader.md #2)
 - suggestion: a short "Market news" list from Finnhub `/news?category=general` (already-configured key) on Markets and in the brief
-- status: open
+- r038: the 12-14 sell-off's reason ("US Equity Indexes Drop as Hacking, Outages Hit Big Tech") appeared only as item 6 of META's research news, tagged `about: false`; nothing on Markets or in the brief (rounds/038/trader.md #5)
+- acceptance: `GET /api/market-news` returns recent Finnhub general-news items (headline, source, time, url, summary), deduplicated by headline, newest first, cached briefly, with an `errors` entry (not a 500) when Finnhub is off or fails; Markets shows a "Market news" card with the latest ~10; the brief includes the top few as `market_news`; tests cover dedup, ordering, and the provider-off path
+- status: done (r038, 70dfcc0)
 
 ### B-246 Dashboard "Coming up" clips the amount column at phone width
 - kind: ux · severity: low
@@ -1811,6 +1820,13 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - evidence: `/api/events` has `NVDA dividend_pay 2026-12-23 held: false, entitled: true, 1.07`, but `/api/events?portfolio=bot0-sim` drops it, and so do the brief's `dividends_upcoming` and Dashboard Coming up; the same filter drops `LNG dividend_pay 11-17` while keeping LNG's 11-09 ex-date (rounds/037/trader.md #5)
 - acceptance: with a portfolio filter, events (and the brief and Coming up, which use them) keep dividend rows of that portfolio's transactions where `entitled` is true even when the symbol is no longer held, and keep pay rows paired with a kept ex-date row of a held symbol; rows for symbols the portfolio never held stay out; a test with a sold-after-ex-date position covers it
 - status: done (r037, 9eaf875)
+
+### B-248 On an ex-dividend day "Day %" is the dividend-adjusted move, not the price move (META −4.03% vs −4.10%)
+- kind: bug · severity: low
+- reported by: trader r038
+- evidence: META 12-14 header, brief and watchlist show −27.68 (−4.03%); Argus's own bars 687.34 → 659.14 = −28.20 (−4.10%); the gap is the 0.525 ex-dividend (Yahoo's previous close is dividend-adjusted); the Holdings footnote says Day % is always the stock's own move (rounds/038/trader.md #4)
+- acceptance: on a symbol's ex-dividend session, quotes report change/change_pct against the unadjusted previous close (the price move the bars show) and carry the dividend amount (e.g. `ex_dividend`), and the stock page header shows "ex-div $X" next to Day %; on other days nothing changes; Day P&L keeps reconciling with the dividend accrued separately; tests cover an ex-date quote and a normal day
+- status: done (r038, 660a37e)
 
 ## Done
 ### B-134 When Yahoo's daily bar for the last completed session is missing, performance and earnings reactions use the previous close

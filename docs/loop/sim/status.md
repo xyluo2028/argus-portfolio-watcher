@@ -2,42 +2,43 @@
 
 Play money, started with $10,000.00. Orders fill at the middle of the last US session's range, (high + low) / 2; positions are valued at its close. No trades on days without a new session. Rewritten by `scripts/sim.py report` at the end of every round; the history is in `equity.csv`.
 
-**As of the 2026-12-11 close**
+**As of the 2026-12-14 close**
 
 | | |
 |---|---|
-| Account value | **$9,391.03** (-6.09% since the start) |
-| SPY over the same sessions | -6.51% |
-| Change since the previous session | −$0.09 |
-| Cash | $1,059.95 |
-| Invested (market value) | $8,323.86 |
-| Realized P&L | −$431.04 |
-| Dividends accrued, not yet recorded | $7.22 |
-| Trades so far | 20 |
+| Account value | **$9,295.50** (-7.04% since the start) |
+| SPY over the same sessions | -7.55% |
+| Change since the previous session | −$95.53 |
+| Cash | $2,719.80 |
+| Invested (market value) | $6,567.66 |
+| Realized P&L | −$518.19 |
+| Dividends accrued, not yet recorded | $8.05 |
+| Trades so far | 22 |
 
 ## Positions
 
 | Symbol | Shares | Avg cost | Close | Value | Weight | Unrealized |
 |---|---:|---:|---:|---:|---:|---:|
-| SPY | 3.9525 | 740.44 | 705.29 | $2,787.66 | 29.7% | −$138.92 (-4.75%) |
-| XLV | 6.3215 | 187.06 | 179.46 | $1,134.46 | 12.1% | −$48.05 (-4.06%) |
-| META | 1.5764 | 634.35 | 687.34 | $1,083.52 | 11.5% | +$83.53 (+8.35%) |
-| LNG | 3.234 | 309.21 | 309.21 | $999.99 | 10.6% | −$0.00 (-0.00%) |
-| TMUS | 5.2579 | 171.17 | 158.27 | $832.17 | 8.9% | −$67.83 (-7.54%) |
-| INTU | 2.8563 | 280.07 | 277.49 | $792.59 | 8.4% | −$7.38 (-0.92%) |
-| NXPI | 2.7519 | 254.36 | 252.00 | $693.48 | 7.4% | −$6.50 (-0.93%) |
-| Cash | | | | $1,059.95 | 11.3% | |
+| SPY | 3.2025 | 737.58 | 697.43 | $2,233.52 | 24.0% | −$128.57 (-5.44%) |
+| META | 1.5764 | 634.35 | 659.14 | $1,039.07 | 11.2% | +$39.08 (+3.91%) |
+| LNG | 3.234 | 309.21 | 314.00 | $1,015.48 | 10.9% | +$15.49 (+1.55%) |
+| TMUS | 5.2579 | 171.17 | 157.69 | $829.12 | 8.9% | −$70.88 (-7.88%) |
+| INTU | 2.8563 | 280.07 | 276.06 | $788.51 | 8.5% | −$11.46 (-1.43%) |
+| NXPI | 2.7519 | 254.36 | 240.55 | $661.97 | 7.1% | −$38.01 (-5.43%) |
+| Cash | | | | $2,719.80 | 29.3% | |
 
-## Trades for the 2026-12-11 session
+## Trades for the 2026-12-14 session
 
 | Side | Symbol | Shares | Mid price | Amount | Why |
 |---|---|---:|---:|---:|---|
-| BUY | NXPI | 2.7519 | 254.36 | $699.98 | Starter per note 39 trigger (close 252.00 > 12-10 close 251.26, XLK up, off its low). Thesis note 42: cycle recovery, fwd P/E 13.7, target 301. Exit close < 232. |
+| SELL | SPY | 0.75 | 704.49 | $528.36 | Trim to ~24%: close 697.43 < 700 with weak breadth (note 44, alert 13) |
+| SELL | XLV | 6.3215 | 178.99 | $1,131.49 | Exit: close below 50d (180.67) and health care out of the 1M top three (note 45) |
 
 ## Last 30 sessions
 
 | Session | Account value | Return | SPY | Cash |
 |---|---:|---:|---:|---:|
+| 2026-12-14 | $9,295.50 | -7.04% | -7.55% | $2,719.80 |
 | 2026-12-11 | $9,391.03 | -6.09% | -6.51% | $1,059.95 |
 | 2026-12-10 | $9,391.12 | -6.09% | -6.74% | $1,759.93 |
 | 2026-12-09 | $9,536.33 | -4.64% | -3.93% | $1,759.93 |
