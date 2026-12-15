@@ -1,20 +1,28 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ApiError, api, type AlertRule, type FiredAlert, type StreamUpdate } from "../api";
-
-type Kinds = Record<string, { label: string; unit: string }>;
+import { ApiError, api, type AlertKinds as Kinds, type AlertRule, type FiredAlert, type StreamUpdate } from "../api";
 
 export function AlertForm({ kinds, symbol, onCreated }: { kinds: Kinds; symbol?: string; onCreated: () => void }) {
   const [form, setForm] = useState({ symbol: symbol ?? "", kind: "day_move_pct", threshold: "", note: "" });
   const [error, setError] = useState<string | null>(null);
+  const [created, setCreated] = useState<string | null>(null);  // a moving-average alert's "where it stands now"
   const unit = kinds[form.kind]?.unit ?? "";
+  const choices = kinds[form.kind]?.choices;
+  const pickKind = (kind: string) => {
+    // A moving-average kind takes its period from a list (start on the 50-day); leaving one clears it.
+    const c = kinds[kind]?.choices;
+    const threshold = c ? String(c.includes(50) ? 50 : c[0]) : choices ? "" : form.threshold;
+    setForm({ ...form, kind, threshold });
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setCreated(null);
     try {
-      await api.createAlert({ symbol: form.symbol, kind: form.kind, threshold: Number(form.threshold), note: form.note || undefined });
-      setForm({ ...form, threshold: "", note: "" });
+      const a = await api.createAlert({ symbol: form.symbol, kind: form.kind, threshold: Number(form.threshold), note: form.note || undefined });
+      setCreated(a.now?.text ?? null);
+      setForm({ ...form, threshold: choices ? form.threshold : "", note: "" });
       onCreated();
     } catch (err) {
       const e2 = err as ApiError;
@@ -27,17 +35,24 @@ export function AlertForm({ kinds, symbol, onCreated }: { kinds: Kinds; symbol?:
       <form className="row" onSubmit={submit}>
         {!symbol && <input className="input" placeholder="Symbol" value={form.symbol} required style={{ maxWidth: 110 }}
                            onChange={(e) => setForm({ ...form, symbol: e.target.value })} aria-label="Symbol" />}
-        <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })} aria-label="Rule">
+        <select value={form.kind} onChange={(e) => pickKind(e.target.value)} aria-label="Rule">
           {Object.entries(kinds).map(([k, v]) => <option key={k} value={k}>{v.label.replace("{t}", "…")}</option>)}
         </select>
-        <input className="input" type="number" step="any" min="0" required value={form.threshold} style={{ maxWidth: 110 }}
-               placeholder={unit === "$" ? "Price $" : unit === "%" ? "Percent" : unit === "x" ? "P/E" : "Days"}
-               onChange={(e) => setForm({ ...form, threshold: e.target.value })} aria-label="Threshold" />
+        {choices ? (
+          <select value={form.threshold} onChange={(e) => setForm({ ...form, threshold: e.target.value })} aria-label="Moving average">
+            {choices.map((n) => <option key={n} value={n}>{n}-day</option>)}
+          </select>
+        ) : (
+          <input className="input" type="number" step="any" min="0" required value={form.threshold} style={{ maxWidth: 110 }}
+                 placeholder={unit === "$" ? "Price $" : unit === "%" ? "Percent" : unit === "x" ? "P/E" : "Days"}
+                 onChange={(e) => setForm({ ...form, threshold: e.target.value })} aria-label="Threshold" />
+        )}
         <input className="input" placeholder="Note (optional)" value={form.note}
                onChange={(e) => setForm({ ...form, note: e.target.value })} aria-label="Note" />
         <button className="btn primary">Add alert</button>
       </form>
       {error && <div className="error" style={{ marginTop: 10 }}>{error}</div>}
+      {created && <p className="small text-2" style={{ margin: "8px 0 0" }}>{created}</p>}
     </>
   );
 }

@@ -42,7 +42,7 @@ from argus.services import valuation as valuation_mod
 from argus.providers.french import FrenchFactors
 from argus.providers.macro import MacroProvider
 from argus.services import market_context as context_mod
-from argus.services.alerts import AlertService
+from argus.services.alerts import AlertService, sma_state
 from argus.services.events import EventsService
 from argus.services.lots import build_positions
 from argus.services import performance as performance_mod
@@ -158,7 +158,7 @@ class Argus:
         self.watchlists = WatchlistService(self.engine, resolve=lambda syms: self.market.get_quotes(syms)[1])
         self.market = (market_factory or self._default_market)(self.engine, self.settings)
         self.events = EventsService(self.engine, self.market.directory, self.market.profile_provider)
-        self.alerts = AlertService(self.engine)
+        self.alerts = AlertService(self.engine, sma_state=self.close_vs_sma)
         self.notes = NoteService(self.engine)
         self.snapshots = SnapshotService(self.engine)
         self.account_snapshots = AccountSnapshots(self.engine, on_change=self._records_replaced)
@@ -348,6 +348,19 @@ class Argus:
                 for k, v in computed.items()
             }
         return out
+
+    def close_vs_sma(self, symbol: str, period: int) -> dict:
+        """The last completed session's close against that session's `period`-day simple moving average,
+        and the session it crossed to that side (alerts.sma_state), for close_below/above_sma alerts.
+        Today's bar is left out until the session closes; a late Yahoo bar is taken from the quote, as
+        the chart does (B-175)."""
+        sym = normalize_symbol(symbol)
+        session = date.fromisoformat(market_status()["last_session"])
+        bars = [b for b in self.market.get_history(sym, "2y") if b.ts.astimezone(NY).date() <= session]
+        extra = self._provisional_bar(sym, bars)
+        if extra is not None:
+            bars.append(extra)
+        return sma_state([b.ts.astimezone(NY).date() for b in bars], [b.c for b in bars], period)
 
     def _provisional_bar(self, sym: str, bars: list[Bar]) -> Bar | None:
         """The last completed session's bar from the quote while Yahoo's daily bar is late (B-175), as

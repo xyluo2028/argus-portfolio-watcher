@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, api, type AlertRule, type NoteItem } from "../api";
+import { ApiError, api, type AlertKinds, type AlertRule, type NoteItem } from "../api";
 import { AlertForm, AlertList } from "../pages/Alerts";
 
 /** Thesis, notes and alerts for one symbol (ticker page). */
 export function SymbolNotes({ symbol }: { symbol: string }) {
   const [notes, setNotes] = useState<NoteItem[]>([]);
   const [alerts, setAlerts] = useState<AlertRule[]>([]);
-  const [kinds, setKinds] = useState<Record<string, { label: string; unit: string }>>({});
+  const [kinds, setKinds] = useState<AlertKinds>({});
   const [draft, setDraft] = useState({ text: "", kind: "thesis" as "thesis" | "note", review_on: "" });
   const [error, setError] = useState<string | null>(null);
 

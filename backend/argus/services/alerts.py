@@ -1,4 +1,4 @@
-"""Alert rules evaluated against live quotes, cached fundamentals, events and cost basis.
+"""Alert rules evaluated against live quotes, cached fundamentals, events, cost basis and daily closes.
 
 Each alert fires at most once per trading session (unique alert_id + session_date), and
 fired alerts show up in the UI, the MCP daily brief and `list_alerts`. There are no push
@@ -11,12 +11,15 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Callable
 
-from sqlalchemy import Engine, select
+import pandas as pd
+from sqlalchemy import Engine, func, select
 from sqlalchemy.exc import IntegrityError
 
 from argus import access
 from argus.db import session_scope
 from argus.errors import ArgusError
+from argus.indicators import sma
+from argus.market_calendar import trade_session
 from argus.models import Alert, AlertEvent, AuditLog
 from argus.providers.base import Quote
 from argus.symbols import is_plausible_symbol, normalize_symbol
@@ -25,8 +28,8 @@ from argus.symbols import is_plausible_symbol, normalize_symbol
 @dataclass(frozen=True)
 class Kind:
     label: str  # template; {t} is the formatted threshold
-    unit: str  # how `threshold` reads: "$", "%", "x", "days"
-    needs: str  # quote | fundamentals | events | cost
+    unit: str  # how `threshold` reads: "$", "%", "x", "days", "sma" (a moving average's period in sessions)
+    needs: str  # quote | fundamentals | events | cost | sma
 
 
 KINDS: dict[str, Kind] = {
@@ -42,11 +45,53 @@ KINDS: dict[str, Kind] = {
     "below_cost_pct": Kind("{t} or more below your average cost", "%", "cost"),
     "above_cost_pct": Kind("{t} or more above your average cost", "%", "cost"),
     "earnings_within_days": Kind("Earnings within {t}", "days", "events"),
+    "close_below_sma": Kind("Closes below the {t} moving average", "sma", "sma"),
+    "close_above_sma": Kind("Closes above the {t} moving average", "sma", "sma"),
 }
+SMA_PERIODS = (20, 50, 100, 200)
+
+
+def kinds_info() -> dict[str, dict]:
+    """The kinds as the API and MCP list them; a moving-average kind lists the periods it takes."""
+    return {k: {"label": v.label, "unit": v.unit} | ({"choices": list(SMA_PERIODS)} if v.unit == "sma" else {})
+            for k, v in KINDS.items()}
 
 # Price levels (exits, stops, take-profits) and cost alerts are about a position you hold; selling it
 # all switches them off. Moves, 52-week, P/E and earnings alerts also suit stocks you only watch.
 CLOSES_WITH_POSITION = ("price_above", "price_below", "below_cost_pct", "above_cost_pct")
+
+
+def sma_state(sessions: list[date], closes: list[float], period: int) -> dict:
+    """Where the last session's close sits against that session's `period`-day simple moving average, and
+    `since`: the session it crossed to that side (the first of the current run of closes strictly on it,
+    after a close on the other side or at the average), None when no crossing is in the history."""
+    if len(closes) < period:
+        return {"period": period, "reason": f"only {len(closes)} daily closes; a {period}-day average needs {period}"}
+    avg = [round(float(v), 4) for v in sma(pd.Series(closes, dtype=float), period)]
+
+    def side(i: int) -> str:
+        return "below" if closes[i] < avg[i] else "above" if closes[i] > avg[i] else "at"
+    last = len(closes) - 1
+    now, i = side(last), last
+    while i > period - 1 and side(i - 1) == now:
+        i -= 1
+    since = sessions[i] if now != "at" and i > period - 1 else None
+    return {"period": period, "session": sessions[last].isoformat(), "close": round(closes[last], 4), "sma": avg[last],
+            "side": now, "since": since.isoformat() if since else None}
+
+
+def sma_text(symbol: str, kind: str, m: dict) -> str:
+    """One line on where a moving-average alert stands, for its reply on creation."""
+    if not m or "reason" in m:
+        return f"{symbol}: can't judge the {m.get('period', '')}-day average yet: {m.get('reason', 'no daily closes')}."
+    want = "below" if kind == "close_below_sma" else "above"
+    head = (f"{symbol} closed {m['close']:,.2f} on {m['session']}, {m['side']} its {m['period']}-day average "
+            f"{m['sma']:,.2f}")
+    if m["side"] == want:
+        head += f" (since {m['since']})" if m["since"] else ""
+        back = "above" if want == "below" else "below"
+        return f"{head}. Already {want}: fires after a close back {back} it, then a new close {want}."
+    return f"{head}. Fires on the first close {want} it."
 
 
 def check(kind: str, t: float, q: Quote | None, m: dict, cost: float | None,
@@ -54,6 +99,13 @@ def check(kind: str, t: float, q: Quote | None, m: dict, cost: float | None,
     """Return (fired, observed value, message) or None if the data isn't available."""
     if kind not in KINDS:
         raise ArgusError("INVALID_ARG", f"Unknown alert kind '{kind}'.")
+    if KINDS[kind].needs == "sma":  # m is sma_state() for the last completed session; no quote needed
+        if not m or "reason" in m:
+            return None
+        want = "below" if kind == "close_below_sma" else "above"
+        sign = {"below": "<", "above": ">", "at": "="}[m["side"]]
+        return (m["side"] == want and m["since"] is not None, m["close"],
+                f"closed {m['close']:,.2f} {sign} {m['period']}-day average {m['sma']:,.2f} on {m['session']}")
     needs_price = kind not in ("pe_above", "pe_below", "earnings_within_days")
     if needs_price and q is None:
         return None
@@ -95,8 +147,10 @@ def check(kind: str, t: float, q: Quote | None, m: dict, cost: float | None,
 
 
 class AlertService:
-    def __init__(self, engine: Engine):
+    def __init__(self, engine: Engine, sma_state: Callable[[str, int], dict] | None = None):
         self.engine = engine
+        # (symbol, period) -> sma_state() for the last completed session (Argus.close_vs_sma)
+        self.sma_state = sma_state
 
     def create(self, symbol: str, kind: str, threshold: float, note: str | None = None, actor: str = "cli") -> dict:
         if kind not in KINDS:
@@ -106,13 +160,21 @@ class AlertService:
             raise ArgusError("INVALID_SYMBOL", f"'{sym}' doesn't look like a US ticker.")
         if threshold < 0:
             raise ArgusError("INVALID_ARG", "Threshold must be >= 0 (direction is part of the kind).")
+        if KINDS[kind].unit == "sma" and threshold not in SMA_PERIODS:
+            raise ArgusError("INVALID_ARG", f"A moving-average alert's threshold is its period: {threshold:g} isn't one.",
+                             hint=f"Use one of: {', '.join(map(str, SMA_PERIODS))}")
         with session_scope(self.engine) as s:
             a = Alert(account_id=access.owner(s), symbol=sym, kind=kind, threshold=threshold, note=note, created_by=actor)
             s.add(a)
             s.flush()
             s.add(AuditLog(actor=actor, action="create", entity="alert", entity_id=str(a.id),
                            after={"symbol": sym, "kind": kind, "threshold": threshold}))
-            return self._row(a)
+            row = self._row(a)
+        if KINDS[kind].needs == "sma" and self.sma_state:
+            # Where it stands now: it fires on the next close that crosses, not while it's already there.
+            now = self._sma_for({}, sym, int(threshold))
+            row["now"] = now | {"text": sma_text(sym, kind, now)}
+        return row
 
     def set_active(self, alert_id: int, active: bool, actor: str = "cli") -> dict:
         with session_scope(self.engine) as s:
@@ -158,7 +220,8 @@ class AlertService:
                              .order_by(AlertEvent.ts.desc()))
             return [{"alert_id": a.id, "account_id": a.account_id, "symbol": a.symbol, "kind": a.kind, "threshold": a.threshold,
                      "session_date": ev.session_date.isoformat(), "ts": ev.ts.isoformat(), "value": ev.value,
-                     "message": ev.message, "note": a.note} for ev, a in rows]
+                     "message": ev.message, "note": a.note} | ({"detail": ev.detail} if ev.detail else {})
+                    for ev, a in rows]
 
     def evaluate(self, quotes: dict[str, Quote], metrics: Callable[[str], dict], costs: Callable[[int], dict[str, float]],
                  next_earnings: dict[str, date], session_date: date) -> list[dict]:
@@ -168,8 +231,26 @@ class AlertService:
         with session_scope(self.engine) as s:
             alerts = list(s.scalars(select(Alert).where(Alert.active.is_(True), access.owned(s, Alert.account_id))))
             done = {ev.alert_id for ev in s.scalars(select(AlertEvent).where(AlertEvent.session_date == session_date))}
+            last_fired = dict(s.execute(select(AlertEvent.alert_id, func.max(AlertEvent.session_date)).where(
+                AlertEvent.alert_id.in_([a.id for a in alerts if KINDS[a.kind].needs == "sma"]))
+                .group_by(AlertEvent.alert_id)).all())
+        states: dict[tuple[str, int], dict] = {}
         for a in alerts:
             if a.id in done:
+                continue
+            if KINDS[a.kind].needs == "sma":
+                m = self._sma_for(states, a.symbol, int(a.threshold))
+                res = check(a.kind, a.threshold, None, m, None, None, session_date)
+                if not res or not res[0]:
+                    continue
+                since = date.fromisoformat(m["since"])
+                # Once per crossing: the crossing session must close after the alert was made (not one it
+                # was already past) and come after the last time this alert fired.
+                if since < trade_session(a.created_at) or last_fired.get(a.id, date.min) >= since:
+                    continue
+                _, value, msg = res
+                new += self._record(a, session_date, value, msg,
+                                    {k: m[k] for k in ("period", "session", "close", "sma", "since")})
                 continue
             m = metrics(a.symbol) if KINDS[a.kind].needs == "fundamentals" else {}
             cost = costs(a.account_id).get(a.symbol) if KINDS[a.kind].needs == "cost" else None
@@ -178,19 +259,31 @@ class AlertService:
             if not res or not res[0]:
                 continue
             _, value, msg = res
-            message = f"{a.symbol}: {msg}"
-            try:
-                with session_scope(self.engine) as s:
-                    s.add(AlertEvent(alert_id=a.id, session_date=session_date, value=value, message=message))
-            except IntegrityError:
-                continue  # another process recorded it first
-            new.append({"alert_id": a.id, "account_id": a.account_id, "symbol": a.symbol, "kind": a.kind, "message": message, "note": a.note})
+            new += self._record(a, session_date, value, msg)
         return new
+
+    def _sma_for(self, states: dict, symbol: str, period: int) -> dict:
+        if (symbol, period) not in states:
+            try:
+                states[symbol, period] = self.sma_state(symbol, period) if self.sma_state else {}
+            except ArgusError as e:
+                states[symbol, period] = {"period": period, "reason": e.message}
+        return states[symbol, period]
+
+    def _record(self, a: Alert, session_date: date, value: float | None, msg: str, detail: dict | None = None) -> list[dict]:
+        message = f"{a.symbol}: {msg}"
+        try:
+            with session_scope(self.engine) as s:
+                s.add(AlertEvent(alert_id=a.id, session_date=session_date, value=value, message=message, detail=detail))
+        except IntegrityError:
+            return []  # another process recorded it first
+        return [{"alert_id": a.id, "account_id": a.account_id, "symbol": a.symbol, "kind": a.kind, "message": message,
+                 "note": a.note} | ({"detail": detail} if detail else {})]
 
     @staticmethod
     def _row(a: Alert) -> dict:
         k = KINDS[a.kind]
         t = a.threshold
-        shown = {"$": f"${t:,.2f}", "%": f"{t:g}%", "x": f"{t:g}x", "days": f"{t:g} days"}[k.unit]
+        shown = {"$": f"${t:,.2f}", "%": f"{t:g}%", "x": f"{t:g}x", "days": f"{t:g} days", "sma": f"{t:g}-day"}[k.unit]
         return {"id": a.id, "symbol": a.symbol, "kind": a.kind, "threshold": t, "unit": k.unit,
                 "label": k.label.format(t=shown), "note": a.note, "active": a.active, "created_by": a.created_by}

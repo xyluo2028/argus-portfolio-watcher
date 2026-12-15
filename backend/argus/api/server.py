@@ -28,7 +28,7 @@ from argus.live import LiveHub
 from argus.mcp_server import create_mcp
 from argus.services.accounts import Principal
 from argus.market_calendar import parse_ny_datetime
-from argus.services.alerts import KINDS
+from argus.services.alerts import kinds_info
 from argus.services.portfolio import TxnInput
 from argus.symbols import normalize_symbol
 
@@ -394,7 +394,7 @@ def create_app(argus: Argus | None = None, start_hub: bool = True) -> FastAPI:
         since = date.fromisoformat(hub.status["last_session"])
         return {"alerts": await run(argus.alerts.list, include_inactive),
                 "fired": await run(argus.alerts.fired, since),
-                "kinds": {k: {"label": v.label, "unit": v.unit} for k, v in KINDS.items()}}
+                "kinds": kinds_info()}
 
     @app.post("/api/alerts", status_code=201)
     async def create_alert(request: Request, body: AlertBody):

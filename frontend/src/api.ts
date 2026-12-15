@@ -408,7 +408,11 @@ export interface CalEvent {
 export interface AlertRule {
   id: number; symbol: string; kind: string; threshold: number; unit: string; label: string; note: string | null;
   active: boolean; created_by: string; last_fired?: { session_date: string; message: string };
+  /** On creating a close_below/above_sma alert: where the last close stands against the average (or why it can't be judged). */
+  now?: { period: number; text: string; reason?: string; side?: "below" | "above" | "at"; close?: number; sma?: number; session?: string; since?: string | null };
 }
+
+export type AlertKinds = Record<string, { label: string; unit: string; choices?: number[] }>;
 
 export interface FiredAlert { alert_id: number; symbol: string; kind: string; message: string; note: string | null; session_date?: string; ts?: string }
 
@@ -693,7 +697,7 @@ export const api = {
     return get<{ as_of: string; upcoming: CalEvent[]; recent: CalEvent[]; macro?: MacroBrief }>(`/api/events?${qs}`);
   },
   alerts: (includeInactive = false) =>
-    get<{ alerts: AlertRule[]; fired: FiredAlert[]; kinds: Record<string, { label: string; unit: string }> }>(
+    get<{ alerts: AlertRule[]; fired: FiredAlert[]; kinds: AlertKinds }>(
       `/api/alerts${includeInactive ? "?include_inactive=true" : ""}`),
   createAlert: (body: { symbol: string; kind: string; threshold: number; note?: string }) =>
     send<AlertRule>("POST", "/api/alerts", body),

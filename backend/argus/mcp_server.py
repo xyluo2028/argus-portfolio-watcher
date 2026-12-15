@@ -32,7 +32,7 @@ from argus import access
 from argus.app import EVENTS_DAYS_AHEAD, Argus
 from argus.errors import ArgusError
 from argus.market_calendar import parse_ny_datetime
-from argus.services.alerts import KINDS as ALERT_KINDS
+from argus.services.alerts import kinds_info
 from argus.services.portfolio import TxnInput
 from argus.symbols import normalize_symbol
 
@@ -334,7 +334,7 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
             argus.market_status()["last_session"])
         argus.evaluate_alerts(quotes_now())
         return {"alerts": argus.alerts.list(include_inactive), "fired": argus.alerts.fired(since),
-                "kinds": {k: {"label": v.label, "unit": v.unit} for k, v in ALERT_KINDS.items()}}
+                "kinds": kinds_info()}
 
     @mcp.tool(annotations=READ)
     @_tool
@@ -497,7 +497,10 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
     def set_alert(symbol: str, kind: str, threshold: float, note: str | None = None) -> dict:
         """Create an alert. kind: price_above | price_below ($), day_move_pct | day_gain_pct |
         day_loss_pct (%), near_52w_high | near_52w_low (% from extreme), pe_above | pe_below (x),
-        below_cost_pct | above_cost_pct (% vs the user's average cost), earnings_within_days (days).
+        below_cost_pct | above_cost_pct (% vs the user's average cost), earnings_within_days (days),
+        close_below_sma | close_above_sma (threshold = the moving average's period: 20, 50, 100 or 200;
+        judged on the last completed session's close, fires once per crossing; the reply's `now` says
+        where the close stands, or why it can't be judged yet).
         Fires at most once per trading session; shown in the UI and the daily brief (no push)."""
         return argus.alerts.create(symbol, kind, threshold, note, actor="mcp")
 

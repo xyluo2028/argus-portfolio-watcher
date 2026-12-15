@@ -25,7 +25,7 @@ app = typer.Typer(help="Argus: portfolio monitor for US stocks & ETFs.", no_args
 portfolio_app = typer.Typer(help="Create, list and show portfolios.", no_args_is_help=True)
 txn_app = typer.Typer(help="Record and inspect transactions.", no_args_is_help=True)
 import_app = typer.Typer(help="Import holdings from other tools.", no_args_is_help=True)
-alert_app = typer.Typer(help="Price, move, valuation, cost and earnings alerts.", no_args_is_help=True)
+alert_app = typer.Typer(help="Price, move, moving-average, valuation, cost and earnings alerts.", no_args_is_help=True)
 note_app = typer.Typer(help="Thesis and notes per symbol, with review dates.", no_args_is_help=True)
 snapshot_app = typer.Typer(help="Back up your records to a file, or restore them on another machine.",
                            no_args_is_help=True)
@@ -424,9 +424,11 @@ def events(days: int = 14, as_json: JsonOpt = False):
 
 @alert_app.command("add")
 def alert_add(symbol: str, kind: str, threshold: float, note: str | None = None, as_json: JsonOpt = False):
-    """e.g. `argus alert add NVDA day_move_pct 5` or `argus alert add AMD below_cost_pct 15`."""
+    """e.g. `argus alert add NVDA day_move_pct 5`, `argus alert add AMD below_cost_pct 15`, or
+    `argus alert add XLV close_below_sma 50` (a close below its 50-day average; 20, 50, 100 or 200)."""
     _run(as_json, lambda: _argus().alerts.create(symbol, kind, threshold, note),
-         lambda a: console.print(f"Alert {a['id']}: {a['symbol']} — {a['label']}"))
+         lambda a: console.print(f"Alert {a['id']}: {a['symbol']} — {a['label']}"
+                                 + (f"\n{a['now']['text']}" if a.get("now") else "")))
 
 
 @alert_app.command("list")

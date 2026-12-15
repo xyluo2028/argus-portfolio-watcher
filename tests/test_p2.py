@@ -759,3 +759,97 @@ def test_december_double_payer_on_the_dividends_page(make_argus, freeze_today, d
     second = {2026: "2026-12-18", 2027: "2027-12-20"}[today.year]  # 12-18-2027 is a Saturday
     assert [x for x in ev if x[5:7] == "12"] == [f"{today.year}-12-01", second]
     assert d["by_month"][11]["projected"] + d["by_month"][11]["received"] == pytest.approx(2 * 24.0)
+
+
+# -- close below / above a moving average (B-170) ----------------------------------------------
+
+def _sessions(n: int) -> list[date]:
+    """The last `n` completed sessions, oldest first."""
+    from argus.market_calendar import market_status
+    d = date.fromisoformat(market_status()["last_session"])
+    out = [d]
+    while len(out) < n:
+        out.append(session_before(out[-1]))
+    return out[::-1]
+
+
+def _bars(closes: list[float]):
+    from argus.market_calendar import NY
+    from argus.providers.base import Bar
+    return [Bar(datetime.combine(d, datetime.min.time(), NY).astimezone(UTC), c, c, c, c, 1000)
+            for d, c in zip(_sessions(len(closes)), closes)]
+
+
+def test_sma_state_finds_the_crossing_session():
+    from argus.services.alerts import sma_state
+
+    days = [date(2026, 1, 1) + timedelta(days=i) for i in range(8)]
+    st = sma_state(days, [10, 10, 10, 10, 10, 10, 9, 8], 3)  # above/at -> below on day 7
+    assert st["side"] == "below" and st["since"] == days[6].isoformat() and st["close"] == 8
+    assert check("close_below_sma", 3, None, st, None, None, TODAY)[0] is True
+    assert check("close_above_sma", 3, None, st, None, None, TODAY)[0] is False
+    up = sma_state(days, [10, 9, 8, 7, 6, 5, 9, 12], 3)
+    assert up["side"] == "above" and up["since"] == days[6].isoformat()
+    # Below for the whole history: no crossing seen, so nothing to fire on.
+    assert sma_state(days, [10, 9, 8, 7, 6, 5, 4, 3], 3)["since"] is None
+    short = sma_state(days[:2], [10, 9], 3)
+    assert "only 2 daily closes" in short["reason"]
+    assert check("close_below_sma", 3, None, short, None, None, TODAY) is None
+
+
+def _sma_argus(make_argus, closes):
+    from tests.conftest import FakeHistory
+    return make_argus([FakeQuotes("fake", {"XLV": (closes[-1], closes[-2])})], history=FakeHistory(_bars(closes)))
+
+
+def _backdate(a, alert_id, days=60):
+    from argus.db import session_scope
+    from argus.models import Alert
+    with session_scope(a.engine) as s:
+        s.get(Alert, alert_id).created_at = datetime.now(UTC) - timedelta(days=days)
+
+
+def test_close_below_sma_fires_once_on_the_crossing(make_argus):
+    from argus.market_calendar import market_status
+
+    a = _sma_argus(make_argus, [182.0] * 59 + [178.4])  # XLV closes under its 50-day on the last session
+    alert = a.alerts.create("XLV", "close_below_sma", 50, note="exit rule")
+    assert alert["label"] == "Closes below the 50-day moving average"
+    assert alert["now"]["side"] == "below" and alert["now"]["close"] == 178.4
+    _backdate(a, alert["id"])  # made before that session closed
+    session = date.fromisoformat(market_status()["last_session"])
+    fired = a.alerts.evaluate({}, lambda s: {}, lambda acct: {}, {}, session)
+    assert [f["symbol"] for f in fired] == ["XLV"]
+    assert "closed 178.40 < 50-day average 181.93" in fired[0]["message"]
+    detail = a.alerts.fired(since=date(2000, 1, 1))[0]["detail"]
+    assert detail == {"period": 50, "session": session.isoformat(), "close": 178.4, "sma": 181.928,
+                      "since": session.isoformat()}
+    # Later sessions while it stays below the same crossing: not again.
+    later = session + timedelta(days=1)
+    assert a.alerts.evaluate({}, lambda s: {}, lambda acct: {}, {}, later) == []
+
+    # The record travels with the account's snapshot (scripts/sim.py save / load).
+    doc = a.account_snapshots.export()
+    assert doc["tables"]["alert_event"][0]["detail"]["sma"] == 181.928
+    a.account_snapshots.restore(doc, replace=True, dry_run=False)
+    assert a.alerts.fired(since=date(2000, 1, 1))[0]["detail"] == detail
+
+
+def test_close_below_sma_no_fire_while_already_below(make_argus):
+    # Crossed three sessions ago, before the alert was made: already below, nothing to fire.
+    a = _sma_argus(make_argus, [182.0] * 57 + [178.0, 177.0, 176.5])
+    alert = a.alerts.create("XLV", "close_below_sma", 50)
+    assert "Already below: fires after a close back above it" in alert["now"]["text"]
+    assert a.evaluate_alerts() == []
+
+
+def test_close_below_sma_with_too_little_history(make_argus):
+    # Too little history for a 200-day average: no fire, and the reply says why.
+    b = _sma_argus(make_argus, [100.0] * 119 + [80.0])
+    long_ = b.alerts.create("XLV", "close_below_sma", 200)
+    _backdate(b, long_["id"])
+    assert long_["now"]["reason"] == "only 120 daily closes; a 200-day average needs 200"
+    assert "can't judge the 200-day average yet" in long_["now"]["text"]
+    assert b.evaluate_alerts() == []
+    with pytest.raises(ArgusError):
+        b.alerts.create("XLV", "close_above_sma", 37)  # the period must be one the UI offers
