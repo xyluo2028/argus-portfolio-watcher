@@ -202,6 +202,11 @@ class FinnhubProvider:
         d = self._get("/company-news", symbol=symbol, **{"from": start.isoformat(), "to": end.isoformat()})
         return d if isinstance(d, list) else []
 
+    def general_news(self) -> list[dict]:
+        """Finnhub's market-wide feed (Reuters, CNBC, Bloomberg...): the newest ~100 items, not about one company."""
+        d = self._get("/news", category="general")
+        return d if isinstance(d, list) else []
+
     # -- symbol directory ---------------------------------------------------
     def symbol_directory(self) -> dict[str, SymbolInfo]:
         """All US symbols (one call, cached on disk for a week and in memory)."""

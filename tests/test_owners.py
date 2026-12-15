@@ -372,7 +372,8 @@ def _api_routes(app) -> set[tuple[str, str]]:
 # Shared market data, or routes about the caller's own account and sign-in (tests/test_accounts.py).
 NOT_PER_ACCOUNT = {
     ("GET", "/api/market-status"), ("GET", "/api/quotes"), ("GET", "/api/screener"), ("POST", "/api/screener"),
-    ("POST", "/api/screener/rebuild"), ("GET", "/api/market-context"), ("GET", "/api/research/{symbol}"),
+    ("POST", "/api/screener/rebuild"), ("GET", "/api/market-context"), ("GET", "/api/market-news"),
+    ("GET", "/api/research/{symbol}"),
     ("GET", "/api/returns/{symbol}"), ("GET", "/api/history/{symbol}"), ("GET", "/api/fundamental-series/{symbol}"),
     ("GET", "/api/profile/{symbol}"), ("GET", "/api/holdings/{symbol}"), ("GET", "/api/fundamentals/{symbol}"),
     ("GET", "/api/earnings/{symbol}"), ("GET", "/api/financials/{symbol}"), ("GET", "/api/compare"),
@@ -531,7 +532,7 @@ def test_the_live_stream_is_per_account(argus, two):
 
 MCP_NOT_PER_ACCOUNT = {"market_status", "get_quotes", "get_price_history", "get_fund_holdings", "get_fundamentals",
                        "get_financials", "compare_symbols", "search_symbol", "get_research", "get_market_context",
-                       "screen_stocks"}
+                       "get_market_news", "screen_stocks"}
 
 
 def _tool(mcp, name, args):

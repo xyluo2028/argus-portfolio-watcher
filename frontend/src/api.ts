@@ -579,6 +579,19 @@ export interface StockBreadth {
   highs: string[]; lows: string[];
 }
 
+export interface MarketNewsItem {
+  ts: string;
+  headline: string;
+  source: string | null;
+  url: string | null;
+  summary: string | null;
+}
+
+export interface MarketNews {
+  items: MarketNewsItem[];
+  errors: Record<string, string>;
+}
+
 export interface MarketContext {
   as_of: string; periods: string[]; errors: Record<string, string>;
   /** The raw error text where it says more than `errors`' short reason (B-158). */
@@ -676,6 +689,7 @@ export const api = {
   screen: (body: { filters: Record<string, (number | null)[]>; sort: string; descending: boolean; limit?: number; include_otc?: boolean; offset?: number; symbols?: string[] }) =>
     send<ScreenResult>("POST", "/api/screener", body),
   marketContext: () => get<MarketContext>("/api/market-context"),
+  marketNews: (limit = 10) => get<MarketNews>(`/api/market-news?limit=${limit}`),
   research: (symbol: string) => get<Research>(`/api/research/${enc(symbol)}`),
   returnBases: (symbol: string) => get<ReturnBases>(`/api/returns/${enc(symbol)}`),
   peers: (symbol: string) => get<Peers>(`/api/peers/${enc(symbol)}`),

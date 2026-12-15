@@ -238,6 +238,10 @@ def create_app(argus: Argus | None = None, start_hub: bool = True) -> FastAPI:
     async def market_context():
         return await run(argus.market_context)
 
+    @app.get("/api/market-news")
+    async def market_news(limit: int = Query(10, ge=1, le=50)):
+        return await run(argus.market_news, limit)
+
     @app.get("/api/research/{symbol}")
     async def research(symbol: str, refresh: bool = False):
         return await run(argus.research, symbol, dict(hub.quotes), refresh)

@@ -6,7 +6,9 @@ no earnings rows.
 
 from __future__ import annotations
 
+import html
 import logging
+import re
 from datetime import UTC, date, datetime, time, timedelta
 
 from sqlalchemy import Engine, delete, select
@@ -23,6 +25,7 @@ LOOKBACK_DAYS = 100  # a full quarter back, so the last report is always known
 HORIZON_DAYS = 100
 REFRESH_KEY = "events100"  # RefreshLog prefix; renamed when the window changes so stored events refetch
 NEWS_TTL = timedelta(hours=1)
+MARKET_NEWS_TTL = timedelta(minutes=5)
 SESSION_NEWS_CAP = 10  # a session's headlines kept beyond `limit` when newer ones would push them out
 CALENDAR_KINDS = ("earnings", "ex_dividend", "dividend_pay")  # what `refresh` stores
 REPORTS = ("earnings", "eps_report")  # kinds whose past rows are reports that happened
@@ -61,12 +64,44 @@ def _store(s, sym: str, rows: list[Event], today: date, actual: str, stored) -> 
         s.merge(r)
 
 
+def _text(v) -> str:
+    return re.sub(r"\s+", " ", html.unescape(v or "")).strip()
+
+
+def _headline_key(h: str) -> str:
+    return re.sub(r"[^0-9a-z]+", " ", h.casefold()).strip()
+
+
+def market_items(raw: list[dict]) -> list[dict]:
+    """Finnhub general-news rows, newest first, one per headline. Reuters items come through Google News
+    as "Headline - Reuters" with the headline repeated as the summary: the suffix and the echo go."""
+    seen, out = set(), []
+    for n in sorted(raw, key=lambda n: -(n.get("datetime") or 0)):
+        source = _text(n.get("source")) or None
+        headline = _text(n.get("headline"))
+        if source and headline.casefold().endswith(f" - {source.casefold()}"):
+            headline = headline[: -len(source) - 3].rstrip()
+        key = _headline_key(headline)
+        if not key or key in seen or not n.get("datetime"):
+            continue
+        seen.add(key)
+        summary = _text(n.get("summary"))
+        if source and summary.casefold().endswith(source.casefold()):
+            echo = summary[: -len(source)].rstrip(" -")
+            summary = "" if _headline_key(echo) == key else summary
+        out.append({"ts": datetime.fromtimestamp(n["datetime"], UTC).isoformat(), "headline": headline,
+                    "source": source, "url": n.get("url") or None,
+                    "summary": None if not summary or _headline_key(summary) == key else summary})
+    return out
+
+
 class EventsService:
     def __init__(self, engine: Engine, finnhub=None, yahoo=None):
         self.engine = engine
         self.finnhub = finnhub
         self.yahoo = yahoo
         self._news: dict[tuple, tuple[datetime, list[dict]]] = {}  # (symbol, days, session) -> (time, items)
+        self._market_news: tuple[datetime, list[dict]] | None = None
 
     # -- refresh --------------------------------------------------------------
     def _stale(self, symbols: list[str], force: bool) -> list[str]:
@@ -258,3 +293,15 @@ class EventsService:
             self._news[key] = (now, items)
         out = items[:limit] + [n for n in items[limit:] if n["_session"]][:SESSION_NEWS_CAP]
         return [{k: v for k, v in n.items() if k != "_session"} for n in out]
+
+    def market_news(self) -> list[dict]:
+        """Market-wide headlines (Finnhub's general feed): politics, macro, index moves that no one
+        company's news carries. Cached for MARKET_NEWS_TTL; a failure raises ProviderError and isn't cached."""
+        if self.finnhub is None:
+            raise ProviderError("Finnhub is off (no FINNHUB_API_KEY)")
+        now = datetime.now(UTC)
+        if self._market_news and now - self._market_news[0] < MARKET_NEWS_TTL:
+            return self._market_news[1]
+        items = market_items(self.finnhub.general_news())
+        self._market_news = (now, items)
+        return items

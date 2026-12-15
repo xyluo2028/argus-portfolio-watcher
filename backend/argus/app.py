@@ -110,6 +110,8 @@ EVENTS_DAYS_AHEAD = 14  # the Dashboard's Coming up window; the brief's upcoming
 BRIEF_EARNINGS_DAYS_AHEAD = 7
 BRIEF_HEADLINE_SYMBOLS = 12  # holdings the brief fetches headlines for, biggest absolute movers first
 BRIEF_HEADLINES_EACH = 2
+BRIEF_MARKET_NEWS = 5  # market-wide headlines in the brief
+MARKET_NEWS_LIMIT = 50
 NOTES_DUE_DAYS_AHEAD = 7  # the brief and the Dashboard list notes whose review falls within a week
 MACRO_WAIT_S = 3.0  # how long the brief waits for the economic calendar before using the releases kept on disk
 
@@ -1328,6 +1330,8 @@ class Argus:
         }
         if news:
             out["headlines"] = self._brief_headlines(positions, last_session)
+            # The day's political / macro story is in no holding's news (B-245).
+            out["market_news"] = self.market_news(BRIEF_MARKET_NEWS)["items"]
         return out
 
     def macro_brief(self) -> dict:
@@ -1763,6 +1767,16 @@ class Argus:
         if out.get("calendar") is not None:  # shown on the calendar card itself, by the days it's about (B-135)
             out["calendar"]["warning"] = events_note
         return out | {"errors": errors, "error_details": details}
+
+    def market_news(self, limit: int = 10) -> dict:
+        """Market-wide headlines (politics, macro, index moves) newest first, one per headline, cached a few
+        minutes (B-245). Finnhub off or failing leaves `items` empty with the reason in `errors`."""
+        try:
+            items, errors = self.events.market_news(), {}
+        except Exception as e:  # noqa: BLE001 - a side feed: its failure never fails the page or the brief
+            log.warning("market news: %s", e)
+            items, errors = [], {"finnhub": short_reason(e)}
+        return {"items": items[:max(0, min(limit, MARKET_NEWS_LIMIT))], "errors": errors}
 
     RESEARCH_TTL_S = 3600
     RESEARCH_RETRY_S = 120  # a bundle missing fundamentals, ratio history or statements is rebuilt soon after

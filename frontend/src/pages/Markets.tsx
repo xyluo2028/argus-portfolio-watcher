@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, type EconEvent, type MarketContext, type StockBreadth } from "../api";
+import { api, type EconEvent, type MarketContext, type MarketNews, type StockBreadth } from "../api";
 import { nyTime, pct, tone } from "../format";
 
 // What each `errors` key is, in the banner's words (B-158).
@@ -53,10 +53,17 @@ export function Markets() {
   const [m, setM] = useState<MarketContext | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [allEvents, setAllEvents] = useState(false);
+  const [news, setNews] = useState<MarketNews | null>(null);
 
   useEffect(() => {
     api.marketContext().then(setM, (e) => setFailed(e.message));
-    const id = setInterval(() => api.marketContext().then(setM, () => undefined), 5 * 60 * 1000);
+    // Fetched on its own: headlines show while the slower market context loads, and vice versa.
+    const loadNews = () => api.marketNews(10).then(setNews, (e) => setNews((n) => n ?? { items: [], errors: { finnhub: e.message } }));
+    loadNews();
+    const id = setInterval(() => {
+      api.marketContext().then(setM, () => undefined);
+      loadNews();
+    }, 5 * 60 * 1000);
     return () => clearInterval(id);
   }, []);
 
@@ -123,6 +130,8 @@ export function Markets() {
           );
         })}
       </section>
+
+      <MarketNewsCard news={news} />
 
       <section className="grid-2">
         {m.fear_greed ? <FearGreed fg={m.fear_greed} /> : <div className="card"><h2>Fear &amp; greed</h2><p className="muted">No data.</p></div>}
@@ -233,6 +242,32 @@ export function Markets() {
         </section>
       )}
     </div>
+  );
+}
+
+/** Market-wide headlines: the political or macro story behind a broad move, which no holding's news carries (B-245). */
+function MarketNewsCard({ news }: { news: MarketNews | null }) {
+  const reason = news && Object.values(news.errors)[0];
+  return (
+    <section className="card">
+      <h2>Market news <span className="muted small">· general headlines, newest first</span></h2>
+      {!news ? <p className="muted" style={{ margin: 0 }}>Loading headlines…</p>
+        : news.items.length === 0 ? (
+          <p className="muted" style={{ margin: 0 }}>
+            {reason ? <>Unavailable: {reason.replace(/([^.!?])$/, "$1.")} Argus asks again in a few minutes.</> : "No headlines right now."}
+          </p>
+        ) : (
+          <ul className="news market-news">
+            {news.items.map((n) => (
+              <li key={`${n.ts}-${n.headline}`}>
+                {n.url ? <a href={n.url} target="_blank" rel="noreferrer">{n.headline}</a> : n.headline}
+                <span className="small muted"> · {n.source ?? "unknown source"} · {nyTime(n.ts)}</span>
+                {n.summary && <p className="summary small muted">{n.summary}</p>}
+              </li>
+            ))}
+          </ul>
+        )}
+    </section>
   );
 }
 
