@@ -25,7 +25,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-002 Check every page at phone width
 - kind: ux · severity: medium
-- reported by: seed (docs/deployment.md, "Should do" #12), macro r001, income r001, multibagger r001, macro r003, income r003, multibagger r003, macro r005, multibagger r005, income r006, macro r006, macro r008, multibagger r013, income r013, macro r013, income r014, macro r015, income r015, macro r016, income r016, trader r017, trader r035
+- reported by: seed (docs/deployment.md, "Should do" #12), macro r001, income r001, multibagger r001, macro r003, income r003, multibagger r003, macro r005, multibagger r005, income r006, macro r006, macro r008, multibagger r013, income r013, macro r013, income r014, macro r015, income r015, macro r016, income r016, trader r017, trader r035, trader r039
 - evidence: pages were mostly designed and checked at desktop width. r001 at 390 px: Markets is 5,418 px tall
   with one gauge per row and clips the sector and calendar tables; Analysis tables (stress, dividends) and the
   Screener results table clip after the first columns; yield-curve end labels overlap on desktop
@@ -46,6 +46,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r017: at 390 px the Dashboard Holdings table puts Price, Value and P&L behind a sideways scroll
 - r035: Markets calendar at 390 px shows Date, Time and Release only; the FOMC actual 4.25% is off-screen (rounds/035/trader.md #2)
 - r037: Dashboard Coming up clips the amount column at 390 px (split out as B-246)
+- r039: Markets at 390 px stacks the 9 gauge cards one per row (~1,200 px) before anything else (rounds/039/trader.md #5)
 - status: open
 
 ### B-003 Header badge says "no Finnhub key" when the stream is only switched off
@@ -286,7 +287,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-036 Fear & greed jumps (24.6 → 38.3) when breadth loads; no component count; new-highs scored differently
 - kind: ux · severity: medium
-- reported by: macro r002, macro r003, macro r005, macro r006, macro r008, macro r009, macro r010, income r010, macro r012, macro r013, macro r015, macro r016, multibagger r016, trader r019
+- reported by: macro r002, macro r003, macro r005, macro r006, macro r008, macro r009, macro r010, income r010, macro r012, macro r013, macro r015, macro r016, multibagger r016, trader r019, trader r039
 - evidence: 22 highs vs 2 lows reads "Extreme greed" (rounds/002/investor-macro.md #4)
 - r003: 27.0 with 5 readings → 39.8 with 7 within minutes; Price strength 86.7 on 26 highs vs 4 lows (macro r003 #5)
 - r004: 9.5 → 27.8 when breadth loaded (macro r004 #3)
@@ -302,6 +303,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r019: 10.9 with `errors.breadth` set → 19.8 a minute later once the universe was built, same market data (trader r019 #6)
 - acceptance: `/api/market-context`'s fear & greed carries `components_used` and `components_total`, and a `partial: true` flag while any component is missing; while partial the gauge shows "partial (n of m)" on the Markets page and the brief; the score of a partial reading is computed on the same scale so the jump on completion is explained by the flag (or no headline label is given while partial); tests: one missing component → partial with counts; all present → partial false
 - note: shipped for the API and Markets page; the brief has no fear & greed section to flag (would go with B-038)
+- r039: 6.0 partial (5 of 7) → 13 once breadth loaded (rounds/039/trader.md #6)
 - status: done (r019, ad8fa6d)
 
 ### B-037 Markets has no 10y real yield, breakeven, dollar index or credit spreads
@@ -852,9 +854,11 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-112 Estimate revision counts contradict themselves (7-day > 30-day; "18 down" with a rising consensus)
 - kind: bug · severity: low
-- reported by: multibagger r008
+- reported by: multibagger r008, trader r039
 - evidence: RMBS 0q upLast7days 5 vs upLast30days 4; KVYO down 18 while trend rose (rounds/008/investor-multibagger.md #7)
-- status: open
+- r039: PAYX `0q` downLast7Days 18 > downLast30days 16; PEP `+1q` upLast7days 1 > upLast30days 0; UTHR `0q` down 7d 2 > 30d 1 (rounds/039/trader.md #7)
+- acceptance: research/estimate-revision output never presents a 7-day count larger than its 30-day count as if valid: when a period's windows are inconsistent (7d > 30d for up or down), the API marks the period (e.g. `revisions_consistent: false` with a short note) and the stock page shows the counts flagged or hides the contradicting window instead of presenting them as fact; consistent periods are unchanged; tests cover a consistent and an inconsistent period
+- status: done (r039, ec00557)
 
 ### B-113 Next report timing shows the provider's "during market" against eight after-close reports (INOD)
 - kind: ux · severity: low
@@ -1194,7 +1198,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-168 Argus has no cash balance: value, weights, exposure and risk leave cash out
 - kind: feature · severity: high
-- reported by: trader r017, trader r018, trader r035, trader r038
+- reported by: trader r017, trader r018, trader r035, trader r038, trader r039
 - evidence: bot0-sim holds $2,100 cash (21%) of a $10,033 account; the Dashboard shows total value $7,933 and SPY at 44.2% when it is 35% of the account, so the 25%/50% house-rule caps can't be checked in Argus (rounds/017/trader.md #1). Related: B-024
 - note: a fix probably needs a per-portfolio starting-cash/deposit concept; setting it on bot0-sim would be a change to the trader's account outside `scripts/sim.py`, so a human should decide how the loop applies it
 - r018: still open; Dashboard total $8,733 against a $9,933 account (trader r018)
@@ -1202,6 +1206,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r034: Dashboard total $7,806 against a $9,573 account; SPY reads 36.7% of positions vs 29.9% of the account; the round's decision ("hold 18% cash") can't be seen in Argus (rounds/034/trader.md #5)
 - r035: Dashboard −4.52% vs SPY −3.71% against `sim.py` −4.64% vs −3.93%: different SPY base (11-13 mid vs close) and no cash (rounds/035/trader.md #6)
 - r038: Dashboard excess return −0.05% vs SPY while the account with cash is ~0.5 pp ahead (−7.04% vs −7.55%); SPY shows 34.0% of positions vs 24% of the account (rounds/038/trader.md #2)
+- r039: Dashboard excess +0.03% vs SPY while the account with cash is ~0.86 pp ahead (−7.82% vs −8.68%) (rounds/039/trader.md #8)
 - status: open
 
 ### B-169 SPY's quote day low (Finnhub 745.20) disagrees with Argus's own daily bar (Yahoo 747.88)
@@ -1557,7 +1562,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-212 Screener and breadth unavailable ~12 minutes after a restart; the banner says to press Build while a build runs
 - kind: perf · severity: medium
-- reported by: trader r027, trader r028, trader r030, trader r031, trader r032, trader r035, trader r036, trader r037, trader r038
+- reported by: trader r027, trader r028, trader r030, trader r031, trader r032, trader r035, trader r036, trader r037, trader r038, trader r039
 - evidence: `/api/screener` polled every minute 02:13–02:24 UTC; market-context breadth error says "Screener page → Build" while the startup build is already running; the trader's SPY decision flipped once breadth loaded (rounds/027/trader.md #4)
 - r028: `built: false, building: true, progress: "share bases"` 02:14–02:24, `built: true` at 02:26; the Markets banner said "needs the screener's universe (Screener page → Build)" the whole time; fear & greed read 16 "Partial" (rounds/028/trader.md #2)
 - acceptance: while the screener universe is building, `/api/market-context`'s breadth error (and the Markets/Screener banners) say it is building, with the current stage and minutes elapsed, and do not tell the user to press Build; "press Build" appears only when no build is running and no universe exists; tests: building state → building message with stage; idle unbuilt → Build hint. Where feasible, shorten the startup build (e.g. reuse cached share bases) without changing results
@@ -1571,6 +1576,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r036: breadth said "started under a minute ago" at the trader's first market-context call, well after the restart; the build may start on first request rather than at server start (rounds/036/trader.md #5)
 - r037: breadth said "started 1 min ago" at 02:13 UTC; breadth and two fear & greed price components missing for the whole review (rounds/037/trader.md #8)
 - r038: `progress: "share bases"` unchanged 02:12–02:19+ UTC with no count or ETA; fear & greed 5 of 7 for the whole review; suggests n-of-N progress (rounds/038/trader.md #3)
+- r039: 11.5-minute cold build (02:11:50–02:23:39 UTC); fear & greed 6.0 (5 of 7) → 13 (7 of 7) once breadth loaded (rounds/039/trader.md #6)
 - status: done (r028, 35b4572)
 
 ### B-213 A half-day sim trade is stamped 21:00 UTC (4 pm ET), after the 1 pm early close
@@ -1684,8 +1690,9 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-228 Stock page alert rows cut off the "last fired" text at the card edge
 - kind: ux · severity: low
-- reported by: trader r032
+- reported by: trader r032, trader r039
 - evidence: /t/NVDA at 1400 px, Alerts card: rows with a long note end in "last fire", the rest clipped (rounds/032/trader.md #5)
+- r039: same on the Alerts page: alert 19's note is cut at the card edge (rounds/039/trader.md #4); tracked with B-252
 - status: open
 
 ### B-229 Brief "theses due" lists superseded notes, notes written minutes ago and next week's reviews
@@ -1827,6 +1834,40 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - evidence: META 12-14 header, brief and watchlist show −27.68 (−4.03%); Argus's own bars 687.34 → 659.14 = −28.20 (−4.10%); the gap is the 0.525 ex-dividend (Yahoo's previous close is dividend-adjusted); the Holdings footnote says Day % is always the stock's own move (rounds/038/trader.md #4)
 - acceptance: on a symbol's ex-dividend session, quotes report change/change_pct against the unadjusted previous close (the price move the bars show) and carry the dividend amount (e.g. `ex_dividend`), and the stock page header shows "ex-div $X" next to Day %; on other days nothing changes; Day P&L keeps reconciling with the dividend accrued separately; tests cover an ex-date quote and a normal day
 - status: done (r038, 660a37e)
+
+### B-249 Market news is half off-topic; the session's market wrap is missing
+- kind: ux · severity: medium
+- reported by: trader r039 (follows B-245)
+- evidence: `/api/market-news` 10 items, only 4 about markets (S&P lowest close since April, oil 4-month low, oil and the Fed, UNH outlook); the rest were G20, Starbucks CEO, a founders' story, Iraq, a Seoul taxi, Pakistan; the brief's top 5 held one market item; "Dow Dives 786 Points… Stock Market Today" reached Argus only as a META headline (rounds/039/trader.md #1)
+- acceptance: market news keeps items that bear on markets (stocks, indexes, Fed/rates, inflation/jobs data, oil/commodities, earnings, sectors, government/fiscal) and drops general-interest ones, using a keyword/source filter on headline and summary; it may also take market-wrap headlines ("Stock Market Today", "Dow", "S&P 500", "Nasdaq") from holdings' company news; the brief's `market_news` uses the filtered list; when filtering leaves nothing, the list is empty rather than unfiltered; tests cover keep/drop on sample headlines and wrap pickup
+- status: done (r039, 0215d1e)
+
+### B-250 Alerts don't show where the price stands now (distance to each exit)
+- kind: feature · severity: medium
+- reported by: trader r039
+- evidence: the SMA alert create reply has a `now` block, but `GET /api/alerts` and the Alerts page show only the rule; the trader computed TMUS 3.9%, NXPI 4.2%, INTU 4.2%, LNG 16.5% above their exits by hand (rounds/039/trader.md #2)
+- acceptance: `GET /api/alerts` (and the CLI/MCP list) returns a `now` block for each active price/SMA alert: last completed session's close, the level (threshold or SMA), signed distance in %, and which side; percent/other kinds that have no level return `now: null` with no error; the Alerts page shows e.g. "155.86 · 3.9% above" on each active rule, and active rules can be sorted by proximity; uses cached history (no per-alert network storm); tests cover a price alert, an SMA alert and a symbol with no history
+- status: done (r039, 79b88fe)
+
+### B-251 A turned-off alert stays in "Alerts this session" and the brief with its stale instruction
+- kind: ux · severity: low
+- reported by: trader r039
+- evidence: after `argus alert off 13`, the Dashboard's "Alerts this session", the Alerts page's "Fired since the last session" and the brief's `alerts_fired` still show "SPY: price 688.57 ≤ 700.00 … → trim back to ~24%" with no "off" marker (rounds/039/trader.md #3)
+- suggestion: add `active` to fired events; label or grey out events of alerts since turned off; optionally drop them from the brief
+- status: open
+
+### B-252 Alerts page: inactive rules interleaved with active; long notes cut off; header says "once per session" for SMA alerts
+- kind: ux · severity: low
+- reported by: trader r039 (related: B-228)
+- evidence: "Rules · 20" mixes 9 off rules among 11 active; alert 19's note cut at the card edge; header says alerts fire at most once per session while SMA alerts fire once per crossing (rounds/039/trader.md #4)
+- status: open
+
+### B-253 Markets: the Market news card pushes Fear & greed, Breadth and Sectors below the fold
+- kind: ux · severity: low
+- reported by: trader r039
+- evidence: at 1400 px the 10-row news card sits between the gauges and the regime cards; full page 4,404 px (rounds/039/trader.md #5); phone-width part tracked in B-002
+- suggestion: move Market news below Sectors, or collapse it to the top 3
+- status: open
 
 ## Done
 ### B-134 When Yahoo's daily bar for the last completed session is missing, performance and earnings reactions use the previous close

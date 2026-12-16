@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-12-15T02:43:15.482460+00:00",
+ "created_at": "2026-12-16T02:42:51.443094+00:00",
  "tables": {
   "portfolio": [
    {
@@ -601,7 +601,7 @@
     "kind": "price_below",
     "threshold": 700.0,
     "note": "SPY re-add invalidation (note 18): below 700 with weak breadth -> trim back to ~24%",
-    "active": true,
+    "active": false,
     "created_by": "cli",
     "created_at": "2026-11-30T02:25:05.686291+00:00"
    },
@@ -623,7 +623,7 @@
     "kind": "price_above",
     "threshold": 735.0,
     "note": "SPY close back above its 200d (~734.8): re-add the core to ~40% (note 30)",
-    "active": true,
+    "active": false,
     "created_by": "cli",
     "created_at": "2026-12-08T02:16:23.693901+00:00"
    },
@@ -656,9 +656,31 @@
     "kind": "price_above",
     "threshold": 181.0,
     "note": "XLV back above its 50d (~180.7): re-check re-entry (note 45)",
-    "active": true,
+    "active": false,
     "created_by": "cli",
     "created_at": "2026-12-15T02:16:54.569173+00:00"
+   },
+   {
+    "id": 19,
+    "account_id": 1,
+    "symbol": "SPY",
+    "kind": "close_above_sma",
+    "threshold": 200.0,
+    "note": "SPY re-add trigger (note 44/30): close back above its 200-day -> re-add the core toward ~40%. Replaces fixed-level alert 15 (735).",
+    "active": true,
+    "created_by": "cli",
+    "created_at": "2026-12-16T02:14:01.835677+00:00"
+   },
+   {
+    "id": 20,
+    "account_id": 1,
+    "symbol": "XLV",
+    "kind": "close_above_sma",
+    "threshold": 50.0,
+    "note": "XLV re-entry check (note 45): first close back above its 50-day. Replaces fixed-level alert 18 (181).",
+    "active": true,
+    "created_by": "cli",
+    "created_at": "2026-12-16T02:14:24.181194+00:00"
    }
   ],
   "alert_event": [
@@ -759,6 +781,15 @@
     "ts": "2026-12-15T02:12:39.331870+00:00",
     "value": 697.43,
     "message": "SPY: price 697.43 \u2264 700.00",
+    "detail": null
+   },
+   {
+    "id": 12,
+    "alert_id": 13,
+    "session_date": "2026-12-15",
+    "ts": "2026-12-16T02:12:23.993577+00:00",
+    "value": 688.57,
+    "message": "SPY: price 688.57 \u2264 700.00",
     "detail": null
    }
   ],
@@ -1350,6 +1381,42 @@
     "created_by": "cli",
     "created_at": "2026-12-15T02:18:48.991356+00:00",
     "updated_at": "2026-12-15T02:18:48.991362+00:00"
+   },
+   {
+    "id": 50,
+    "account_id": 1,
+    "symbol": "SPY",
+    "kind": "note",
+    "text": "No trades, 12-15 session, round 039. S&P 500 -1.30% to 6893 (lowest close since April per Reuters in Argus market news), 1M -8.8%; SPY 688.57 (mid 695.17), below its 50d 745.7 and 200d 735.4. Breadth weak: 2 of 11 sector SPDRs above their 50d (XLC, XLRE); VIX 25.4; fear & greed 6.0 (5 of 7 parts, all extreme fear). PPI 12-15 mixed (core m/m 0.4% vs 0.2%, y/y below). Account -7.82% vs SPY -8.68% since 11-13 (sim mids), ~0.9 pp ahead, 29.5% cash. Already trimmed SPY to ~24% on 12-14 (note 44); not adding while below the 200d: alert 13 (700) and alert 15 (735) turned off and replaced by alert 19, close_above_sma 200. Not bottom-fishing at extreme fear without a turn; next: retail sales 12-16, SPY ex-div est. 12-18.",
+    "review_on": "2026-12-18",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-12-16T02:24:10.039716+00:00",
+    "updated_at": "2026-12-16T02:24:10.039721+00:00"
+   },
+   {
+    "id": 51,
+    "account_id": 1,
+    "symbol": "INTU",
+    "kind": "note",
+    "text": "Hold, 12-15 session, round 039. INTU 273.00 (-1.11%), 1M -20%, below 50d 311.2 / 200d 337.4, above the 262 exit (alert 9). News (Argus research 12-15): Intuit selling Mailchimp for 3.68B (paid 12B in 2021) - a write-down but sharpens focus on TurboTax/QuickBooks/Credit Karma; Chime free-filing tie-up. Estimates: FY+1 25.90 (7d unchanged, 90d 27.00) still above my 25 floor; current quarter 3.20 vs 4.00 90d ago. P/E TTM 15.6 (0th percentile of its 5y band), Piotroski 8/9. Thesis weakened (estimates) but not broken: exit on close < 262 or FY+1 < 25.",
+    "review_on": "2026-12-21",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-12-16T02:24:10.952845+00:00",
+    "updated_at": "2026-12-16T02:24:10.952850+00:00"
+   },
+   {
+    "id": 52,
+    "account_id": 1,
+    "symbol": "LNG",
+    "kind": "note",
+    "text": "Hold, 12-15 session, round 039. LNG 304.16 (-3.13%), energy XLE -2.26% (1M -12.3%) as oil hit a four-month low (Argus market news). Still above its 50d 300.0 and 200d 270.4, 8% under the 52w high close 330.32. Supports: US-India trade deal with 500B energy purchase commitments (Argus news 12-15), S&P 500 inclusion. Risk: a close below the 50d with oil falling; exit unchanged at close < 261 (alert 3).",
+    "review_on": "2026-12-18",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-12-16T02:24:11.880022+00:00",
+    "updated_at": "2026-12-16T02:24:11.880027+00:00"
    }
   ],
   "peer_list": [],
