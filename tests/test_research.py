@@ -227,6 +227,23 @@ def test_analyst_consensus_falls_back_to_yahoo_without_counts():
     assert r.analyst_consensus({}, [_month("0m")])["rating"] is None  # no coverage at all
 
 
+def test_revision_counts_flagged_when_7_days_exceed_30_days():  # B-112
+    revs = {
+        "0q": {"upLast7days": 0.0, "upLast30days": 0.0, "downLast30days": 16.0, "downLast7Days": 18.0, "currency": "USD"},
+        "+1q": {"upLast7days": 1.0, "upLast30days": 0.0, "downLast30days": 2.0, "downLast7Days": 2.0},
+        "0y": {"upLast7days": 0.0, "upLast30days": 1.0, "downLast30days": 1.0, "downLast7Days": 1.0},
+        "+1y": {"upLast7days": None, "upLast30days": 3.0, "downLast30days": None, "downLast7Days": 1.0},
+    }
+    out = r.check_revisions(revs)
+    assert out["0q"]["revisions_consistent"] is False and "down 18 in 7 days > 16 in 30 days" in out["0q"]["revisions_note"]
+    assert out["+1q"]["revisions_consistent"] is False and "up 1 in 7 days > 0 in 30 days" in out["+1q"]["revisions_note"]
+    # a consistent period keeps its counts and carries no note; a missing count isn't a contradiction
+    assert out["0y"] == revs["0y"] | {"revisions_consistent": True, "revisions_note": None}
+    assert out["+1y"]["revisions_consistent"] is True
+    assert out["0q"]["downLast30days"] == 16.0  # the raw counts stay for whoever wants them
+    assert r.check_revisions(None) is None
+
+
 # -- B-059: tone and brief headlines count only items about the company --------------------------
 
 def test_short_names_strip_legal_suffixes():
@@ -484,3 +501,15 @@ def test_yahoo_does_not_keep_an_empty_answer(monkeypatch):
     p.get_analyst("NXPI")
     p.get_analyst("NXPI")
     assert len(calls) == 2  # all-empty analyst data is asked for again
+
+
+def test_research_marks_inconsistent_estimate_revisions(make_argus):  # B-112
+    fh = _ColdFinnhub()
+    a = make_argus(fundamentals=[fh])
+    a.market.directory = fh
+    revs = {"0q": {"upLast7days": 0.0, "upLast30days": 0.0, "downLast30days": 16.0, "downLast7Days": 18.0},
+            "0y": {"upLast7days": 1.0, "upLast30days": 2.0, "downLast30days": 1.0, "downLast7Days": 0.0}}
+    a.market.profile_provider = _Yahoo(NXPI_INFO, NXPI_ANALYST | {"eps_revisions": revs})
+    got = a.research("NXPI")["estimates"]["revisions"]
+    assert got["0q"]["revisions_consistent"] is False and got["0q"]["revisions_note"]
+    assert got["0y"]["revisions_consistent"] is True and got["0y"]["revisions_note"] is None

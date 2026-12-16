@@ -142,6 +142,33 @@ def analyst_consensus(info: dict, trend: list[dict]) -> dict:
             "target_count": count}
 
 
+def _revision_count(row: dict, direction: str, days: int):
+    """Yahoo spells its keys inconsistently (`downLast7Days` beside `downLast30days`)."""
+    want = f"{direction}last{days}days"
+    return next((v for k, v in row.items() if k.lower() == want), None)
+
+
+def check_revisions(revisions: dict | None) -> dict | None:
+    """Mark each period's EPS revision counts consistent or not (B-112). The 7-day window lies inside
+    the 30-day one, so more revisions in 7 days than in 30 is impossible: Yahoo's counts for that
+    period contradict themselves and shouldn't be read as fact."""
+    if not revisions:
+        return revisions
+    out = {}
+    for period, row in revisions.items():
+        if not isinstance(row, dict):
+            out[period] = row
+            continue
+        bad = []
+        for direction in ("up", "down"):
+            d7, d30 = _revision_count(row, direction, 7), _revision_count(row, direction, 30)
+            if d7 is not None and d30 is not None and d7 > d30:
+                bad.append(f"{direction} {d7:g} in 7 days > {d30:g} in 30 days")
+        out[period] = row | {"revisions_consistent": not bad,
+                             "revisions_note": f"Yahoo's counts contradict themselves ({'; '.join(bad)})" if bad else None}
+    return out
+
+
 # -- insiders ----------------------------------------------------------------------------------
 
 CODES = {"P": "Buy", "S": "Sale", "A": "Award", "M": "Option exercise", "F": "Tax withholding", "G": "Gift",

@@ -1873,7 +1873,7 @@ class Argus:
             "target_mean": info.get("targetMeanPrice"), "target_median": info.get("targetMedianPrice"),
             "target_high": info.get("targetHighPrice"), "target_low": info.get("targetLowPrice"), "trend": trend,
         }
-        estimates = None if fund else {"trend": analyst.get("eps_trend"), "revisions": analyst.get("eps_revisions")}
+        estimates = None if fund else {"trend": analyst.get("eps_trend"), "revisions": research_mod.check_revisions(analyst.get("eps_revisions"))}
         short_date = info.get("dateShortInterest")
         short = {
             "shares_short": info.get("sharesShort"), "prior_month": info.get("sharesShortPriorMonth"),

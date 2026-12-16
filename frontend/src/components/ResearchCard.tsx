@@ -259,13 +259,20 @@ function Estimates({ r }: { r: Research }) {
                 <td>{t[h]["7daysAgo"]?.toFixed(2) ?? "–"}</td><td>{t[h]["30daysAgo"]?.toFixed(2) ?? "–"}</td>
                 <td>{t[h]["60daysAgo"]?.toFixed(2) ?? "–"}</td><td>{t[h]["90daysAgo"]?.toFixed(2) ?? "–"}</td>
                 <td className={tone(chg(h))}>{pct(chg(h), 1)}</td>
-                <td><span className="up">{rev?.[h]?.upLast30days ?? "–"}↑</span> / <span className="down">{rev?.[h]?.downLast30days ?? "–"}↓</span></td>
+                {rev?.[h]?.revisions_consistent === false ? (
+                  <td className="muted" title={`${rev[h].revisions_note ?? "Yahoo's revision counts contradict themselves"}: not shown as fact`}>
+                    {rev[h].upLast30days ?? "–"}↑ / {rev[h].downLast30days ?? "–"}↓ <span className="warn small">⚠ unreliable</span>
+                  </td>
+                ) : (
+                  <td><span className="up">{rev?.[h]?.upLast30days ?? "–"}↑</span> / <span className="down">{rev?.[h]?.downLast30days ?? "–"}↓</span></td>
+                )}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <p className="small muted" style={{ margin: "8px 0 0" }}>Consensus EPS (Yahoo). Rising estimates and more upward than downward revisions are what moves estimates-driven stocks.</p>
+      <p className="small muted" style={{ margin: "8px 0 0" }}>Consensus EPS (Yahoo). Rising estimates and more upward than downward revisions are what moves estimates-driven stocks.
+        {hs.some((h) => rev?.[h]?.revisions_consistent === false) && " Counts marked unreliable: Yahoo reports more revisions in the last 7 days than in the last 30, which can't both be right."}</p>
     </>
   );
 }

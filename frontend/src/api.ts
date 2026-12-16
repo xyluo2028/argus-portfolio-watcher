@@ -545,7 +545,7 @@ export interface Research {
               rating_source: "counts" | "yahoo" | null; target_count: number | null; target_mean: number | null;
               target_median: number | null; target_high: number | null; target_low: number | null; upside_pct?: number;
               trend: { period: string; strongBuy: number; buy: number; hold: number; sell: number; strongSell: number }[] } | null;
-  estimates: { trend: Record<string, Record<string, number | null>> | null; revisions: Record<string, Record<string, number | null>> | null } | null;
+  estimates: { trend: Record<string, Record<string, number | null>> | null; revisions: Record<string, Record<string, number | null> & { revisions_consistent?: boolean; revisions_note?: string | null }> | null } | null;
   insiders: { since: string; buy_count: number; buy_value: number; buyers: number; sell_count: number; sell_value: number; sellers: number;
               recent: { date: string; name: string; code: string; kind: string; shares: number; price: number | null; value: number | null; derivative: boolean }[] } | null;
   ownership: { institutions_pct: number | null; insiders_pct: number | null;
