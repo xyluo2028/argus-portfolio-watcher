@@ -309,7 +309,7 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
         its lists, `macro` (the FOMC rate decision of the last 7 days with actual vs previous, `released`: the major US releases
         of the last completed session and today so far with actual vs consensus and `surprise` in line/above/below, `upcoming`:
         those not out yet on the next 2 trading days with ET time and consensus, and `lines` summing them up), and up to 2 headlines about each holding (up to 12, biggest movers first) since the close before
-        the last completed session, plus `market_news`: the 5 newest market-wide headlines (politics, macro, index moves). Write the brief from these facts; say when a section is empty rather than inventing detail."""
+        the last completed session, plus `market_news`: the 5 newest market-wide headlines that bear on markets (index moves and wraps, Fed and rates, economic data, oil, earnings, fiscal). Write the brief from these facts; say when a section is empty rather than inventing detail."""
         return argus.daily_brief(portfolio, quotes_now(), news=include_news)
 
     @mcp.tool(annotations=READ)
@@ -388,9 +388,11 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
     @mcp.tool(annotations=READ)
     @_tool
     def get_market_news(limit: int = 10) -> dict:
-        """Market-wide headlines (Finnhub's general feed: politics, macro, index moves; Reuters, CNBC,
-        Bloomberg), newest first, one per headline, each with ts (UTC), source, url and summary. The story
-        behind a broad move is here rather than in any one company's news. Cached a few minutes; `errors`
+        """Market-wide headlines (Finnhub's general feed, Reuters, CNBC, Bloomberg, kept only when they bear on
+        markets: index moves, Fed and rates, economic data, oil and commodities, earnings, fiscal; plus market
+        wraps such as "Stock Market Today" found in holdings' news), newest first, one per headline, each with
+        ts (UTC), source, url and summary. The story behind a broad move is here rather than in any one
+        company's news. Cached a few minutes; `errors`
         says why `items` is empty when Finnhub is off or fails."""
         return argus.market_news(max(1, min(limit, 50)))
 

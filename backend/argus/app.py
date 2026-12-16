@@ -1770,12 +1770,15 @@ class Argus:
 
     def market_news(self, limit: int = 10) -> dict:
         """Market-wide headlines (politics, macro, index moves) newest first, one per headline, cached a few
-        minutes (B-245). Finnhub off or failing leaves `items` empty with the reason in `errors`."""
+        minutes (B-245): Finnhub's general feed filtered to what bears on markets, plus market wraps ("Stock
+        Market Today") from company news already fetched (B-249). Finnhub off or failing leaves the general
+        part empty with the reason in `errors`."""
         try:
             items, errors = self.events.market_news(), {}
         except Exception as e:  # noqa: BLE001 - a side feed: its failure never fails the page or the brief
             log.warning("market news: %s", e)
             items, errors = [], {"finnhub": short_reason(e)}
+        items = self.events.with_market_wraps(items)
         return {"items": items[:max(0, min(limit, MARKET_NEWS_LIMIT))], "errors": errors}
 
     RESEARCH_TTL_S = 3600

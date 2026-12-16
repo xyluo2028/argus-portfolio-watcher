@@ -1,4 +1,5 @@
-"""B-245: market-wide news (Finnhub's general feed) on GET /api/market-news, Markets and the brief."""
+"""B-245: market-wide news (Finnhub's general feed) on GET /api/market-news, Markets and the brief.
+B-249: only items that bear on markets, plus market wraps from holdings' cached company news."""
 
 from datetime import UTC, datetime, timedelta
 
@@ -19,8 +20,9 @@ def _row(minutes, headline, source="CNBC", summary="", url=None):
 
 
 class _General:
-    def __init__(self, rows=(), fail=None):
+    def __init__(self, rows=(), fail=None, company=None):
         self.rows, self.fail, self.calls = list(rows), fail, 0
+        self.company, self.company_calls = company or {}, []
 
     def general_news(self):
         self.calls += 1
@@ -29,7 +31,8 @@ class _General:
         return self.rows
 
     def company_news(self, symbol, start, end):
-        return []
+        self.company_calls.append(symbol)
+        return self.company.get(symbol, [])
 
     def earnings_calendar(self, symbol, start, end):
         return []
@@ -55,10 +58,10 @@ def test_items_are_newest_first_one_per_headline_and_cleaned():
 
 def test_market_news_is_cached_briefly_and_limited(make_argus, monkeypatch):
     a = make_argus()
-    fh = _General([_row(i, f"Story {i}") for i in range(30)])
+    fh = _General([_row(i, f"Stocks story {i}") for i in range(30)])
     a.events.finnhub = fh
     out = a.market_news(10)
-    assert out["errors"] == {} and len(out["items"]) == 10 and out["items"][0]["headline"] == "Story 29"
+    assert out["errors"] == {} and len(out["items"]) == 10 and out["items"][0]["headline"] == "Stocks story 29"
     a.market_news(3)
     assert fh.calls == 1  # served from the cache
     later = datetime.now(UTC) + events_mod.MARKET_NEWS_TTL + timedelta(seconds=1)
@@ -77,8 +80,8 @@ def test_market_news_off_or_failing_is_an_error_entry_not_a_500(make_argus):
     out = a.market_news()
     assert out["items"] == [] and "502" in out["errors"]["finnhub"]
     fh.fail = None
-    fh.rows = [_row(0, "Back again")]
-    assert [n["headline"] for n in a.market_news()["items"]] == ["Back again"]  # a failure isn't cached
+    fh.rows = [_row(0, "Stocks back again")]
+    assert [n["headline"] for n in a.market_news()["items"]] == ["Stocks back again"]  # a failure isn't cached
 
     a.events.finnhub = None
     a.events._market_news = None
@@ -90,9 +93,92 @@ def test_market_news_off_or_failing_is_an_error_entry_not_a_500(make_argus):
 def test_brief_carries_the_top_market_headlines(make_argus):
     from argus import app as app_mod
     a = make_argus([FakeQuotes("fake", {"AAA": (11, 10), "SPY": (500, 495)})])
-    a.events.finnhub = _General([_row(i, f"Macro story {i}") for i in range(8)])
+    a.events.finnhub = _General([_row(i, f"Fed story {i}") for i in range(8)])
     a.portfolios.create_portfolio("p")
     a.portfolios.add_transactions("p", [TxnInput("BUY", "AAA", datetime.now(UTC) - timedelta(days=30), 10, 9)])
     got = a.daily_brief("p")["market_news"]
-    assert [n["headline"] for n in got] == [f"Macro story {i}" for i in range(7, 7 - app_mod.BRIEF_MARKET_NEWS, -1)]
+    assert [n["headline"] for n in got] == [f"Fed story {i}" for i in range(7, 7 - app_mod.BRIEF_MARKET_NEWS, -1)]
     assert "market_news" not in a.daily_brief("p", news=False)
+
+
+# B-249: the general feed of 2026-12-15; the first four bear on markets, the rest are general interest.
+MARKET = [
+    ("COMMENTARY: Trading Day: S&P 500 posts lowest close since April", ""),
+    ("Oil prices fall to four-month low as demand worries outweigh shipping threats", ""),
+    ("How falling oil prices can take pressure off the Fed and help stocks",
+     "Every weekday, the Investing Club releases the Homestretch; an actionable afternoon update."),
+    ("UnitedHealth issues mixed 2027 outlook as it cuts costs",
+     "UnitedHealth issued its 2027 guidance ahead of an investor day on Wednesday."),
+    ("US monthly producer prices ease; underlying trend firmer", ""),
+    ("UK job market softens ahead of BoE decision, data worries resurface", ""),
+]
+GENERAL = [
+    ("World leaders chart own course, expose rifts with Trump at G20", ""),
+    ("Starbucks CEO says the coffee giant's turnaround is gaining steam",
+     "Starbucks CEO Brian Niccol said his turnaround strategy is paying off."),
+    ("What the Uncle Nearest case teaches founders about telling investors the truth",
+     "Mandi Woodruff-Santos writes about leading with honesty and the challenges facing Black female founders."),
+    ("Iraq PM escalates crackdown on powerful Iran-backed militia", ""),
+    ("Driverless taxi begins service in Seoul as South Korea chases US, China", ""),
+    ("Separatist militants kill 10 civilians, soldier in Pakistan days after Barrick mine attack, army says", ""),
+    ("OpenAI's Altman, Brockman try to shape DC's AI regulation push",
+     "OpenAI CEO Sam Altman and President Greg Brockman will share their vision for safety standards."),
+]
+
+
+def test_market_news_keeps_market_items_and_drops_general_interest():
+    for h, summary in MARKET:
+        assert events_mod.is_market_item({"headline": h, "summary": summary}), h
+    for h, summary in GENERAL:
+        assert not events_mod.is_market_item({"headline": h, "summary": summary}), h
+    # A market word in the summary alone is enough.
+    assert events_mod.is_market_item({"headline": "Pfizer looks ahead", "summary": "Revenue to fall $5 billion."})
+
+
+def test_filtered_feed_and_empty_when_nothing_bears_on_markets(make_argus):
+    a = make_argus()
+    rows = [_row(i, h, summary=s) for i, (h, s) in enumerate(MARKET[:4] + GENERAL)]
+    a.events.finnhub = _General(rows)
+    got = [n["headline"] for n in a.market_news(10)["items"]]
+    assert sorted(got) == sorted(h for h, _ in MARKET[:4])
+
+    a.events._market_news = None
+    a.events.finnhub = _General([_row(i, h, summary=s) for i, (h, s) in enumerate(GENERAL)])
+    assert a.market_news(10) == {"items": [], "errors": {}}  # empty, not the unfiltered feed
+
+
+def test_market_wraps_from_cached_company_news():
+    for h in ["Dow Dives 786 Points as American Express, Visa Slide: Stock Market Today",
+              "S&P 500 posts lowest close since April", "Nasdaq jumps 2% as chip stocks rally",
+              "Stocks fall as Treasury yields climb", "Stock Futures Rise After the S&P 500 Slides Back Into a Correction",
+              "Stock Market Today: Wall Street Sinks at Midday"]:
+        assert events_mod.MARKET_WRAP.search(h), h
+    for h in ["Meta Platforms (NASDAQ:META) shares rise 2%", "Meta stock falls after report",
+              "Dow Inc to close plant in Texas", "Zuckerberg unveils new glasses",
+              "Meta Stocks Move Lower After Global Instagram, Facebook and WhatsApp Outage"]:
+        assert not events_mod.MARKET_WRAP.search(h), h
+
+
+def test_wrap_from_a_holdings_news_reaches_market_news_and_the_brief(make_argus):
+    a = make_argus([FakeQuotes("fake", {"AAA": (11, 10), "SPY": (500, 495)})])
+    now = int(datetime.now(UTC).timestamp())
+    wrap = "Dow Dives 786 Points as American Express, Visa Slide: Stock Market Today"
+    company = {"AAA": [
+        {"datetime": now - 600, "headline": wrap, "source": "Barron's", "url": "https://x/wrap", "summary": ""},
+        {"datetime": now - 300, "headline": "AAA wins a contract", "source": "CNBC", "url": "https://x/aaa", "summary": ""},
+        {"datetime": now - 4 * 86400, "headline": "Nasdaq falls 1%: Stock Market Today", "source": "Barron's",
+         "url": "https://x/old", "summary": ""},  # older than WRAP_WINDOW
+    ]}
+    a.events.finnhub = fh = _General([_row(-60, "Starbucks CEO says the coffee giant's turnaround is gaining steam"),
+                                      {**_row(0, "Oil prices fall to four-month low"), "datetime": now - 900}],
+                                     company=company)
+    # Nothing cached yet: no wrap and no company request of its own.
+    assert [n["headline"] for n in a.market_news()["items"]] == ["Oil prices fall to four-month low"]
+    assert fh.company_calls == []
+
+    a.portfolios.create_portfolio("p")
+    a.portfolios.add_transactions("p", [TxnInput("BUY", "AAA", datetime.now(UTC) - timedelta(days=30), 10, 9)])
+    got = a.daily_brief("p")["market_news"]  # the brief fetches AAA's news first, then picks the wrap up
+    assert [n["headline"] for n in got] == [wrap, "Oil prices fall to four-month low"]
+    assert got[0]["source"] == "Barron's" and set(got[0]) == {"ts", "headline", "source", "url", "summary"}
+    assert [n["headline"] for n in a.market_news()["items"]] == [wrap, "Oil prices fall to four-month low"]

@@ -72,6 +72,38 @@ def _headline_key(h: str) -> str:
     return re.sub(r"[^0-9a-z]+", " ", h.casefold()).strip()
 
 
+# Market news keeps what bears on markets (B-249): Finnhub's general feed is half world news (summits,
+# militias, founder essays). A word on the headline or summary keeps an item; nothing else does. Words
+# that also fit general interest ("investors", "CEO", "deal", "AI") are left out on purpose.
+MARKET_WORDS = re.compile(r"\b(?:" + "|".join([
+    r"stocks?", r"shares", r"equit(?:y|ies)", r"indexes", r"indices", r"s&p(?: 500)?", r"dow(?: jones)?",
+    r"nasdaq", r"russell 2000", r"wall street", r"markets?", r"sell-?off", r"rall(?:y|ies|ied)",
+    r"bonds?", r"treasur(?:y|ies)", r"yields?", r"fed", r"federal reserve", r"central banks?", r"boe", r"ecb",
+    r"boj", r"rate (?:cuts?|hikes?)", r"interest rates?", r"inflation", r"cpi", r"producer prices",
+    r"consumer prices", r"payrolls?", r"jobless", r"unemployment", r"jobs (?:report|data)", r"job market",
+    r"labor market", r"gdp", r"recession", r"econom(?:y|ic|ies)", r"oil", r"crude", r"brent", r"opec",
+    r"lng", r"natural gas", r"gold", r"silver", r"copper", r"commodit(?:y|ies)", r"earnings", r"profits?",
+    r"revenue", r"outlook", r"guidance", r"forecasts?", r"quarterly", r"dividends?", r"buybacks?", r"ipos?",
+    r"mergers?", r"acquisitions?", r"sectors?", r"tariffs?", r"shutdown", r"budget", r"deficit",
+    r"debt ceiling", r"fiscal", r"taxes", r"tax (?:cuts?|bill)", r"dollar", r"currenc(?:y|ies)", r"bitcoin",
+]) + r")\b", re.I)
+
+# A holding's company news often carries the session's market wrap ("Dow Dives 786 Points as American
+# Express, Visa Slide: Stock Market Today"): an index named, then how it moved. "(NASDAQ:META)", Dow
+# Inc. and "Meta Stocks Move Lower" aren't one: "stocks" counts only opening the headline.
+MARKET_WRAP = re.compile(
+    r"stock market today|(?:\b(?:dow(?: jones)?(?! inc| chemical)|s&p 500|nasdaq(?! ?:)|wall street)|"
+    r"^(?:u\.?s\.? )?stock(?:s| futures))\b[^.:;]*?\b(?:points?|"
+    r"rall\w*|slid\w*|slide|slump\w*|drop\w*|fall\w*|fell|rise|rises|rising|rose|gain\w*|clos\w*|dive\w*|"
+    r"jump\w*|tumbl\w*|sink\w*|sank|records?|soar\w*|surg\w*|climb\w*|slip\w*|plung\w*|retreat\w*|"
+    r"rebound\w*|higher|lower)\b", re.I)
+WRAP_WINDOW = timedelta(days=2)
+
+
+def is_market_item(n: dict) -> bool:
+    return bool(MARKET_WORDS.search(n.get("headline") or "") or MARKET_WORDS.search(n.get("summary") or ""))
+
+
 def market_items(raw: list[dict]) -> list[dict]:
     """Finnhub general-news rows, newest first, one per headline. Reuters items come through Google News
     as "Headline - Reuters" with the headline repeated as the summary: the suffix and the echo go."""
@@ -296,12 +328,28 @@ class EventsService:
 
     def market_news(self) -> list[dict]:
         """Market-wide headlines (Finnhub's general feed): politics, macro, index moves that no one
-        company's news carries. Cached for MARKET_NEWS_TTL; a failure raises ProviderError and isn't cached."""
+        company's news carries, only those that bear on markets (`is_market_item`; none left is an empty
+        list). Cached for MARKET_NEWS_TTL; a failure raises ProviderError and isn't cached."""
         if self.finnhub is None:
             raise ProviderError("Finnhub is off (no FINNHUB_API_KEY)")
         now = datetime.now(UTC)
         if self._market_news and now - self._market_news[0] < MARKET_NEWS_TTL:
             return self._market_news[1]
-        items = market_items(self.finnhub.general_news())
+        items = [n for n in market_items(self.finnhub.general_news()) if is_market_item(n)]
         self._market_news = (now, items)
         return items
+
+    def with_market_wraps(self, items: list[dict]) -> list[dict]:
+        """`items` (market news) plus the market-wrap headlines (`MARKET_WRAP`) of the last WRAP_WINDOW in
+        company news already cached (the brief's and research's fetches): no request of its own. Newest
+        first, one per headline."""
+        since = datetime.now(UTC) - WRAP_WINDOW
+        seen, out = {_headline_key(n["headline"]) for n in items}, list(items)
+        for _, cached in list(self._news.values()):
+            for n in cached:
+                key = _headline_key(n["headline"])
+                if key not in seen and MARKET_WRAP.search(n["headline"]) and datetime.fromisoformat(n["ts"]) >= since:
+                    seen.add(key)
+                    out.append({"ts": n["ts"], "headline": _text(n["headline"]), "source": n.get("source"),
+                                "url": n.get("url"), "summary": _text(n.get("summary")) or None})
+        return sorted(out, key=lambda n: n["ts"], reverse=True) if len(out) > len(items) else items
