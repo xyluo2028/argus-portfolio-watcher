@@ -434,9 +434,12 @@ def alert_add(symbol: str, kind: str, threshold: float, note: str | None = None,
 @alert_app.command("list")
 def alert_list(all_: Annotated[bool, typer.Option("--all")] = False, as_json: JsonOpt = False):
     def render(rows):
-        t = Table("ID", "Symbol", "Rule", "Last fired", "Note")
+        t = Table("ID", "Symbol", "Rule", "Now", "Last fired", "Note")
         for a in rows:
-            t.add_row(str(a["id"]), a["symbol"], a["label"] + ("" if a["active"] else " (off)"),
+            n = a.get("now") or {}
+            now = ("" if not n else n["reason"] if "reason" in n else
+                   f"{n['close']:,.2f} · " + ("at the level" if n["side"] == "at" else f"{abs(n['distance_pct'] or 0):.1f}% {n['side']}"))
+            t.add_row(str(a["id"]), a["symbol"], a["label"] + ("" if a["active"] else " (off)"), now,
                       (a.get("last_fired") or {}).get("session_date", ""), a["note"] or "")
         console.print(t)
     _run(as_json, lambda: _argus().alerts.list(all_), render)

@@ -160,7 +160,7 @@ class Argus:
         self.watchlists = WatchlistService(self.engine, resolve=lambda syms: self.market.get_quotes(syms)[1])
         self.market = (market_factory or self._default_market)(self.engine, self.settings)
         self.events = EventsService(self.engine, self.market.directory, self.market.profile_provider)
-        self.alerts = AlertService(self.engine, sma_state=self.close_vs_sma)
+        self.alerts = AlertService(self.engine, sma_state=self.close_vs_sma, closes=self.session_closes)
         self.notes = NoteService(self.engine)
         self.snapshots = SnapshotService(self.engine)
         self.account_snapshots = AccountSnapshots(self.engine, on_change=self._records_replaced)
@@ -357,12 +357,31 @@ class Argus:
         Today's bar is left out until the session closes; a late Yahoo bar is taken from the quote, as
         the chart does (B-175)."""
         sym = normalize_symbol(symbol)
+        return sma_state(*self.session_closes([sym])[sym], period)
+
+    def session_closes(self, symbols: list[str]) -> dict[str, tuple[list[date], list[float]]]:
+        """Two years of daily closes per symbol up to the last completed session, from cached bars
+        (missing history downloads in one batch), with that session's close from the quote while
+        Yahoo's bar is late (B-175; one batched quote call). For moving-average alerts and the alert
+        list's `now` (B-250)."""
         session = date.fromisoformat(market_status()["last_session"])
-        bars = [b for b in self.market.get_history(sym, "2y") if b.ts.astimezone(NY).date() <= session]
-        extra = self._provisional_bar(sym, bars)
-        if extra is not None:
-            bars.append(extra)
-        return sma_state([b.ts.astimezone(NY).date() for b in bars], [b.c for b in bars], period)
+        by_sym = self.market.daily_closes_many(symbols, session - timedelta(days=731))
+        out = {s: ([d for d in sorted(c) if d <= session], []) for s, c in by_sym.items()}
+        for s, (days, closes) in out.items():
+            closes += [by_sym[s][d] for d in days]
+        late = [s for s, (days, _) in out.items() if days and days[-1] < session]
+        if late:
+            try:
+                quotes = self.market.get_quotes(late)[0]
+            except Exception as e:  # noqa: BLE001 - without quotes the closes end where Yahoo's do
+                log.warning("quotes for provisional closes: %s", e)
+                quotes = {}
+            for s in late:
+                close = session_close_from_quote(out[s][0][-1], quotes.get(s), session)
+                if close is not None:
+                    out[s][0].append(session)
+                    out[s][1].append(close)
+        return out
 
     def _provisional_bar(self, sym: str, bars: list[Bar]) -> Bar | None:
         """The last completed session's bar from the quote while Yahoo's daily bar is late (B-175), as
@@ -1244,7 +1263,7 @@ class Argus:
 
     def evaluate_alerts(self, live_quotes: dict[str, Quote] | None = None) -> list[dict]:
         """Check active alerts now; returns the ones that newly fired this session."""
-        active = self.alerts.list()
+        active = self.alerts.list(now=False)
         if not active:
             return []
         syms = sorted({a["symbol"] for a in active})

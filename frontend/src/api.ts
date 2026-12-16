@@ -408,8 +408,13 @@ export interface CalEvent {
 export interface AlertRule {
   id: number; symbol: string; kind: string; threshold: number; unit: string; label: string; note: string | null;
   active: boolean; created_by: string; last_fired?: { session_date: string; message: string };
-  /** On creating a close_below/above_sma alert: where the last close stands against the average (or why it can't be judged). */
-  now?: { period: number; text: string; reason?: string; side?: "below" | "above" | "at"; close?: number; sma?: number; session?: string; since?: string | null };
+  /** Where the last completed session's close stands against a price or moving-average alert's level (or why it
+   * can't be judged); null for other kinds and inactive rules. On creating a moving-average alert it also has `text`
+   * and `sma`. `distance_pct`: the close's signed distance from the level. */
+  now?: {
+    reason?: string; session?: string; close?: number; level?: number; distance_pct?: number | null;
+    side?: "below" | "above" | "at"; period?: number; since?: string | null; sma?: number; text?: string;
+  } | null;
 }
 
 export type AlertKinds = Record<string, { label: string; unit: string; choices?: number[] }>;

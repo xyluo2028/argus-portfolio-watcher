@@ -29,12 +29,12 @@ from argus.symbols import is_plausible_symbol, normalize_symbol
 class Kind:
     label: str  # template; {t} is the formatted threshold
     unit: str  # how `threshold` reads: "$", "%", "x", "days", "sma" (a moving average's period in sessions)
-    needs: str  # quote | fundamentals | events | cost | sma
+    needs: str  # quote | level (a price level: a quote) | fundamentals | events | cost | sma
 
 
 KINDS: dict[str, Kind] = {
-    "price_above": Kind("Price at or above {t}", "$", "quote"),
-    "price_below": Kind("Price at or below {t}", "$", "quote"),
+    "price_above": Kind("Price at or above {t}", "$", "level"),
+    "price_below": Kind("Price at or below {t}", "$", "level"),
     "day_move_pct": Kind("Moves {t} or more in a day", "%", "quote"),
     "day_gain_pct": Kind("Up {t} or more in a day", "%", "quote"),
     "day_loss_pct": Kind("Down {t} or more in a day", "%", "quote"),
@@ -94,6 +94,29 @@ def sma_text(symbol: str, kind: str, m: dict) -> str:
     return f"{head}. Fires on the first close {want} it."
 
 
+def level_now(kind: str, threshold: float, closes: tuple[list[date], list[float]] | str) -> dict | None:
+    """Where the last completed session's close stands against a price or moving-average alert's level:
+    the close, the level, the signed distance of the close from it in % and the side (B-250). None for
+    kinds without a level; {"reason": ...} when there are no closes to judge by."""
+    needs = KINDS[kind].needs
+    if needs not in ("level", "sma"):
+        return None
+    if isinstance(closes, str) or not closes[1]:
+        return {"reason": closes if isinstance(closes, str) else "no daily closes"}
+    days, cl = closes
+    if needs == "sma":
+        st = sma_state(days, cl, int(threshold))
+        if "reason" in st:
+            return {"reason": st["reason"]}
+        level, extra = st["sma"], {"period": st["period"], "since": st["since"]}
+    else:
+        level, extra = threshold, {}
+    close = round(cl[-1], 4)
+    side = "below" if close < level else "above" if close > level else "at"
+    return {"session": days[-1].isoformat(), "close": close, "level": level,
+            "distance_pct": round((close / level - 1) * 100, 2) if level else None, "side": side} | extra
+
+
 def check(kind: str, t: float, q: Quote | None, m: dict, cost: float | None,
           next_earnings: date | None, today: date) -> tuple[bool, float | None, str] | None:
     """Return (fired, observed value, message) or None if the data isn't available."""
@@ -147,10 +170,13 @@ def check(kind: str, t: float, q: Quote | None, m: dict, cost: float | None,
 
 
 class AlertService:
-    def __init__(self, engine: Engine, sma_state: Callable[[str, int], dict] | None = None):
+    def __init__(self, engine: Engine, sma_state: Callable[[str, int], dict] | None = None,
+                 closes: Callable[[list[str]], dict[str, tuple[list[date], list[float]]]] | None = None):
         self.engine = engine
         # (symbol, period) -> sma_state() for the last completed session (Argus.close_vs_sma)
         self.sma_state = sma_state
+        # symbols -> (sessions, closes) up to the last completed session (Argus.session_closes)
+        self.closes = closes
 
     def create(self, symbol: str, kind: str, threshold: float, note: str | None = None, actor: str = "cli") -> dict:
         if kind not in KINDS:
@@ -199,7 +225,34 @@ class AlertService:
                                    after={"reason": "position closed"}))
             return [a.id for a in alerts]
 
-    def list(self, include_inactive: bool = False) -> list[dict]:
+    def list(self, include_inactive: bool = False, now: bool = True) -> list[dict]:
+        """Your alerts; with `now`, each active price or moving-average alert carries where the last
+        completed session's close stands against its level (level_now), other kinds `now: null`."""
+        rows = self._list(include_inactive)
+        if not now:
+            return rows
+        syms = sorted({r["symbol"] for r in rows if r["active"] and KINDS[r["kind"]].needs in ("sma", "level")})
+        closes = self._closes_for(syms)
+        return [r | {"now": level_now(r["kind"], r["threshold"], closes[r["symbol"]])
+                     if r["active"] and r["symbol"] in closes else None} for r in rows]
+
+    def _closes_for(self, symbols: list[str]) -> dict[str, tuple[list[date], list[float]] | str]:
+        """Closes per symbol in one batch (cached bars, one download per symbol at most); a symbol whose
+        history can't be had maps to the reason."""
+        if not symbols or not self.closes:
+            return {s: "no daily closes" for s in symbols}
+        try:
+            got: dict = self.closes(symbols)
+        except ArgusError:  # one symbol's download failed the batch: find which, one at a time
+            got = {}
+            for sym in symbols:
+                try:
+                    got |= self.closes([sym])
+                except ArgusError as e:
+                    got[sym] = e.message
+        return {s: got.get(s) or "no daily closes" for s in symbols}
+
+    def _list(self, include_inactive: bool) -> list[dict]:
         with session_scope(self.engine) as s:
             q = select(Alert).where(access.owned(s, Alert.account_id)).order_by(Alert.symbol, Alert.id)
             if not include_inactive:

@@ -57,6 +57,24 @@ export function AlertForm({ kinds, symbol, onCreated }: { kinds: Kinds; symbol?:
   );
 }
 
+/** "155.86 · 3.9% above": where the last close stands against a price or moving-average alert's level (B-250). */
+function LevelNow({ a }: { a: AlertRule }) {
+  const n = a.now;
+  if (!n) return null;
+  if (n.reason || n.close == null || n.level == null) return <span title={n.reason}>No close to judge it by yet</span>;
+  const sma = a.kind.endsWith("_sma");
+  const level = sma ? `its ${n.period}-day average ${n.level.toFixed(2)}` : n.level.toFixed(2);
+  const gap = n.side === "at" || n.distance_pct == null ? "at" : `${Math.abs(n.distance_pct).toFixed(1)}% ${n.side}`;
+  const shown = sma ? `${gap} ${level}` : gap === "at" ? "at the level" : gap;
+  return <span title={`Closed ${n.close.toFixed(2)} on ${n.session}, ${gap} ${level}`}>Last close {n.close.toFixed(2)} · {shown}</span>;
+}
+
+/** Nearest to its level first: active rules with a distance, then the rest in their own order. */
+export function byProximity(alerts: AlertRule[]): AlertRule[] {
+  const d = (a: AlertRule) => (a.active && a.now?.distance_pct != null ? Math.abs(a.now.distance_pct) : Infinity);
+  return [...alerts].sort((x, y) => d(x) - d(y) || Number(y.active) - Number(x.active));
+}
+
 export function AlertList({ alerts, onToggle, showSymbol = true }: { alerts: AlertRule[]; onToggle: (a: AlertRule) => void; showSymbol?: boolean }) {
   if (!alerts.length) return <p className="muted">No alerts.</p>;
   return (
@@ -66,7 +84,8 @@ export function AlertList({ alerts, onToggle, showSymbol = true }: { alerts: Ale
           {alerts.map((a) => (
             <tr key={a.id} style={{ cursor: "default", opacity: a.active ? 1 : 0.5 }}>
               {showSymbol && <td><Link to={`/t/${a.symbol}`} className="sym">{a.symbol}</Link></td>}
-              <td style={{ textAlign: "left" }}>{a.label}{a.note ? <span className="muted"> · {a.note}</span> : null}</td>
+              <td style={{ textAlign: "left" }}>{a.label}{a.note ? <span className="muted"> · {a.note}</span> : null}
+                {a.active && a.now && <div className="small text-2 num"><LevelNow a={a} /></div>}</td>
               <td className="small text-2">{a.last_fired ? `last fired ${a.last_fired.session_date}` : "not fired yet"}</td>
               <td><span className={`tag ${a.created_by === "mcp" ? "agent" : ""}`}>{a.created_by === "mcp" ? "Agent" : "You"}</span></td>
               <td><button className="btn ghost" onClick={() => onToggle(a)}>{a.active ? "Turn off" : "Turn on"}</button></td>
@@ -78,6 +97,8 @@ export function AlertList({ alerts, onToggle, showSymbol = true }: { alerts: Ale
   );
 }
 
+const SORT_KEY = "argus.alerts.sort";
+
 export function Alerts({ live }: { live: StreamUpdate | null }) {
   const [data, setData] = useState<{ alerts: AlertRule[]; fired: FiredAlert[]; kinds: Kinds } | null>(null);
   const load = useCallback(() => api.alerts(true).then(setData, () => undefined), []);
@@ -85,6 +106,10 @@ export function Alerts({ live }: { live: StreamUpdate | null }) {
   // Reload when the hub reports newly fired alerts.
   const firedCount = live?.alerts_fired?.length ?? 0;
   useEffect(() => { if (firedCount) load(); }, [firedCount, load]);
+
+  // Nearest to its level first by default: an exit about to break matters more than the alphabet (B-250).
+  const [nearest, setNearest] = useState(() => { try { return localStorage.getItem(SORT_KEY) !== "symbol"; } catch { return true; } });
+  const sortNearest = (on: boolean) => { setNearest(on); try { localStorage.setItem(SORT_KEY, on ? "nearest" : "symbol"); } catch { /* ignore */ } };
 
   if (!data) return <p className="muted">Loading…</p>;
   const toggle = (a: AlertRule) => api.toggleAlert(a.id, !a.active).then(load);
@@ -104,8 +129,13 @@ export function Alerts({ live }: { live: StreamUpdate | null }) {
         )}
       </section>
       <section className="card">
-        <h2>Rules <span className="muted">· {data.alerts.length}</span></h2>
-        <AlertList alerts={data.alerts} onToggle={toggle} />
+        <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
+          <h2>Rules <span className="muted">· {data.alerts.length}</span></h2>
+          <label className="small text-2">
+            <input type="checkbox" checked={nearest} onChange={(e) => sortNearest(e.target.checked)} /> Nearest to its level first
+          </label>
+        </div>
+        <AlertList alerts={nearest ? byProximity(data.alerts) : data.alerts} onToggle={toggle} />
       </section>
     </div>
   );

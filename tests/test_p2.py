@@ -853,3 +853,67 @@ def test_close_below_sma_with_too_little_history(make_argus):
     assert b.evaluate_alerts() == []
     with pytest.raises(ArgusError):
         b.alerts.create("XLV", "close_above_sma", 37)  # the period must be one the UI offers
+
+
+class _HistoryBySymbol:
+    """Daily bars per symbol; a symbol it doesn't know has no history. Counts downloads per symbol."""
+    name = "fake"
+
+    def __init__(self, bars: dict):
+        self.bars = bars
+        self.calls: list[str] = []
+
+    def get_history(self, symbol, start, end, interval):
+        self.calls.append(symbol)
+        return [b for b in self.bars.get(symbol, []) if b.ts >= start]
+
+
+def test_alert_list_shows_where_the_close_stands(make_argus):
+    # B-250: each active price or moving-average rule says where the last close stands against its level.
+    from argus.market_calendar import market_status
+
+    session = market_status()["last_session"]
+    hist = _HistoryBySymbol({"TMUS": _bars([150.0] * 59 + [155.86]), "XLV": _bars([182.0] * 59 + [178.4])})
+    a = make_argus([FakeQuotes("fake", {"TMUS": (155.86, 150.0), "XLV": (178.4, 182.0), "ZZZZ": (5.0, 5.0)})],
+                   history=hist)
+    price = a.alerts.create("TMUS", "price_below", 150, note="exit")
+    avg = a.alerts.create("XLV", "close_below_sma", 50)
+    move = a.alerts.create("XLV", "day_move_pct", 5)
+    none = a.alerts.create("ZZZZ", "price_above", 10)  # no daily history at all
+    off = a.alerts.create("TMUS", "price_above", 170)
+    a.alerts.set_active(off["id"], False)
+
+    hist.calls.clear()
+    rows = {r["id"]: r for r in a.alerts.list(include_inactive=True)}
+    assert rows[price["id"]]["now"] == {"session": session, "close": 155.86, "level": 150.0, "distance_pct": 3.91,
+                                        "side": "above"}
+    n = rows[avg["id"]]["now"]
+    assert (n["close"], n["level"], n["distance_pct"], n["side"], n["period"], n["since"]) == (
+        178.4, 181.928, -1.94, "below", 50, session)
+    assert rows[move["id"]]["now"] is None  # a percent kind has no level
+    assert rows[none["id"]]["now"] == {"reason": "no daily closes"}
+    assert rows[off["id"]]["now"] is None  # inactive
+    assert sorted(hist.calls) == ["TMUS", "ZZZZ"]  # one download per symbol at most; XLV's was cached on creation
+    hist.calls.clear()
+    a.alerts.list()
+    assert hist.calls.count("ZZZZ") <= 1 and "TMUS" not in hist.calls
+
+    # The background check doesn't compute it.
+    assert all("now" not in r for r in a.alerts.list(now=False))
+
+
+def test_alert_list_now_survives_a_failing_download(make_argus):
+    # One symbol's download failing doesn't take the others' `now` with it.
+    class Flaky(_HistoryBySymbol):
+        def get_history(self, symbol, start, end, interval):
+            if symbol == "BAD":
+                from argus.providers.base import ProviderError
+                raise ProviderError("Yahoo down")
+            return super().get_history(symbol, start, end, interval)
+
+    a = make_argus([FakeQuotes("fake", {"TMUS": (155.86, 150.0)})], history=Flaky({"TMUS": _bars([150.0] * 60)}))
+    a.alerts.create("TMUS", "price_below", 140)
+    a.alerts.create("BAD", "price_below", 10)
+    rows = {r["symbol"]: r["now"] for r in a.alerts.list()}
+    assert rows["TMUS"]["side"] == "above" and rows["TMUS"]["distance_pct"] == 7.14
+    assert "Yahoo down" in rows["BAD"]["reason"]
