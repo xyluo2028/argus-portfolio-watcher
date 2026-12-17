@@ -10,6 +10,7 @@ import html
 import logging
 import re
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Callable
 
 from sqlalchemy import Engine, delete, select
 
@@ -75,33 +76,92 @@ def _headline_key(h: str) -> str:
 # Market news keeps what bears on markets (B-249): Finnhub's general feed is half world news (summits,
 # militias, founder essays). A word on the headline or summary keeps an item; nothing else does. Words
 # that also fit general interest ("investors", "CEO", "deal", "AI") are left out on purpose.
+_MOVE = (r"rall\w*|slid\w*|slide|slump\w*|drop\w*|fall\w*|fell|rise|rises|rising|rose|gain\w*|clos\w*|dive\w*|"
+         r"jump\w*|tumbl\w*|sink\w*|sank|records?|soar\w*|surg\w*|climb\w*|slip\w*|plung\w*|retreat\w*|"
+         r"rebound\w*|higher|lower")
 MARKET_WORDS = re.compile(r"\b(?:" + "|".join([
-    r"stocks?", r"shares", r"equit(?:y|ies)", r"indexes", r"indices", r"s&p(?: 500)?", r"dow(?: jones)?",
-    r"nasdaq", r"russell 2000", r"wall street", r"markets?", r"sell-?off", r"rall(?:y|ies|ied)",
-    r"bonds?", r"treasur(?:y|ies)", r"yields?", r"fed", r"federal reserve", r"central banks?", r"boe", r"ecb",
+    r"stocks?", r"shares (?:of|in|" + _MOVE + r")", r"equit(?:y|ies)", r"indexes", r"indices", r"s&p(?: 500)?",
+    r"dow(?: jones)?", r"nasdaq", r"russell 2000", r"wall street", r"markets?", r"sell-?off",
+    r"treasur(?:y|ies)", r"yields?", r"fed", r"federal reserve", r"central banks?", r"boe", r"ecb",
     r"boj", r"rate (?:cuts?|hikes?)", r"interest rates?", r"inflation", r"cpi", r"producer prices",
     r"consumer prices", r"payrolls?", r"jobless", r"unemployment", r"jobs (?:report|data)", r"job market",
     r"labor market", r"gdp", r"recession", r"econom(?:y|ic|ies)", r"oil", r"crude", r"brent", r"opec",
     r"lng", r"natural gas", r"gold", r"silver", r"copper", r"commodit(?:y|ies)", r"earnings", r"profits?",
-    r"revenue", r"outlook", r"guidance", r"forecasts?", r"quarterly", r"dividends?", r"buybacks?", r"ipos?",
+    r"revenue", r"outlook", r"guidance", r"forecasts?", r"quarterly", r"dividends?", r"buybacks?",
     r"mergers?", r"acquisitions?", r"sectors?", r"tariffs?", r"shutdown", r"budget", r"deficit",
     r"debt ceiling", r"fiscal", r"taxes", r"tax (?:cuts?|bill)", r"dollar", r"currenc(?:y|ies)", r"bitcoin",
 ]) + r")\b", re.I)
+# Words that are market words only in context (r040): "psychologist shares phrases", an official who
+# "sold hospital bonds" (an ethics story), "Carlsberg's India unit ... IPO anchor book", "cola giants rally
+# against India's curbs". They keep an item only when it reads as none of lifestyle / personal advice,
+# celebrity or politics-ethics, or a listing or story outside the US.
+WEAK_WORDS = re.compile(r"\b(?:shares|bonds?|ipos?|listings?|rall(?:y|ies|ied))\b", re.I)
+OFF_TOPIC = re.compile(r"\b(?:" + "|".join([
+    r"holidays?", r"family", r"families", r"parents?", r"parenting", r"psycholog\w*", r"relationships?",
+    r"dating", r"weddings?", r"wellness", r"phrases", r"tips", r"how to", r"your money", r"credit scores?",
+    r"side hustles?", r"ethics", r"scandal", r"celebrit\w*", r"disclosures?", r"conflicts? of interest",
+    r"india\w*", r"china", r"chinese", r"hong kong", r"japan\w*", r"korea\w*", r"london", r"europe\w*",
+    r"mumbai", r"shanghai", r"shenzhen", r"tokyo", r"australia\w*", r"canad\w*", r"brazil\w*",
+]) + r")\b", re.I)
+
 
 # A holding's company news often carries the session's market wrap ("Dow Dives 786 Points as American
 # Express, Visa Slide: Stock Market Today"): an index named, then how it moved. "(NASDAQ:META)", Dow
 # Inc. and "Meta Stocks Move Lower" aren't one: "stocks" counts only opening the headline.
 MARKET_WRAP = re.compile(
     r"stock market today|(?:\b(?:dow(?: jones)?(?! inc| chemical)|s&p 500|nasdaq(?! ?:)|wall street)|"
-    r"^(?:u\.?s\.? )?stock(?:s| futures))\b[^.:;]*?\b(?:points?|"
-    r"rall\w*|slid\w*|slide|slump\w*|drop\w*|fall\w*|fell|rise|rises|rising|rose|gain\w*|clos\w*|dive\w*|"
-    r"jump\w*|tumbl\w*|sink\w*|sank|records?|soar\w*|surg\w*|climb\w*|slip\w*|plung\w*|retreat\w*|"
-    r"rebound\w*|higher|lower)\b", re.I)
+    r"^(?:u\.?s\.? )?stock(?:s| futures))\b[^.:;]*?\b(?:points?|" + _MOVE + r")\b", re.I)
 WRAP_WINDOW = timedelta(days=2)
 
 
 def is_market_item(n: dict) -> bool:
-    return bool(MARKET_WORDS.search(n.get("headline") or "") or MARKET_WORDS.search(n.get("summary") or ""))
+    text = f"{n.get('headline') or ''} \n {n.get('summary') or ''}"
+    return bool(MARKET_WORDS.search(text) or (WEAK_WORDS.search(text) and not OFF_TOPIC.search(text)))
+
+
+# The brief's few market headlines are the most relevant, not the newest (r040: Cramer pieces and an
+# ethics story filled it while oil rose 3% on tanker attacks): an index move, a market-moving term
+# (oil, the Fed, rates, economic data, tariffs) and a held company score 2 each, a held sector's words
+# 1; opinion pieces (Cramer, the Investing Club) lose 1. Ties go to the newer item.
+MARKET_MOVING = re.compile(r"\b(?:" + "|".join([
+    r"oil", r"crude", r"brent", r"wti", r"opec", r"fed", r"federal reserve", r"fomc", r"powell",
+    r"rate (?:cuts?|hikes?)", r"interest rates?", r"yields?", r"treasur(?:y|ies)", r"inflation", r"cpi", r"ppi",
+    r"producer prices", r"consumer prices", r"payrolls?", r"jobs (?:report|data)", r"jobless", r"unemployment",
+    r"gdp", r"recession", r"tariffs?",
+]) + r")\b", re.I)
+COMMENTARY = re.compile(r"\bcramer\b|mad money|investing club", re.I)
+SECTOR_WORDS = {
+    "Energy": r"oil|crude|brent|wti|opec|natural gas|lng|energy|tankers?|pipelines?|refiner(?:y|ies)",
+    "Technology": r"tech|chips?|chipmakers?|semiconductors?|software|cloud|ai",
+    "Communication Services": r"telecom|wireless|5g|advertising|ad market|social media|streaming",
+    "Financial Services": r"banks?|banking|lenders?|insurers?|brokers?|credit",
+    "Healthcare": r"health ?care|drugs?|drugmakers?|pharma\w*|biotech|medicare|medicaid",
+    "Consumer Cyclical": r"retail\w*|consumers?|automakers?|auto sales|vehicles?|housing|homebuilders?",
+    "Consumer Defensive": r"grocer\w*|food|beverages?|consumer staples",
+    "Industrials": r"industrials?|manufacturing|airlines?|defen[cs]e|aerospace|railroads?",
+    "Utilities": r"utilit(?:y|ies)|power prices|electricity",
+    "Real Estate": r"real estate|reits?|mortgages?|housing",
+    "Basic Materials": r"metals?|copper|gold|steel|aluminum|chemicals?|mining|miners?",
+}
+
+
+def rank_market_news(items: list[dict], about: list[Callable[[str], bool]] = (),
+                     sectors: list[str | None] = (), since: datetime | None = None) -> list[dict]:
+    """Market news most relevant first (see MARKET_MOVING): `about` tests whether a text names a held
+    company, `sectors` are the held symbols' sectors. Items older than `since` (the previous session's
+    wraps) come after every newer one."""
+    words = [SECTOR_WORDS[x] for x in dict.fromkeys(sectors) if x in SECTOR_WORDS]
+    sector_re = re.compile(r"\b(?:" + "|".join(words) + r")\b", re.I) if words else None
+
+    def score(n: dict) -> int:
+        text = f"{n['headline']} \n {n.get('summary') or ''}"
+        return (2 * bool(MARKET_WRAP.search(n["headline"])) + 2 * bool(MARKET_MOVING.search(text))
+                + 2 * any(a(text) for a in about) + bool(sector_re and sector_re.search(text))
+                - bool(COMMENTARY.search(text)))
+    def key(n: dict) -> tuple:
+        ts = datetime.fromisoformat(n["ts"])
+        return since is not None and ts < since, -score(n), -ts.timestamp()
+    return sorted(items, key=key)
 
 
 def market_items(raw: list[dict]) -> list[dict]:

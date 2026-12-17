@@ -43,6 +43,7 @@ from argus.providers.french import FrenchFactors
 from argus.providers.macro import MacroProvider
 from argus.services import market_context as context_mod
 from argus.services.alerts import AlertService, sma_state
+from argus.services import events as events_mod
 from argus.services.events import EventsService
 from argus.services.lots import build_positions
 from argus.services import performance as performance_mod
@@ -1350,8 +1351,20 @@ class Argus:
         if news:
             out["headlines"] = self._brief_headlines(positions, last_session)
             # The day's political / macro story is in no holding's news (B-245).
-            out["market_news"] = self.market_news(BRIEF_MARKET_NEWS)["items"]
+            out["market_news"] = self._brief_market_news(positions, last_session)
         return out
+
+    def _brief_market_news(self, positions: list[dict], last_session: date) -> list[dict]:
+        """The BRIEF_MARKET_NEWS most relevant market headlines (events.rank_market_news): index moves,
+        oil / the Fed / rates / data, and the held companies and their sectors before the newest (B-249),
+        those since the close before the last completed session (as the brief's headlines) first."""
+        prev = session_before(last_session)
+        syms = list(dict.fromkeys(p["symbol"] for p in positions))
+        with session_scope(self.engine) as s:
+            sectors = list(s.scalars(select(Instrument.sector).where(Instrument.symbol.in_(syms))))
+        items = self.market_news(MARKET_NEWS_LIMIT)["items"]
+        return events_mod.rank_market_news(items, [self._news_about(x) for x in syms], sectors,
+                                           datetime(prev.year, prev.month, prev.day, 16, tzinfo=NY))[:BRIEF_MARKET_NEWS]
 
     def macro_brief(self) -> dict:
         """The FOMC decision of the last week, the major US releases of the last session and the next two

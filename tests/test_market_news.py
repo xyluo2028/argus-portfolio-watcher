@@ -182,3 +182,66 @@ def test_wrap_from_a_holdings_news_reaches_market_news_and_the_brief(make_argus)
     assert [n["headline"] for n in got] == [wrap, "Oil prices fall to four-month low"]
     assert got[0]["source"] == "Barron's" and set(got[0]) == {"ts", "headline", "source", "url", "summary"}
     assert [n["headline"] for n in a.market_news()["items"]] == [wrap, "Oil prices fall to four-month low"]
+
+
+# r040: the general feed of 2026-12-16. Each passed on a word that is a market word only in context:
+# "psychologist shares phrases", "sold hospital bonds" (an ethics story), an Indian unit's IPO.
+OFF_TOPIC_R040 = [
+    ("Use 5 phrases to respond to family 'guilt traps' during the holidays—without causing a fight, says "
+     "Harvard-trained psychologist",
+     "Clinical psychologist Sabrina Romanoff shares phrases for handling unsolicited advice, unfair comparisons "
+     "and claims on your time during the holiday season."),
+    ("Dr. Oz missed ethics deadline, sold hospital bonds on day of federal funding announcement",
+     "Oz has been a leading figure in the Trump administration's crackdown on fraud, waste and abuse in federal "
+     "healthcare programs."),
+    ("Carlsberg's India unit draws SBI, Blackrock as investors in $119.7 million IPO anchor book", ""),
+    ("EXCLUSIVE: Global confectionery, cola giants rally against India's near-school food curbs", ""),
+]
+ON_TOPIC_R040 = [
+    ("Jim Cramer calls Starbucks a buy as shares slide but business momentum builds", ""),
+    ("Oil settles 3% higher on surprise US crude draw, Middle East tanker attacks", ""),
+    ("Iran says oil tankers on fire in Hormuz, announces new 'phase of management'", ""),
+    ("Treasury bonds rally as traders price in a January cut", ""),
+    ("Reddit IPO priced above range on NYSE debut", ""),
+]
+
+
+def test_r040_off_topic_items_are_dropped():
+    for h, summary in OFF_TOPIC_R040:
+        assert not events_mod.is_market_item({"headline": h, "summary": summary}), h
+    for h, summary in ON_TOPIC_R040:
+        assert events_mod.is_market_item({"headline": h, "summary": summary}), h
+
+
+def test_brief_ranks_market_news_by_relevance_before_recency(make_argus):
+    from argus.models import Instrument
+    from argus.db import session_scope
+    a = make_argus([FakeQuotes("fake", {"LNG": (200, 198), "SPY": (500, 495)})])
+    now = int(datetime.now(UTC).timestamp())
+    rows = [  # newest first: Cramer and a lifestyle-ish market piece are newer than the oil news
+        ("Jim Cramer's top 10 things to watch in the stock market Wednesday",
+         "Futures are largely in the green this morning."),
+        ("Jim Cramer explains why Wall Street needs some bad news — but not too much of it", ""),
+        ("Why we don't agree with a Salesforce sell call — plus, can the market hang on here",
+         "Every weekday, the Investing Club releases the Homestretch."),
+        ("Jefferies sees US small caps outperforming in 2027, sets market target", ""),
+        ("Retailers' stock picks for the holiday season", ""),
+        ("Two oil tankers hit by drones near Iraq's Basra port, third targeted further offshore", ""),
+        ("Oil settles 3% higher on surprise US crude draw, Middle East tanker attacks", ""),
+        ("Cheniere ships record LNG cargoes as Asian demand jumps", ""),
+        ("COMMENTARY: Trading Day: S&P 500 posts lowest close since April", ""),
+    ]
+    old = "Stock Market Today: Dow falls as hot inflation lifts Treasury yields"  # relevant, but a week old
+    a.events.finnhub = _General([{**_row(0, h, summary=s), "datetime": now - 60 * (i + 1),
+                                  "url": f"https://x/{i}"} for i, (h, s) in enumerate(rows)]
+                                + [{**_row(0, old), "datetime": now - 8 * 86400, "url": "https://x/old"}])
+    a.portfolios.create_portfolio("p")
+    a.portfolios.add_transactions("p", [TxnInput("BUY", "LNG", datetime.now(UTC) - timedelta(days=30), 10, 150)])
+    with session_scope(a.engine) as s:
+        s.merge(Instrument(symbol="LNG", name="CHENIERE ENERGY INC", type="Common Stock", sector="Energy"))
+    got = [n["headline"] for n in a.daily_brief("p")["market_news"]]
+    assert got[:3] == [rows[5][0], rows[6][0], rows[7][0]]  # oil and the held company's news, newest first
+    assert got[3] == rows[8][0]  # an index move
+    assert not any("Cramer" in h for h in got) and old not in got
+    # Markets' list stays newest first.
+    assert [n["headline"] for n in a.market_news(3)["items"]] == [h for h, _ in rows[:3]]

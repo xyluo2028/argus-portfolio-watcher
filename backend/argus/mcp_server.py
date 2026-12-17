@@ -309,7 +309,7 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
         its lists, `macro` (the FOMC rate decision of the last 7 days with actual vs previous, `released`: the major US releases
         of the last completed session and today so far with actual vs consensus and `surprise` in line/above/below, `upcoming`:
         those not out yet on the next 2 trading days with ET time and consensus, and `lines` summing them up), and up to 2 headlines about each holding (up to 12, biggest movers first) since the close before
-        the last completed session, plus `market_news`: the 5 newest market-wide headlines that bear on markets (index moves and wraps, Fed and rates, economic data, oil, earnings, fiscal). Write the brief from these facts; say when a section is empty rather than inventing detail."""
+        the last completed session, plus `market_news`: the 5 most relevant market-wide headlines that bear on markets (index moves, oil, Fed and rates, economic data and news of held companies and their sectors rank first, then the newest). Write the brief from these facts; say when a section is empty rather than inventing detail."""
         return argus.daily_brief(portfolio, quotes_now(), news=include_news)
 
     @mcp.tool(annotations=READ)
