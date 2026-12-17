@@ -146,10 +146,22 @@ def with_quote(closes: dict[date, float], row: dict | None, raw: dict[date, floa
         # The quote's previous close is an off-session bar's (^VIX's Thanksgiving close on Black
         # Friday), not the last session's: that session's own bar stands (B-210).
         prev = None
+    if prev and row.get("quoteType") not in OFF_CALENDAR and before in closes and _stale(prev, closes, before):
+        # The quote's previous close is an older session's close (Yahoo left ^GSPC's at 12-14 on
+        # 12-16) while the bars hold the session before: that session's own bar stands (B-066).
+        prev = None
     if prev:
         out[before] = prev
     out[d] = price
     return out
+
+
+def _stale(prev: float, closes: dict[date, float], before: date, tol: float = 1e-4) -> bool:
+    """Whether a quote's previous close is an earlier session's close rather than `before`'s: it
+    matches one of the last few bars before `before` and not `before`'s own bar."""
+    same = lambda v: abs(v / prev - 1) <= tol
+    earlier = sorted(d for d in closes if d < before)[-3:]
+    return not same(closes[before]) and any(same(closes[d]) for d in earlier)
 
 
 def _base(closes: dict[date, float], target: date) -> float | None:

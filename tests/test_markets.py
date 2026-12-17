@@ -837,6 +837,38 @@ def test_vix_change_after_a_holiday_bar_is_against_the_earlier_session():
     assert g["change"] == pytest.approx(28.29 - 26.40)
 
 
+def test_one_day_ignores_a_quote_previous_close_two_sessions_back():
+    """B-066 (r040): on 12-16 Yahoo's quote gave ^GSPC, ^RUT and ^VIX the 12-14 close as their previous
+    close while the 12-15 bars were in; 1D and the sparkline use the 12-15 bar, nothing repeated or skipped.
+    A quote whose previous close is right (^NDX) and futures keep the quote's anchoring."""
+    from argus.market_calendar import sessions_between
+
+    days = sessions_between(date(2026, 9, 1), date(2026, 12, 15))
+    base = lambda v14, v15: {d: v14 - 50 + i * 0.1 for i, d in enumerate(days[:-2])} | {
+        date(2026, 12, 14): v14, date(2026, 12, 15): v15}
+    closes = {"^GSPC": base(6984.58, 6893.46), "^VIX": base(24.61, 25.40), "^NDX": base(25951.63, 25700.0),
+              "CL=F": base(76.08, 78.0)}
+    at = _ts("2026-12-16T21:10:00+00:00")
+    quotes = [
+        {"symbol": "^GSPC", "quoteType": "INDEX", "regularMarketPrice": 6974.08, "regularMarketPreviousClose": 6984.58,
+         "regularMarketTime": at},
+        {"symbol": "^VIX", "quoteType": "INDEX", "regularMarketPrice": 23.77, "regularMarketPreviousClose": 24.61,
+         "regularMarketTime": at},
+        {"symbol": "^NDX", "quoteType": "INDEX", "regularMarketPrice": 26252.68, "regularMarketPreviousClose": 25728.48,
+         "regularMarketTime": at},
+        {"symbol": "CL=F", "quoteType": "FUTURE", "regularMarketPrice": 79.2, "regularMarketPreviousClose": 76.08,
+         "regularMarketTime": _ts("2026-12-16T18:00:00+00:00")},
+    ]
+    g = {x["symbol"]: x for x in mc.build(closes, None, None, None, date(2026, 12, 16), quotes=quotes)["gauges"]}
+    one_day = lambda last, prev: pytest.approx((last / prev - 1) * 100)
+    assert g["^GSPC"]["returns"]["1D"] == one_day(6974.08, 6893.46)  # +1.17%, not -0.15% from 12-14
+    assert g["^GSPC"]["change"] == pytest.approx(6974.08 - 6893.46)
+    assert g["^GSPC"]["spark"][-3:] == [6984.58, 6893.46, 6974.08] and g["^GSPC"]["as_of"] == "2026-12-16"
+    assert g["^VIX"]["returns"]["1D"] == one_day(23.77, 25.40) and g["^VIX"]["spark"][-3:] == [24.61, 25.4, 23.77]
+    assert g["^NDX"]["returns"]["1D"] == one_day(26252.68, 25728.48)  # a current previous close still wins
+    assert g["CL=F"]["returns"]["1D"] == one_day(79.2, 76.08)  # futures keep the quote's anchoring
+
+
 def _status_error(code: int, url: str) -> httpx.HTTPStatusError:
     req = httpx.Request("GET", url)
     resp = httpx.Response(code, request=req)
