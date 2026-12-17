@@ -1198,7 +1198,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-168 Argus has no cash balance: value, weights, exposure and risk leave cash out
 - kind: feature · severity: high
-- reported by: trader r017, trader r018, trader r035, trader r038, trader r039
+- reported by: trader r017, trader r018, trader r035, trader r038, trader r039, trader r040
 - evidence: bot0-sim holds $2,100 cash (21%) of a $10,033 account; the Dashboard shows total value $7,933 and SPY at 44.2% when it is 35% of the account, so the 25%/50% house-rule caps can't be checked in Argus (rounds/017/trader.md #1). Related: B-024
 - note: a fix probably needs a per-portfolio starting-cash/deposit concept; setting it on bot0-sim would be a change to the trader's account outside `scripts/sim.py`, so a human should decide how the loop applies it
 - r018: still open; Dashboard total $8,733 against a $9,933 account (trader r018)
@@ -1207,6 +1207,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r035: Dashboard −4.52% vs SPY −3.71% against `sim.py` −4.64% vs −3.93%: different SPY base (11-13 mid vs close) and no cash (rounds/035/trader.md #6)
 - r038: Dashboard excess return −0.05% vs SPY while the account with cash is ~0.5 pp ahead (−7.04% vs −7.55%); SPY shows 34.0% of positions vs 24% of the account (rounds/038/trader.md #2)
 - r039: Dashboard excess +0.03% vs SPY while the account with cash is ~0.86 pp ahead (−7.82% vs −8.68%) (rounds/039/trader.md #8)
+- r040: Dashboard excess −0.16% vs SPY while the account with cash is ~0.43 pp ahead (rounds/040/trader.md #3)
 - status: open
 
 ### B-169 SPY's quote day low (Finnhub 745.20) disagrees with Argus's own daily bar (Yahoo 747.88)
@@ -1577,6 +1578,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r037: breadth said "started 1 min ago" at 02:13 UTC; breadth and two fear & greed price components missing for the whole review (rounds/037/trader.md #8)
 - r038: `progress: "share bases"` unchanged 02:12–02:19+ UTC with no count or ETA; fear & greed 5 of 7 for the whole review; suggests n-of-N progress (rounds/038/trader.md #3)
 - r039: 11.5-minute cold build (02:11:50–02:23:39 UTC); fear & greed 6.0 (5 of 7) → 13 (7 of 7) once breadth loaded (rounds/039/trader.md #6)
+- r040: cold build ~10.7 min (02:12:30 → 02:23:14) (rounds/040/trader.md #5)
 - status: done (r028, 35b4572)
 
 ### B-213 A half-day sim trade is stamped 21:00 UTC (4 pm ET), after the 1 pm early close
@@ -1837,10 +1839,12 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-249 Market news is half off-topic; the session's market wrap is missing
 - kind: ux · severity: medium
-- reported by: trader r039 (follows B-245)
+- reported by: trader r039, trader r040 (follows B-245)
 - evidence: `/api/market-news` 10 items, only 4 about markets (S&P lowest close since April, oil 4-month low, oil and the Fed, UNH outlook); the rest were G20, Starbucks CEO, a founders' story, Iraq, a Seoul taxi, Pakistan; the brief's top 5 held one market item; "Dow Dives 786 Points… Stock Market Today" reached Argus only as a META headline (rounds/039/trader.md #1)
 - acceptance: market news keeps items that bear on markets (stocks, indexes, Fed/rates, inflation/jobs data, oil/commodities, earnings, sectors, government/fiscal) and drops general-interest ones, using a keyword/source filter on headline and summary; it may also take market-wrap headlines ("Stock Market Today", "Dow", "S&P 500", "Nasdaq") from holdings' company news; the brief's `market_news` uses the filtered list; when filtering leaves nothing, the list is empty rather than unfiltered; tests cover keep/drop on sample headlines and wrap pickup
-- status: done (r039, 0215d1e)
+- r040 (partly fixed): ~3 of 10 items still off topic (holiday "guilt traps", Dr. Oz ethics, a Carlsberg India IPO); the brief's top 5 is picked by recency, so it showed Cramer items and Dr. Oz but none of the oil/Hormuz tanker-attack news on a day oil rose 3% with LNG held (rounds/040/trader.md #2)
+- acceptance (r040): the filter also drops lifestyle/personal-finance, celebrity/politics-ethics and non-US-listing items that name no market term; the brief's top 5 is ranked by relevance (market-moving terms such as oil, Fed, rates, index moves, and names of held symbols/sectors score higher) before recency; tests cover the three r040 off-topic headlines being dropped and an oil headline outranking a newer Cramer item
+- status: done (r040, 8f69635) (earlier: done r039, 0215d1e)
 
 ### B-250 Alerts don't show where the price stands now (distance to each exit)
 - kind: feature · severity: medium
@@ -1858,16 +1862,30 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-252 Alerts page: inactive rules interleaved with active; long notes cut off; header says "once per session" for SMA alerts
 - kind: ux · severity: low
-- reported by: trader r039 (related: B-228)
+- reported by: trader r039, trader r040 (related: B-228, B-002)
 - evidence: "Rules · 20" mixes 9 off rules among 11 active; alert 19's note cut at the card edge; header says alerts fire at most once per session while SMA alerts fire once per crossing (rounds/039/trader.md #4)
-- status: open
+- r040: at phone width the Alerts page cuts off the rule text, the note and the "last close · distance" line (rounds/040/trader.md #4)
+- acceptance: active rules listed first, inactive ones in a separate collapsed/dimmed group after them; rule text, notes and the last-close line wrap instead of being clipped, at 1400 px and 390 px; the header describes SMA alerts as firing once per crossing; screenshots at both widths
+- status: done (r040, 493aac5)
 
 ### B-253 Markets: the Market news card pushes Fear & greed, Breadth and Sectors below the fold
 - kind: ux · severity: low
 - reported by: trader r039
 - evidence: at 1400 px the 10-row news card sits between the gauges and the regime cards; full page 4,404 px (rounds/039/trader.md #5); phone-width part tracked in B-002
 - suggestion: move Market news below Sectors, or collapse it to the top 3
+- r040: still pushes Fear & greed, Breadth and Sectors below the fold (trader r040 #6)
 - status: open
+
+### B-066 Markets "1D" for indexes, futures, FX and crypto uses the wrong prior close
+- kind: bug · severity: high
+- reported by: income r004, macro r004, trader r040
+- evidence: S&P 500 gauge −0.64% vs real −1.21% (7757.17 → 7663.43 per `/api/history/^GSPC`); Nasdaq 100 −1.80% vs −2.90%; XLU +2.36% vs +2.07% (income r004 #1, suspects `providers/macro.py::closes()` bulk download/`dropna`). After the close WTI +3.72% vs +1.30% quote, gold −3.55% vs −1.27%, USD/JPY −0.78% vs +0.06%, bitcoin −3.18% vs −0.04%: Yahoo's "today" daily bar already holds the overnight price and the settle is gone; bitcoin has no 10-22 bar (macro r004 #1)
+- acceptance: every Markets gauge and sector 1D equals (last price − previous session close) ÷ previous session close, matching `/api/history` daily closes for indexes/ETFs and the quote's previous close for futures, FX and crypto, including after the close; no gauge silently skips a session; a unit test with a ragged multi-ticker frame (one ticker missing a day, a 24/7 ticker) covers it
+- note: Yahoo daily bars randomly null past closes and hold overnight prices after 6 pm for futures/FX/crypto; 1D now anchors each series on the batch quote's previous close (developer r004)
+- r040 (reopened): S&P 500 gauge −0.15% when it rose 1.17%; Russell 2000 −0.53% vs +0.82%; VIX −3.41% vs −6.42%. Yahoo's quote `prev_close` for ^GSPC, ^RUT, ^VIX is the 12-14 close (6984.58, 2620.58, 24.61) while Argus's own 12-15 bars are 6893.46, 2585.55, 25.40; sparklines repeat 12-14 and skip 12-15. NDX, SPY, QQQ, IWM correct (rounds/040/trader.md #1)
+- acceptance (r040): for indexes and ETFs, 1D uses the previous close from Argus's own last settled daily bar before the current session, not the quote's `prev_close`, whenever the two disagree on the date; the sparkline includes every settled session (no repeated close, no skipped day); futures/FX/crypto keep the r004 quote anchoring; a unit test reproduces a stale quote prev_close (two sessions back) and asserts the bar-based 1D
+- status: done (r040, 42455c3)
+
 
 ## Done
 ### B-134 When Yahoo's daily bar for the last completed session is missing, performance and earnings reactions use the previous close
@@ -2039,14 +2057,6 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r006: mover lists confirmed (macro, income, multibagger r006); same-session Day % not checkable with the market closed
 - r037 (note, not reopened): after a same-session buy the Dashboard headline reads "−$0.09 (−0.00%)" while holdings held all session made +$6.42; each figure follows its rule, but the trader suggests splitting held-all-session P&L from today's buys (rounds/037/trader.md #6)
 - status: done (r005, cb40ff3)
-
-### B-066 Markets "1D" for indexes, futures, FX and crypto uses the wrong prior close
-- kind: bug · severity: high
-- reported by: income r004, macro r004
-- evidence: S&P 500 gauge −0.64% vs real −1.21% (7757.17 → 7663.43 per `/api/history/^GSPC`); Nasdaq 100 −1.80% vs −2.90%; XLU +2.36% vs +2.07% (income r004 #1, suspects `providers/macro.py::closes()` bulk download/`dropna`). After the close WTI +3.72% vs +1.30% quote, gold −3.55% vs −1.27%, USD/JPY −0.78% vs +0.06%, bitcoin −3.18% vs −0.04%: Yahoo's "today" daily bar already holds the overnight price and the settle is gone; bitcoin has no 10-22 bar (macro r004 #1)
-- acceptance: every Markets gauge and sector 1D equals (last price − previous session close) ÷ previous session close, matching `/api/history` daily closes for indexes/ETFs and the quote's previous close for futures, FX and crypto, including after the close; no gauge silently skips a session; a unit test with a ragged multi-ticker frame (one ticker missing a day, a 24/7 ticker) covers it
-- note: Yahoo daily bars randomly null past closes and hold overnight prices after 6 pm for futures/FX/crypto; 1D now anchors each series on the batch quote's previous close (developer r004)
-- status: done (r004, 0f70d37)
 
 ### B-056 Statements silently stop when SEC's XBRL feed lacks the latest 10-Q (RMBS ends at Q1 2026)
 - kind: bug · severity: high
