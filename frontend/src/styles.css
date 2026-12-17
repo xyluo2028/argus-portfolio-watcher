@@ -301,6 +301,14 @@ a.btn { text-decoration: none; display: inline-block; }
 .preview { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: var(--accent-wash); }
 .tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-2); }
 .tag.agent { border-color: var(--accent); color: var(--text); }
+/* Alert rules: the rule text, note and last-close line wrap; the actions drop below on a phone (B-252). */
+.alert-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 0; border-bottom: 1px solid var(--grid); }
+.alert-row > .sym { flex: 0 0 4.5em; font-weight: 600; }
+.alert-row.off { opacity: 0.55; }
+.alert-body { flex: 1 1 16rem; min-width: 0; overflow-wrap: break-word; }
+.alert-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; white-space: nowrap; }
+.alert-off { margin-top: 10px; }
+.alert-off > summary { cursor: pointer; padding: 6px 0; }
 .tag.stale-qtr { margin-left: 6px; white-space: nowrap; color: var(--text); border-color: var(--warn); background: color-mix(in srgb, var(--warn) 18%, transparent); }
 
 /* live badge */

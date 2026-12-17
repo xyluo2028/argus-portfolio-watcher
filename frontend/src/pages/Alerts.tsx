@@ -75,24 +75,41 @@ export function byProximity(alerts: AlertRule[]): AlertRule[] {
   return [...alerts].sort((x, y) => d(x) - d(y) || Number(y.active) - Number(x.active));
 }
 
+/** Active rules first, in the order given; turned-off rules after them in their own group (B-252). */
+export function splitActive(alerts: AlertRule[]): { active: AlertRule[]; off: AlertRule[] } {
+  return { active: alerts.filter((a) => a.active), off: alerts.filter((a) => !a.active) };
+}
+
+function AlertRow({ a, onToggle, showSymbol }: { a: AlertRule; onToggle: (a: AlertRule) => void; showSymbol: boolean }) {
+  return (
+    <div className={`alert-row${a.active ? "" : " off"}`}>
+      {showSymbol && <Link to={`/t/${a.symbol}`} className="sym">{a.symbol}</Link>}
+      <div className="alert-body">
+        {a.label}{a.note ? <span className="muted"> · {a.note}</span> : null}
+        {a.active && a.now && <div className="small text-2 num"><LevelNow a={a} /></div>}
+      </div>
+      <div className="alert-actions">
+        <span className="small text-2">{a.last_fired ? `last fired ${a.last_fired.session_date}` : "not fired yet"}</span>
+        <span className={`tag ${a.created_by === "mcp" ? "agent" : ""}`}>{a.created_by === "mcp" ? "Agent" : "You"}</span>
+        <button className="btn ghost" onClick={() => onToggle(a)}>{a.active ? "Turn off" : "Turn on"}</button>
+      </div>
+    </div>
+  );
+}
+
 export function AlertList({ alerts, onToggle, showSymbol = true }: { alerts: AlertRule[]; onToggle: (a: AlertRule) => void; showSymbol?: boolean }) {
   if (!alerts.length) return <p className="muted">No alerts.</p>;
+  const { active, off } = splitActive(alerts);
   return (
-    <div className="table-wrap">
-      <table>
-        <tbody>
-          {alerts.map((a) => (
-            <tr key={a.id} style={{ cursor: "default", opacity: a.active ? 1 : 0.5 }}>
-              {showSymbol && <td><Link to={`/t/${a.symbol}`} className="sym">{a.symbol}</Link></td>}
-              <td style={{ textAlign: "left" }}>{a.label}{a.note ? <span className="muted"> · {a.note}</span> : null}
-                {a.active && a.now && <div className="small text-2 num"><LevelNow a={a} /></div>}</td>
-              <td className="small text-2">{a.last_fired ? `last fired ${a.last_fired.session_date}` : "not fired yet"}</td>
-              <td><span className={`tag ${a.created_by === "mcp" ? "agent" : ""}`}>{a.created_by === "mcp" ? "Agent" : "You"}</span></td>
-              <td><button className="btn ghost" onClick={() => onToggle(a)}>{a.active ? "Turn off" : "Turn on"}</button></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div className="alert-list">
+      {active.length ? active.map((a) => <AlertRow key={a.id} a={a} onToggle={onToggle} showSymbol={showSymbol} />)
+        : <p className="muted">No active alerts.</p>}
+      {off.length > 0 && (
+        <details className="alert-off">
+          <summary className="small text-2">Turned off · {off.length}</summary>
+          {off.map((a) => <AlertRow key={a.id} a={a} onToggle={onToggle} showSymbol={showSymbol} />)}
+        </details>
+      )}
     </div>
   );
 }
@@ -117,7 +134,7 @@ export function Alerts({ live }: { live: StreamUpdate | null }) {
   return (
     <div className="stack">
       <section className="card">
-        <h2>New alert <span className="muted small">· fires at most once per trading session; shown here, on the dashboard and in the daily brief</span></h2>
+        <h2>New alert <span className="muted small">· moving-average alerts fire once per crossing, the others at most once per trading session; shown here, on the dashboard and in the daily brief</span></h2>
         <AlertForm kinds={data.kinds} onCreated={load} />
       </section>
       <section className="card">
@@ -130,7 +147,7 @@ export function Alerts({ live }: { live: StreamUpdate | null }) {
       </section>
       <section className="card">
         <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
-          <h2>Rules <span className="muted">· {data.alerts.length}</span></h2>
+          <h2>Rules <span className="muted">· {data.alerts.filter((a) => a.active).length} active</span></h2>
           <label className="small text-2">
             <input type="checkbox" checked={nearest} onChange={(e) => sortNearest(e.target.checked)} /> Nearest to its level first
           </label>
