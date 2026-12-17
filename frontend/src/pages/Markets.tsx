@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, type EconEvent, type MarketContext, type StockBreadth } from "../api";
+import { GaugeChart } from "../components/GaugeChart";
 import { nyTime, pct, tone } from "../format";
 
 // What each `errors` key is, in the banner's words (B-158).
@@ -53,6 +54,14 @@ export function Markets() {
   const [m, setM] = useState<MarketContext | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [allEvents, setAllEvents] = useState(false);
+  // The gauge whose full chart is open, in the address (?chart=^GSPC) so it survives a reload and can be linked.
+  const [params, setParams] = useSearchParams();
+  const open = params.get("chart");
+  const toggle = (sym: string | null) => setParams((p) => {
+    const next = new URLSearchParams(p);
+    if (sym && sym !== open) next.set("chart", sym); else next.delete("chart");
+    return next;
+  }, { replace: true });
 
   useEffect(() => {
     api.marketContext().then(setM, (e) => setFailed(e.message));
@@ -104,10 +113,11 @@ export function Markets() {
         {m.gauges.map((g) => {
           const d = g.returns["1D"];
           return (
-            <div className="tile gauge" key={g.symbol}>
-              <div className="label">{g.label}</div>
-              <div className="value">{fmtLevel(g.kind, g.last)}</div>
-              <div className="delta">
+            <button type="button" className="tile gauge" key={g.symbol} aria-pressed={open === g.symbol}
+                    aria-controls="gauge-detail" title={`${g.label}: open the full chart`} onClick={() => toggle(g.symbol)}>
+              <span className="label">{g.label}</span>
+              <span className="value">{fmtLevel(g.kind, g.last)}</span>
+              <span className="delta">
                 {g.kind === "yield" && g.change != null
                   ? <span className={tone(g.change)}>{g.change >= 0 ? "+" : "−"}{Math.abs(g.change * 100).toFixed(0)} bp</span>
                   : <span className={tone(d)}>{pct(d, 2)}</span>}
@@ -117,12 +127,20 @@ export function Markets() {
                     <span className={tone(g.returns[p])}>{g.kind === "yield" ? bp(g.last, g.returns[p]) : pct(g.returns[p], 1)}</span>
                   </Fragment>
                 ))}
-              </div>
+              </span>
               <Spark values={g.spark} />
-            </div>
+            </button>
           );
         })}
       </section>
+      {(() => {
+        const g = m.gauges.find((x) => x.symbol === open);
+        return g ? (
+          <div id="gauge-detail" onKeyDown={(e) => { if (e.key === "Escape") toggle(null); }}>
+            <GaugeChart gauge={g} level={(v) => fmtLevel(g.kind, v)} onClose={() => toggle(null)} />
+          </div>
+        ) : null;
+      })()}
 
       <section className="grid-2">
         {m.fear_greed ? <FearGreed fg={m.fear_greed} /> : <div className="card"><h2>Fear &amp; greed</h2><p className="muted">No data.</p></div>}

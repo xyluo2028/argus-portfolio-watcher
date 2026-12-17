@@ -223,7 +223,7 @@ export function CandleChart({ data, overlays, panes, live, metrics = [], fundame
           day: "numeric" });
     const describe = (b: typeof last | undefined, t?: Time) =>
       b ? `${barLabel(b)}${b.provisional ? " (from quote)" : ""}  O ${price(b.o)}  H ${price(b.h)}  L ${price(b.l)}  ` +
-          `C ${price(b.c)}${b.v == null ? "" : `  Vol ${b.v.toLocaleString("en-US")}`}` +
+          `C ${price(b.c)}${!b.v ? "" : `  Vol ${b.v.toLocaleString("en-US")}`}` +  // yields, FX and VIX report none
           (shownMetrics.length ? `   ${describeMetrics(t)}` : "") : "";
     setLegend(describe(last, times[times.length - 1]));
     const onMove = (p: MouseEventParams) => {

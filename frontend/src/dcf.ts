@@ -37,6 +37,34 @@ export function project(inp: DcfInputs, price: number, shares: number): DcfResul
   };
 }
 
+/** Reverse DCF: the growth rate or exit multiple at which fair value equals today's price, with every
+ * other input as given, i.e. what the price already assumes for your target return. Fair value is
+ * linear in the multiple, so that solves directly; it rises with growth, so growth is found by
+ * bisection between GROWTH_RANGE's ends. Outside that range, `out` says which side. */
+export type Solve = "growth" | "multiple";
+export type Implied = { value: number } | { out: "below" | "above"; limit: number };
+export const GROWTH_RANGE: [number, number] = [-95, 1000];
+
+export function implied(inp: DcfInputs, price: number, shares: number, solve: Solve): Implied | null {
+  const fair = (over: Partial<DcfInputs>) => project({ ...inp, ...over }, price, shares)?.fairValue ?? null;
+  if (solve === "multiple") {
+    const f0 = fair({ multiple: 0 }), f1 = fair({ multiple: 1 });
+    if (f0 == null || f1 == null || f1 <= f0) return null;
+    const m = (price - f0) / (f1 - f0); // dividends alone can be worth more than the price: no positive multiple
+    return m > 0 ? { value: m } : { out: "below", limit: 0 };
+  }
+  let [lo, hi] = GROWTH_RANGE;
+  const fLo = fair({ growth: lo }), fHi = fair({ growth: hi });
+  if (fLo == null || fHi == null) return null;
+  if (fLo > price) return { out: "below", limit: lo };
+  if (fHi < price) return { out: "above", limit: hi };
+  for (let i = 0; i < 80 && hi - lo > 1e-7; i++) {
+    const mid = (lo + hi) / 2;
+    if (fair({ growth: mid })! < price) lo = mid; else hi = mid;
+  }
+  return { value: (lo + hi) / 2 };
+}
+
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const round = (v: number, step = 0.1) => Number((Math.round(v / step) * step).toFixed(2));
 const median = (xs: number[]) => {

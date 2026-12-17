@@ -2,10 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ApiError, api, type DcfData, type DcfInputs, type DcfMetricKey, type DcfSaved } from "../api";
 import { TickerInput } from "../components/TickerInput";
-import { METRIC_ORDER, MULTIPLE_LABEL, defaultMetric, defaults, historicalGrowth, project, type DcfResult } from "../dcf";
+import { GROWTH_RANGE, METRIC_ORDER, MULTIPLE_LABEL, defaultMetric, defaults, historicalGrowth, implied, project,
+         type DcfResult, type Implied, type Solve } from "../dcf";
 import { big, pct, price } from "../format";
 
 const LAST = "argus.dcf.symbol";
+const MODE = "argus.dcf.mode";
+type Mode = { reverse: boolean; solve: Solve };
 type Field = Exclude<keyof DcfInputs, "metric">;
 type Form = { metric: DcfMetricKey } & Record<Field, string>;
 
@@ -37,6 +40,19 @@ export function Dcf() {
   const [form, setForm] = useState<Form | null>(null);
   const [saved, setSaved] = useState<DcfSaved | null>(null);
   const [busy, setBusy] = useState(false);
+  // Fair value from your inputs, or the reverse: what today's price implies. Remembered in this browser.
+  const [mode, setModeState] = useState<Mode>(() => {
+    try {
+      const m = JSON.parse(localStorage.getItem(MODE) ?? "{}");
+      return { reverse: m.reverse === true, solve: m.solve === "multiple" ? "multiple" : "growth" };
+    } catch {
+      return { reverse: false, solve: "growth" };
+    }
+  });
+  const setMode = (m: Mode) => {
+    setModeState(m);
+    try { localStorage.setItem(MODE, JSON.stringify(m)); } catch { /* ignore */ }
+  };
 
   useEffect(() => { api.valuationModels().then(setModels, () => setModels([])); }, [saved]);
 
@@ -64,8 +80,13 @@ export function Dcf() {
   }, [symbol]);
 
   const inputs = form ? fromForm(form) : null;
-  const result = useMemo(() => (inputs && data?.price && data.shares ? project(inputs, data.price, data.shares) : null),
-                         [JSON.stringify(inputs), data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const key = JSON.stringify(inputs);
+  const solved = useMemo(() => (mode.reverse && inputs && data?.price && data.shares ? implied(inputs, data.price, data.shares, mode.solve) : null),
+                         [key, data, mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  // In reverse, the projection runs on the implied value, so the charts show the path the price assumes.
+  const effective = !inputs ? null : !mode.reverse ? inputs : solved && "value" in solved ? { ...inputs, [mode.solve]: solved.value } : null;
+  const result = useMemo(() => (effective && data?.price && data.shares ? project(effective, data.price, data.shares) : null),
+                         [JSON.stringify(effective), data]); // eslint-disable-line react-hooks/exhaustive-deps
   const dirty = !!inputs && (!saved || !same(inputs, saved.inputs));
 
   const set = (k: Field, v: string | number) => setForm((f) => f && { ...f, [k]: String(v) });
@@ -75,7 +96,7 @@ export function Dcf() {
     setForm({ ...form, metric: k, base: d.base, growth: d.growth, multiple: d.multiple });
   };
   const save = async () => {
-    if (!inputs || !result) return;
+    if (!inputs || !project(inputs, data?.price ?? 0, data?.shares ?? 0)) return;
     setBusy(true);
     try { setSaved((await api.saveValuation(symbol, inputs)).saved); } catch (e) { setError(e as ApiError); } finally { setBusy(false); }
   };
@@ -96,7 +117,8 @@ export function Dcf() {
           <div>
             <h2 style={{ margin: 0 }}>DCF calculator{data?.company ? <span className="muted small"> · <Link to={`/t/${symbol}`}>{symbol}</Link> · {data.company}</span> : null}</h2>
             <p className="small muted" style={{ margin: "4px 0 0" }}>
-              Grow a cash flow or earnings figure, value it at an exit multiple, and discount back at the return you want.
+              Grow a cash flow or earnings figure, value it at an exit multiple, and discount back at the return you want;
+              or run it in reverse to see what today's price already assumes.
             </p>
           </div>
           <form className="row" style={{ gap: 8, flex: "0 1 340px" }} onSubmit={(e) => { e.preventDefault(); go(q); }}>
@@ -120,29 +142,46 @@ export function Dcf() {
         : !data || !form || !inputs ? <p className="muted">Loading {symbol}'s filings and estimates…</p>
         : (
           <div className="dcf-grid">
-            <Inputs data={data} form={form} inputs={inputs} set={set} setForm={setForm} pickMetric={pickMetric} />
+            <Inputs data={data} form={form} inputs={inputs} set={set} setForm={setForm} pickMetric={pickMetric}
+                    solved={mode.reverse ? { field: mode.solve, value: solved && "value" in solved ? solved.value : null } : null} />
             <div className="stack" style={{ minWidth: 0 }}>
               <section className="card">
                 <div className="row" style={{ justifyContent: "space-between" }}>
                   <div className="row" style={{ gap: 8 }}>
-                    {saved && <span className="small muted">Saved {fmtDate(saved.updated_at)}{dirty ? " · changed since" : ""}</span>}
-                    {!saved && <span className="small muted">Not saved</span>}
+                    <div className="seg" role="group" aria-label="Calculation">
+                      <button aria-pressed={!mode.reverse} onClick={() => setMode({ ...mode, reverse: false })}
+                              title="Fair value from your inputs">Fair value</button>
+                      <button aria-pressed={mode.reverse} onClick={() => setMode({ ...mode, reverse: true })}
+                              title="What today's price implies, with your other inputs">Reverse DCF</button>
+                    </div>
+                    {mode.reverse && (
+                      <label className="small muted">Solve for{" "}
+                        <select value={mode.solve} onChange={(e) => setMode({ ...mode, solve: e.target.value as Solve })}>
+                          <option value="growth">growth</option>
+                          <option value="multiple">exit multiple</option>
+                        </select>
+                      </label>
+                    )}
                   </div>
                   <div className="row" style={{ gap: 8 }}>
+                    <span className="small muted">{saved ? `Saved ${fmtDate(saved.updated_at)}${dirty ? " · changed since" : ""}` : "Not saved"}</span>
                     <button className="btn ghost small" onClick={() => setForm(toForm(defaults(data, form.metric)))}>Reset inputs</button>
                     {saved && <button className="btn ghost small" disabled={busy} onClick={forget}>Delete saved</button>}
-                    <button className="btn primary small" disabled={busy || !result || !dirty} onClick={save}>{busy ? "Saving…" : "Save"}</button>
+                    <button className="btn primary small" disabled={busy || !dirty || !project(inputs, data.price ?? 0, data.shares ?? 0)} onClick={save}
+                            title={mode.reverse ? "Saves the inputs as typed; the solved value isn't saved" : undefined}>{busy ? "Saving…" : "Save"}</button>
                   </div>
                 </div>
               </section>
-              {result ? <Results data={data} inputs={inputs} r={result} />
+              {result && effective && mode.reverse ? <ReverseResults data={data} inputs={inputs} solved={effective} solve={mode.solve} r={result} />
+                : result && effective ? <Results data={data} inputs={effective} r={result} />
                 : <section className="card"><p className="muted" style={{ margin: 0 }}>
                     {(data.metrics[form.metric].base ?? 0) <= 0 && inputs.base <= 0
                       ? `${data.metrics[form.metric].label} isn't positive, so there's nothing to grow: pick another metric or type a value.`
+                      : mode.reverse && solved && "out" in solved ? outOfRange(solved, mode.solve, data)
                       : "Fill in every input to see a value."}
                   </p></section>}
-              {result && <Charts data={data} inputs={inputs} r={result} />}
-              {result && <Calculation data={data} inputs={inputs} r={result} />}
+              {result && effective && <Charts data={data} inputs={effective} r={result} />}
+              {result && effective && <Calculation data={data} inputs={effective} r={result} />}
             </div>
           </div>
         )}
@@ -150,21 +189,23 @@ export function Dcf() {
   );
 }
 
-function Hint({ items }: { items: [string, number | null | undefined, (v: number) => void, string?][] }) {
+function Hint({ items, compare }: { items: [string, number | null | undefined, (v: number) => void, string?][]; compare?: boolean }) {
   const shown = items.filter(([, v]) => v != null && Number.isFinite(v));
   if (!shown.length) return null;
   return (
     <div className="suggest dcf-hint">
+      {compare && <span className="lbl">compare</span>}
       {shown.map(([label, v, apply, text]) => (
-        <button key={label} type="button" onClick={() => apply(v!)} title="Use this value">{label} {text ?? num(v)}</button>
+        <button key={label} type="button" disabled={compare} onClick={() => apply(v!)} title={compare ? undefined : "Use this value"}>{label} {text ?? num(v)}</button>
       ))}
     </div>
   );
 }
 
-function Inputs({ data, form, inputs, set, setForm, pickMetric }: {
+function Inputs({ data, form, inputs, set, setForm, pickMetric, solved }: {
   data: DcfData; form: Form; inputs: DcfInputs; set: (k: Field, v: string | number) => void;
   setForm: React.Dispatch<React.SetStateAction<Form | null>>; pickMetric: (k: DcfMetricKey) => void;
+  solved: { field: Solve; value: number | null } | null;  // reverse DCF: this input is what the price implies
 }) {
   const m = data.metrics[form.metric];
   const mult = MULTIPLE_LABEL[form.metric];
@@ -173,6 +214,12 @@ function Inputs({ data, form, inputs, set, setForm, pickMetric }: {
   const fill = (g: number | null | undefined, extra: Partial<Form> = {}) =>
     setForm((f) => f && { ...f, ...(g != null ? { growth: String(round1(g)) } : {}), ...extra });
   const nonUsd = m.currency && m.currency !== "USD";
+  // The field a reverse DCF solves for shows the implied value, locked; its suggestions stay to compare against.
+  const field = (k: Solve, typed: string) => solved?.field === k
+    ? { value: solved.value == null ? "" : String(round1(solved.value)), readOnly: true, className: "input num dcf-solved",
+        placeholder: "out of range", title: "Implied by today's price; switch to Fair value to type it" }
+    : { value: typed, onChange: (e: React.ChangeEvent<HTMLInputElement>) => set(k, e.target.value), className: "input num" };
+  const impliedTag = (k: Solve) => solved?.field === k ? <span className="dcf-implied-tag">implied by the price</span> : null;
 
   return (
     <section className="card dcf-inputs">
@@ -219,10 +266,10 @@ function Inputs({ data, form, inputs, set, setForm, pickMetric }: {
       </label>
       {inputs.years < 5 && <p className="small warn dcf-note">With under 5 years, the exit multiple carries most of the value.</p>}
 
-      <label className="field"><span>How fast will {m.label.toLowerCase()} grow? <span className="muted">% a year</span></span>
-        <input className="input num" inputMode="decimal" value={form.growth} onChange={(e) => set("growth", e.target.value)} />
+      <label className="field"><span>How fast will {m.label.toLowerCase()} grow? <span className="muted">% a year</span> {impliedTag("growth")}</span>
+        <input inputMode="decimal" {...field("growth", form.growth)} />
       </label>
-      <Hint items={[["5y", m.growth.hist_5y, (v) => set("growth", round1(v)), pct(m.growth.hist_5y, 1)],
+      <Hint compare={solved?.field === "growth"} items={[["5y", m.growth.hist_5y, (v) => set("growth", round1(v)), pct(m.growth.hist_5y, 1)],
                     ["3y", m.growth.hist_3y, (v) => set("growth", round1(v)), pct(m.growth.hist_3y, 1)],
                     ["analysts", m.growth.analyst, (v) => set("growth", round1(v)), pct(m.growth.analyst, 1)]]} />
 
@@ -231,10 +278,10 @@ function Inputs({ data, form, inputs, set, setForm, pickMetric }: {
       </label>
       <p className="small muted dcf-note">Each year's growth is this much lower than the year before's: 20% growth with 20% decay runs 20, 16, 12.8…</p>
 
-      <label className="field"><span>Exit multiple <span className="muted">{mult}</span></span>
-        <input className="input num" inputMode="decimal" value={form.multiple} onChange={(e) => set("multiple", e.target.value)} />
+      <label className="field"><span>Exit multiple <span className="muted">{mult}</span> {impliedTag("multiple")}</span>
+        <input inputMode="decimal" {...field("multiple", form.multiple)} />
       </label>
-      <Hint items={[["today", m.multiple.current, (v) => set("multiple", round1(v))],
+      <Hint compare={solved?.field === "multiple"} items={[["today", m.multiple.current, (v) => set("multiple", round1(v))],
                     ["5y median", m.multiple.median_5y, (v) => set("multiple", round1(v))],
                     ["5y low quartile", m.multiple.p25_5y, (v) => set("multiple", round1(v))],
                     ["high quartile", m.multiple.p75_5y, (v) => set("multiple", round1(v))]]} />
@@ -298,6 +345,68 @@ function Results({ data, inputs, r }: { data: DcfData; inputs: DcfInputs; r: Dcf
             {data.analyst_target != null && (
               <tr className="muted"><th>Analysts' target</th><td className="small">{data.analyst_count ? `${data.analyst_count} analysts` : ""}</td><td>${price(data.analyst_target)}</td></tr>
             )}
+          </tbody>
+        </table>
+      </section>
+    </div>
+  );
+}
+
+function outOfRange(s: Extract<Implied, { out: string }>, solve: Solve, data: DcfData) {
+  if (solve === "multiple") return "The dividends alone are worth more than today's price at your target return, so no exit multiple is needed.";
+  return s.out === "below"
+    ? `Even shrinking ${GROWTH_RANGE[0]}% a year leaves a fair value above $${price(data.price)}: the price assumes almost nothing, or your exit multiple is high.`
+    : `The price needs over ${GROWTH_RANGE[1]}% growth a year at these inputs: check the exit multiple and years.`;
+}
+
+/** What today's price implies: the solved input against history, analysts and your own figure. */
+function ReverseResults({ data, inputs, solved, solve, r }: { data: DcfData; inputs: DcfInputs; solved: DcfInputs; solve: Solve; r: DcfResult }) {
+  const m = data.metrics[inputs.metric];
+  const mult = MULTIPLE_LABEL[inputs.metric];
+  const v = solved[solve];
+  const typed = project(inputs, data.price!, data.shares!);
+  const refs: [string, number | null][] = solve === "growth"
+    ? [["5-year history", m.growth.hist_5y], ["3-year history", m.growth.hist_3y], [m.growth.analyst_basis ? "Analysts" : "", m.growth.analyst]]
+    : [["Today", m.multiple.current], ["5-year median", m.multiple.median_5y], ["5-year range", null]];
+  const anchor = solve === "growth" ? m.growth.hist_5y ?? m.growth.hist_3y ?? m.growth.analyst : m.multiple.median_5y ?? m.multiple.current;
+  const fmt = (x: number | null) => (x == null ? "–" : solve === "growth" ? pct(x, 1) : `${x.toFixed(1)}×`);
+  // Asking for more than the stock has done (or traded at) is the risk; asking for less is the margin of safety.
+  const verdict = anchor == null ? null : v > anchor + (solve === "growth" ? 2 : anchor * 0.1) ? ["Prices in more than history", "miss"]
+    : v < anchor - (solve === "growth" ? 2 : anchor * 0.1) ? ["Prices in less than history", "beat"] : ["In line with history", "in_line"];
+  return (
+    <div className="grid-2">
+      <section className="card">
+        <div className="row" style={{ gap: 10, marginBottom: 8 }}>
+          <h2 style={{ margin: 0 }}>Reverse DCF</h2>
+          {verdict && <span className={`verdict ${verdict[1]}`}>{verdict[0]}</span>}
+        </div>
+        {solve === "growth" ? (
+          <p style={{ margin: "0 0 6px" }}>
+            At ${price(data.price)}, the price assumes {m.label.toLowerCase()} grows <strong>{pct(v, 1)} a year</strong> for {inputs.years} {inputs.years === 1 ? "year" : "years"}
+            {inputs.decay ? <>, slowing {inputs.decay}% a year</> : null}, then trades at {inputs.multiple}× {mult.slice(2)}.
+          </p>
+        ) : (
+          <p style={{ margin: "0 0 6px" }}>
+            At ${price(data.price)}, with {m.label.toLowerCase()} growing {pct(inputs.growth, 1)} a year for {inputs.years} {inputs.years === 1 ? "year" : "years"},
+            the price assumes an exit at <strong>{v.toFixed(1)}× {mult.slice(2)}</strong>.
+          </p>
+        )}
+        <p className="small muted" style={{ margin: 0 }}>
+          That is what it takes to earn your {inputs.target_return}% a year from today's price. Growing faster, or exiting higher, beats it;
+          slower or lower falls short.
+        </p>
+      </section>
+      <section className="card">
+        <table className="dcf-stats">
+          <tbody>
+            <tr><th>{solve === "growth" ? "Implied growth" : `Implied ${mult}`}</th><td /><td><strong>{fmt(v)}</strong></td></tr>
+            {refs.filter(([l]) => l).map(([l, x]) => (
+              <tr key={l}><th>{l}</th><td className="small muted" title="The implied value against this one">{x != null ? (solve === "growth" ? pct(v - x, 1).replace("%", " pts") : pct((v / x - 1) * 100, 0)) : ""}</td>
+                <td>{l === "5-year range" ? `${m.multiple.p25_5y?.toFixed(1) ?? "–"}–${m.multiple.p75_5y?.toFixed(1) ?? "–"}×` : fmt(x)}</td></tr>
+            ))}
+            <tr><th>Your {solve === "growth" ? "growth" : "exit multiple"}</th><td className="small">{typed ? `fair value $${price(typed.fairValue)}` : ""}</td>
+              <td>{fmt(inputs[solve])}</td></tr>
+            <tr><th>Price in {inputs.years} {inputs.years === 1 ? "year" : "years"}</th><td /><td>${price(r.futurePrice)}</td></tr>
           </tbody>
         </table>
       </section>

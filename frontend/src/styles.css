@@ -190,6 +190,10 @@ tr.self td { background: var(--accent-wash); }
 /* markets */
 .gauges { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
 .gauge .delta { line-height: 1.5; }
+button.gauge { display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+button.gauge > span { display: block; }
+button.gauge:hover { border-color: var(--text-2); }
+button.gauge[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .gauge .spark { display: block; width: 100%; height: 26px; margin-top: 6px; }
 svg.fg-dial { display: block; width: 100%; max-width: 300px; margin: 0 auto; }
 svg.fg-dial .axis { font-size: 10px; fill: var(--muted); }
@@ -358,6 +362,9 @@ a.btn { text-decoration: none; display: inline-block; }
 .dcf-stats tbody tr { cursor: default; }
 .dcf-stats tbody tr:hover { background: none; }
 .dcf-readout { min-height: 20px; margin-bottom: 4px; }
+.dcf-solved { background: var(--accent-wash); font-weight: 600; }
+.dcf-implied-tag { font-size: 11px; color: var(--accent); margin-left: 4px; }
+.dcf-hint button:disabled { cursor: default; opacity: 1; color: var(--text-2); }
 .dcf-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; background: var(--series-1); }
 @media (max-width: 900px) { .dcf-grid { grid-template-columns: minmax(0, 1fr); } }
 
