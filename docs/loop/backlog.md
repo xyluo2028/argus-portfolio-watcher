@@ -95,7 +95,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-016 Market context figures frozen up to 15 min with no fetched-at time (XLI 1D 0.00%)
 - kind: bug · severity: medium
-- reported by: macro r001, macro r005, macro r006, macro r008, macro r009, macro r010, macro r012, macro r013, macro r014
+- reported by: macro r001, macro r005, macro r006, macro r008, macro r009, macro r010, macro r012, macro r013, macro r014, trader r041
 - evidence: XLI `1D: 0.0` while its quote is +0.05%; `as_of` is a date only (rounds/001/investor-macro.md)
 - r003: didn't reproduce (sector 1D matched quotes; macro r003)
 - r005: weekend Markets header says "as of Fri 4:00 PM ET" while oil, gold, USD/JPY and BTC show Sunday-night prices with no time tag (macro r005 #2; see B-055)
@@ -107,6 +107,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r011: on a weekday evening (Mon 11-02 21:15 ET) the Markets WTI card shows −0.20% (the overnight move) on a −7.4% oil day (104.12 → 96.46); gold −0.41% on a +1.8% day (macro r011 #3)
 - r013: gold card 1D −1.02% (overnight tick) while the session was +1.0% (macro #5)
 - r014: on Sunday night the gold card shows futures +1.5% while Friday was −0.9% and the header says "Market closed as of Fri"
+- r041: the WTI gauge read −0.19% (overnight only) on the evening of a +3.3% settle-to-settle oil day (78.34 → 80.91), with no "overnight" label; the news card below said "Oil prices settle up 4%" (rounds/041/trader.md #4)
 - status: open
 
 ### B-017 Asset-class view: bonds, TIPS, gold, commodities and cash show as "Unclassified"; no asset-class targets or duration
@@ -1198,7 +1199,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-168 Argus has no cash balance: value, weights, exposure and risk leave cash out
 - kind: feature · severity: high
-- reported by: trader r017, trader r018, trader r035, trader r038, trader r039, trader r040
+- reported by: trader r017, trader r018, trader r035, trader r038, trader r039, trader r040, trader r041
 - evidence: bot0-sim holds $2,100 cash (21%) of a $10,033 account; the Dashboard shows total value $7,933 and SPY at 44.2% when it is 35% of the account, so the 25%/50% house-rule caps can't be checked in Argus (rounds/017/trader.md #1). Related: B-024
 - note: a fix probably needs a per-portfolio starting-cash/deposit concept; setting it on bot0-sim would be a change to the trader's account outside `scripts/sim.py`, so a human should decide how the loop applies it
 - r018: still open; Dashboard total $8,733 against a $9,933 account (trader r018)
@@ -1208,6 +1209,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r038: Dashboard excess return −0.05% vs SPY while the account with cash is ~0.5 pp ahead (−7.04% vs −7.55%); SPY shows 34.0% of positions vs 24% of the account (rounds/038/trader.md #2)
 - r039: Dashboard excess +0.03% vs SPY while the account with cash is ~0.86 pp ahead (−7.82% vs −8.68%) (rounds/039/trader.md #8)
 - r040: Dashboard excess −0.16% vs SPY while the account with cash is ~0.43 pp ahead (rounds/040/trader.md #3)
+- r041: Dashboard performance said −0.26% vs SPY (TWR −4.71% vs −4.45%) while the account is ~0.53 pp behind under the sim rule (−5.15% vs −4.62%); 29% cash isn't counted (rounds/041/trader.md #5)
 - status: open
 
 ### B-169 SPY's quote day low (Finnhub 745.20) disagrees with Argus's own daily bar (Yahoo 747.88)
@@ -1563,7 +1565,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-212 Screener and breadth unavailable ~12 minutes after a restart; the banner says to press Build while a build runs
 - kind: perf · severity: medium
-- reported by: trader r027, trader r028, trader r030, trader r031, trader r032, trader r035, trader r036, trader r037, trader r038, trader r039
+- reported by: trader r027, trader r028, trader r030, trader r031, trader r032, trader r035, trader r036, trader r037, trader r038, trader r039, trader r041
 - evidence: `/api/screener` polled every minute 02:13–02:24 UTC; market-context breadth error says "Screener page → Build" while the startup build is already running; the trader's SPY decision flipped once breadth loaded (rounds/027/trader.md #4)
 - r028: `built: false, building: true, progress: "share bases"` 02:14–02:24, `built: true` at 02:26; the Markets banner said "needs the screener's universe (Screener page → Build)" the whole time; fear & greed read 16 "Partial" (rounds/028/trader.md #2)
 - acceptance: while the screener universe is building, `/api/market-context`'s breadth error (and the Markets/Screener banners) say it is building, with the current stage and minutes elapsed, and do not tell the user to press Build; "press Build" appears only when no build is running and no universe exists; tests: building state → building message with stage; idle unbuilt → Build hint. Where feasible, shorten the startup build (e.g. reuse cached share bases) without changing results
@@ -1579,6 +1581,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r038: `progress: "share bases"` unchanged 02:12–02:19+ UTC with no count or ETA; fear & greed 5 of 7 for the whole review; suggests n-of-N progress (rounds/038/trader.md #3)
 - r039: 11.5-minute cold build (02:11:50–02:23:39 UTC); fear & greed 6.0 (5 of 7) → 13 (7 of 7) once breadth loaded (rounds/039/trader.md #6)
 - r040: cold build ~10.7 min (02:12:30 → 02:23:14) (rounds/040/trader.md #5)
+- r041: cold build 02:12 → 02:23 (~11 min); fear & greed 25.5 on 5 of 7 parts until it finished, 30.7 on 7 of 7 after; the banner's wording was clear (rounds/041/trader.md #6)
 - status: done (r028, 35b4572)
 
 ### B-213 A half-day sim trade is stamped 21:00 UTC (4 pm ET), after the 1 pm early close
@@ -1839,12 +1842,14 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-249 Market news is half off-topic; the session's market wrap is missing
 - kind: ux · severity: medium
-- reported by: trader r039, trader r040 (follows B-245)
+- reported by: trader r039, trader r040 (follows B-245), trader r041
 - evidence: `/api/market-news` 10 items, only 4 about markets (S&P lowest close since April, oil 4-month low, oil and the Fed, UNH outlook); the rest were G20, Starbucks CEO, a founders' story, Iraq, a Seoul taxi, Pakistan; the brief's top 5 held one market item; "Dow Dives 786 Points… Stock Market Today" reached Argus only as a META headline (rounds/039/trader.md #1)
 - acceptance: market news keeps items that bear on markets (stocks, indexes, Fed/rates, inflation/jobs data, oil/commodities, earnings, sectors, government/fiscal) and drops general-interest ones, using a keyword/source filter on headline and summary; it may also take market-wrap headlines ("Stock Market Today", "Dow", "S&P 500", "Nasdaq") from holdings' company news; the brief's `market_news` uses the filtered list; when filtering leaves nothing, the list is empty rather than unfiltered; tests cover keep/drop on sample headlines and wrap pickup
 - r040 (partly fixed): ~3 of 10 items still off topic (holiday "guilt traps", Dr. Oz ethics, a Carlsberg India IPO); the brief's top 5 is picked by recency, so it showed Cramer items and Dr. Oz but none of the oil/Hormuz tanker-attack news on a day oil rose 3% with LNG held (rounds/040/trader.md #2)
 - acceptance (r040): the filter also drops lifestyle/personal-finance, celebrity/politics-ethics and non-US-listing items that name no market term; the brief's top 5 is ranked by relevance (market-moving terms such as oil, Fed, rates, index moves, and names of held symbols/sectors score higher) before recency; tests cover the three r040 off-topic headlines being dropped and an oil headline outranking a newer Cramer item
-- status: done (r040, 8f69635) (earlier: done r039, 0215d1e)
+- r041 (partly fixed): `/api/market-news` is on topic now, but the brief's top 5 was four copies of one oil/Iran tanker story plus the previous evening's futures wrap (12-17 00:34 UTC, no longer in `/api/market-news`); the day's +3.2% rally wrap ("stocks soared") and Micron's results were in the list but not in the brief (rounds/041/trader.md #1)
+- acceptance (r041): the brief's top 5 holds at most two items on one topic (items sharing key terms such as oil/tanker/Iran count as one topic); rally/sell-off wraps ("stocks soared", "rally", "sell-off", "stocks fall") get the index-move score; the brief only takes items that are in the current `/api/market-news` list and newer than the previous session's close; tests reproduce the r041 list (4 oil items + a wrap + Micron) and assert ≤2 oil items, the wrap and Micron included
+- status: done (r041, fcc4838)
 
 ### B-250 Alerts don't show where the price stands now (distance to each exit)
 - kind: feature · severity: medium
@@ -1886,6 +1891,27 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - acceptance (r040): for indexes and ETFs, 1D uses the previous close from Argus's own last settled daily bar before the current session, not the quote's `prev_close`, whenever the two disagree on the date; the sparkline includes every settled session (no repeated close, no skipped day); futures/FX/crypto keep the r004 quote anchoring; a unit test reproduces a stale quote prev_close (two sessions back) and asserts the bar-based 1D
 - status: done (r040, 42455c3)
 
+
+### B-254 An earnings date that passed with no result is listed as "recent" (PAYX 12-17)
+- kind: bug · severity: medium
+- reported by: trader r041
+- evidence: `/api/events` and the brief's `watchlist_earnings.recent` list PAYX `earnings 2026-12-17` (finnhub) as reported, but `/api/earnings/PAYX` has no result for it, `next` is still 12-17 with no actual, and Argus's own PAYX news says "Reports Next Week" and "Q2 Earnings Preview" (12-17); last year's Q2 report was 12-19 (rounds/041/trader.md #2)
+- acceptance: an earnings event whose date has passed but has no reported actual (no EPS actual in Finnhub/Yahoo earnings history for that period) is not listed under `recent` as reported; it shows as "date passed, result not in yet / date unconfirmed" (a flag on the event, e.g. `unconfirmed: true` or `status: "awaiting"`) in `/api/events`, the brief and the Events UI; `/api/earnings/<sym>` `next` with a date ≤ today and no actual carries the same flag; once an actual arrives it becomes a normal recent report; tests cover passed-without-actual, passed-with-actual and future dates
+- status: done (r041, 7831ed4)
+
+### B-255 Fundamentals silently miss forward P/E, forward EPS, 50/200-day and FCF (NVDA) with `errors: {}`
+- kind: bug · severity: medium
+- reported by: trader r041
+- evidence: `/api/fundamentals/NVDA` returns `pe_forward`, `eps_forward`, `sma50`, `sma200`, `fcf_ttm`, `fcf_margin_pct` and `sec.fcf_ttm_quarters` all null with `errors: {}`, while META, INTU, NXPI and MU have them; Argus has the inputs (`/api/research/NVDA` +1y estimate 16.62; `/api/history/NVDA` gives a 50-day of 175.92 and 200-day of 199.14); `market_cap` matches the previous close (rounds/041/trader.md #3)
+- acceptance: when the summary source leaves them empty, `sma50`/`sma200` are computed from Argus's own daily history and `eps_forward`/`pe_forward` from the research estimate trend (+1y, price ÷ EPS, n/m when EPS ≤ 0), each with its source noted; any field still null because a source failed or returned nothing gets an entry in `errors` naming the source; tests cover the fallback path and the errors entry
+- status: done (r041, f110cb8)
+
+### B-256 A fired alert gives no way to see whether its stated condition holds (NXPI ≥ 270 "if XLK above 50d")
+- kind: feature · severity: low
+- reported by: trader r041
+- evidence: alert 17 (NXPI ≥ 270, note "add to ~10% if XLK back above 50d") fired; nothing on the brief or Alerts page showed XLK still 3.8% below its 50-day, so the trader computed it from history and created alert 21 (XLK close above SMA 50) as a workaround (rounds/041/trader.md #7)
+- suggestion: let an alert reference another alert as a condition, or show a linked alert's `now` line next to the fired event
+- status: open
 
 ## Done
 ### B-134 When Yahoo's daily bar for the last completed session is missing, performance and earnings reactions use the previous close
