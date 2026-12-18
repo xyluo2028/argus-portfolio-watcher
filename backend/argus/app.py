@@ -135,6 +135,21 @@ def _event_happened(e: dict, now: datetime, last_session: str | None = None) -> 
     return (e.get("hour") == "bmo" and hm >= (9, 30)) or (e.get("hour") == "amc" and hm >= (16, 0))
 
 
+def _split_events(rows: list[dict], now: datetime, last_session: str) -> tuple[list[dict], list[dict]]:
+    """(upcoming, recent) calendar rows. An earnings report whose time has passed with no actual yet is
+    not a report that happened: it stays upcoming with `status` "awaiting" (the result is late, or the
+    provider's date was wrong) until an actual arrives (B-254)."""
+    upcoming, recent = [], []
+    for r in rows:
+        if not _event_happened(r, now, last_session):
+            upcoming.append(r)
+        elif r["kind"] == "earnings" and r.get("epsActual") is None and r.get("revenueActual") is None:
+            upcoming.append(r | {"status": "awaiting", "note": events_mod.AWAITING_NOTE})
+        else:
+            recent.append(r)
+    return upcoming, recent
+
+
 def _trade_side(i: int, t: dict) -> str:
     """A what-if trade's BUY/SELL from `side`, or `type` as transactions name it. Never defaulted:
     a sell that silently became a buy reported new buying instead of the sale (B-147)."""
@@ -1253,12 +1268,11 @@ class Argus:
                                  "estimated": True, "per_share": x["per_share"], "amount": x["amount"],
                                  "source": "estimate", "held": sym in held, "entitled": x["shares"] > 0})
         rows.sort(key=lambda r: (r["date"], r["symbol"]))
-        last = market_status(now)["last_session"]
-        past = [_event_happened(r, now, last) for r in rows]
+        upcoming, recent = _split_events(self.events.with_results(rows), now, market_status(now)["last_session"])
         return {
             "as_of": today.isoformat(),
-            "upcoming": [r for r, done in zip(rows, past) if not done],
-            "recent": [r for r, done in zip(rows, past) if done],
+            "upcoming": upcoming,
+            "recent": recent,
             "refresh_failed": refreshed["failed"],
         } | ({} if symbols else {"macro": self.macro_brief()})  # the Dashboard's Coming up shows it (B-038)
 
@@ -1487,11 +1501,10 @@ class Argus:
         self.events.refresh(syms)
         now = datetime.now(NY)
         rows = self.events.between(syms, now.date() - timedelta(days=3), now.date() + timedelta(days=7), ["earnings"])
-        rows = [r | {"lists": watched[r["symbol"]], "held": is_held(r["symbol"])} for r in rows]
-        last = market_status(now)["last_session"]
-        return {"watchlist_movers": movers,
-                "watchlist_earnings": {"upcoming": [r for r in rows if not _event_happened(r, now, last)],
-                                       "recent": [r for r in rows if _event_happened(r, now, last)]}}
+        rows = [r | {"lists": watched[r["symbol"]], "held": is_held(r["symbol"])}
+                for r in self.events.with_results(rows)]
+        upcoming, recent = _split_events(rows, now, market_status(now)["last_session"])
+        return {"watchlist_movers": movers, "watchlist_earnings": {"upcoming": upcoming, "recent": recent}}
 
     # -- analysis: exposure, targets, drift, what-if -------------------------------
     FUND_PROFILE_MAX_AGE = timedelta(days=7)
@@ -1681,6 +1694,10 @@ class Argus:
         if close is not None:
             bars[last_session] = (q.open or close, close)
         built = earnings_mod.build(periods, yahoo, calendar, results, bars, today, quotes.get(sym), status["session"])
+        nx = built["next"]
+        if nx and (nx.get("status") == "awaiting" or _event_happened(
+                {"kind": "earnings", "date": nx["date"], "hour": nx["timing"]}, datetime.now(NY), status["last_session"])):
+            nx |= {"status": "awaiting", "note": events_mod.AWAITING_NOTE}  # its time passed, no result yet (B-254)
         return {"symbol": sym, "as_of": today.isoformat(), **built, "reports": built["reports"][:limit],
                 "errors": {"price_history": err} if err else {}}
 
@@ -1694,12 +1711,21 @@ class Argus:
         today = datetime.now(NY).date()
         rows = self.events.between(syms, today - timedelta(days=120), today + timedelta(days=120), ["earnings"])
         out: dict[str, dict] = {s: {"symbol": s, "last": None, "next": None} for s in syms}
-        for e in rows:  # ordered by date
+        late: dict[str, dict] = {}  # a report date since the last result that passed with none (B-254)
+        late_from = (today - timedelta(days=earnings_mod.LATE_DAYS)).isoformat()
+        for e in self.events.with_results(rows):  # ordered by date
             o = out[e["symbol"]]
-            if e["date"] <= today.isoformat() and e.get("epsActual") is not None:
+            if e["date"] <= today.isoformat() and (e.get("epsActual") is not None or e.get("revenueActual") is not None):
                 o["last"] = e
+                late.pop(e["symbol"], None)
+            elif late_from < e["date"] < today.isoformat():
+                late.setdefault(e["symbol"], e)
             elif e["date"] >= today.isoformat() and o["next"] is None:
                 o["next"] = e
+        now = datetime.now(NY)
+        for sym, o in out.items():
+            if (e := late.get(sym) or o["next"]) and e.get("epsActual") is None and _event_happened(e, now):
+                o["next"] = e | {"status": "awaiting", "note": events_mod.AWAITING_NOTE}
         # The free calendar only reaches a few weeks back; fill older last reports from EPS history.
         with session_scope(self.engine) as s:
             funds = {i.symbol for i in s.scalars(select(Instrument).where(Instrument.symbol.in_(syms)))

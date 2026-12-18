@@ -205,7 +205,8 @@ export interface EarningsReport {
 }
 export interface EarningsHistory {
   symbol: string; as_of: string; reports: EarningsReport[];
-  next: { date: string; timing: "bmo" | "amc" | "dmh" | null; eps_estimate: number | null; revenue_estimate: number | null } | null;
+  next: { date: string; timing: "bmo" | "amc" | "dmh" | null; eps_estimate: number | null; revenue_estimate: number | null;
+          status?: "awaiting"; note?: string } | null;  // awaiting: the date passed with no result yet (B-254)
 }
 
 /** The next 10-Q/10-K from EDGAR's filing index: its SEC deadline, an NT notice, overdue. */
@@ -402,6 +403,7 @@ export interface CalEvent {
   ex_date?: string;  // dividend_pay: the ex-date it belongs to
   entitled?: boolean | null;  // dividends: shares were held going into the ex-date (`held` = a position now); null: ex-date unknown
   estimated?: boolean;  // ex_dividend projected from the payment rhythm
+  status?: "awaiting"; note?: string;  // earnings: the date passed with no result yet (late, or the date was wrong)
   per_share?: number; amount?: number;  // dividends: expected cash per share, and for the shares held into the ex-date
 }
 
@@ -506,7 +508,7 @@ export interface EarningsRow {
   last: { date: string | null; period?: string; quarter?: number; year?: number; epsActual?: number | null;
           epsEstimate?: number | null; epsSurprisePct?: number | null; revenueActual?: number | null } | null;
   next: { date: string; hour?: string | null; epsEstimate?: number | null; revenueEstimate?: number | null;
-          quarter?: number; year?: number } | null;
+          quarter?: number; year?: number; status?: "awaiting"; note?: string } | null;
 }
 
 export interface ReturnBases {

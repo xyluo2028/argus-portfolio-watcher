@@ -30,6 +30,9 @@ MARKET_NEWS_TTL = timedelta(minutes=5)
 SESSION_NEWS_CAP = 10  # a session's headlines kept beyond `limit` when newer ones would push them out
 CALENDAR_KINDS = ("earnings", "ex_dividend", "dividend_pay")  # what `refresh` stores
 REPORTS = ("earnings", "eps_report")  # kinds whose past rows are reports that happened
+AWAITING_REFRESH = timedelta(hours=2)  # how often a report whose date passed without a result is re-asked
+AWAITING_DAYS = 5  # ... for this many days after the date
+AWAITING_NOTE = "Date passed with no result yet; the date may be unconfirmed."
 
 
 def _to_date(v) -> date | None:
@@ -196,19 +199,26 @@ class EventsService:
         self._market_news: tuple[datetime, list[dict]] | None = None
 
     # -- refresh --------------------------------------------------------------
-    def _stale(self, symbols: list[str], force: bool) -> list[str]:
+    def _stale(self, symbols: list[str], force: bool, today: date) -> list[str]:
+        """Symbols due a refresh: daily, or every couple of hours while a report whose date passed
+        has no result yet (so it shows as reported soon after the numbers come out)."""
         if force:
             return symbols
         now = datetime.now(UTC)
         with session_scope(self.engine) as s:
-            fresh = {r.key.split(":", 1)[1] for r in s.scalars(select(RefreshLog).where(
-                RefreshLog.key.in_([f"{REFRESH_KEY}:{x}" for x in symbols]))) if now - r.at < REFRESH_EVERY}
+            waiting = {e.symbol for e in s.scalars(select(Event).where(
+                Event.symbol.in_(symbols), Event.kind == "earnings",
+                Event.d >= today - timedelta(days=AWAITING_DAYS), Event.d <= today))
+                if (e.data or {}).get("epsActual") is None and (e.data or {}).get("revenueActual") is None}
+            fresh = {sym for r in s.scalars(select(RefreshLog).where(
+                RefreshLog.key.in_([f"{REFRESH_KEY}:{x}" for x in symbols])))
+                if now - r.at < (AWAITING_REFRESH if (sym := r.key.split(":", 1)[1]) in waiting else REFRESH_EVERY)}
         return [x for x in symbols if x not in fresh]
 
     def refresh(self, symbols: list[str], force: bool = False, today: date | None = None) -> dict:
         today = today or datetime.now(UTC).date()
         start, end = today - timedelta(days=LOOKBACK_DAYS), today + timedelta(days=HORIZON_DAYS)
-        todo = self._stale(symbols, force)
+        todo = self._stale(symbols, force, today)
         failed: dict[str, str] = {}
         for sym in todo:
             rows: list[Event] = []
@@ -338,6 +348,24 @@ class EventsService:
             return [{"symbol": e.symbol, "kind": e.kind, "date": e.d.isoformat(), "hour": e.hour,
                      **{k: v for k, v in (e.data or {}).items() if v is not None}, "source": e.source}
                     for e in s.scalars(q.order_by(Event.d, Event.symbol))]
+
+    def with_results(self, rows: list[dict]) -> list[dict]:
+        """`between` rows, with Yahoo's stored EPS (estimate, actual, surprise) on an earnings row whose
+        calendar entry has no actual but Yahoo's report within 2 days does: the report happened."""
+        need = [r for r in rows if r["kind"] == "earnings" and r.get("epsActual") is None
+                and r.get("revenueActual") is None]
+        if not need:
+            return rows
+        with session_scope(self.engine) as s:
+            yahoo = [(e.symbol, e.d, e.data or {}) for e in s.scalars(select(Event).where(
+                Event.symbol.in_({r["symbol"] for r in need}), Event.kind == "eps_report"))
+                if (e.data or {}).get("eps_actual") is not None]
+        for r in need:
+            d = date.fromisoformat(r["date"])
+            if hit := next((x for sym, yd, x in yahoo if sym == r["symbol"] and abs((yd - d).days) <= 2), None):
+                r.update({"epsActual": hit["eps_actual"], "epsEstimate": hit.get("eps_estimate"),
+                          "epsSurprisePct": hit.get("surprise_pct"), "eps_source": "yahoo"})
+        return rows
 
     def next_earnings(self, symbols: list[str], today: date) -> dict[str, date]:
         out: dict[str, date] = {}

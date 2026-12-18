@@ -206,3 +206,77 @@ def test_a_report_out_before_its_10q_is_listed():
     # Before the report is out, no quarter is made up.
     out = build(["2026-06-30"], yahoo, calendar[1:], [], {}, date(2026, 11, 2))
     assert [r["period_end"] for r in out["reports"]] == ["2026-06-30"]
+
+
+# -- B-254: a report date that passed with no result is not a report ------------------------------
+def test_next_is_a_passed_date_without_a_result_flagged_awaiting():
+    yahoo = [{"date": "2026-09-23", "hour": "bmo", "eps_estimate": 1.3, "eps_actual": 1.34}]
+    late = {"date": "2026-12-17", "epsEstimate": 1.2992}
+    # Passed without an actual: still `next`, flagged.
+    out = build(["2026-08-31"], yahoo, [late], [], {}, date(2026, 12, 18))
+    assert out["next"] == {"date": "2026-12-17", "timing": None, "eps_estimate": 1.2992, "revenue_estimate": None,
+                           "status": "awaiting"}
+    assert [r["report_date"] for r in out["reports"]] == ["2026-09-23"]
+    # Its actual arrives: a normal report, and nothing is next.
+    out = build(["2026-08-31"], yahoo, [late | {"epsActual": 1.31}], [], {}, date(2026, 12, 18))
+    assert out["next"] is None
+    assert [(r["report_date"], r["eps_actual"]) for r in out["reports"]] == [("2026-12-17", 1.31), ("2026-09-23", 1.34)]
+    # A future date: plain `next`.
+    out = build(["2026-08-31"], yahoo, [late | {"date": "2026-12-21"}], [], {}, date(2026, 12, 18))
+    assert out["next"]["date"] == "2026-12-21" and "status" not in out["next"]
+    # An old date before the last result is not next.
+    out = build(["2026-08-31"], yahoo, [late | {"date": "2026-09-10"}], [], {}, date(2026, 12, 18))
+    assert out["next"] is None
+
+
+def test_events_keep_a_passed_report_without_a_result_upcoming(make_argus, freeze_today):
+    from argus.db import session_scope
+    from argus.models import Event, RefreshLog
+    from argus.services.events import REFRESH_KEY
+    freeze_today(date(2026, 12, 16))  # Wednesday noon; Monday's reports are past
+    a = make_argus()
+    mon, fri = date(2026, 12, 14), date(2026, 12, 18)
+    with session_scope(a.engine) as s:
+        s.add(Event(symbol="LATE", kind="earnings", d=mon, data={"epsEstimate": 1.3}, source="finnhub"))
+        s.add(Event(symbol="DONE", kind="earnings", d=mon, data={"epsEstimate": 1.0, "epsActual": 1.1}, source="finnhub"))
+        s.add(Event(symbol="YHOO", kind="earnings", d=mon, data={"epsEstimate": 2.0}, source="finnhub"))
+        s.add(Event(symbol="YHOO", kind="eps_report", d=date(2026, 12, 15), hour="bmo", source="yahoo",
+                    data={"eps_estimate": 1.9, "eps_actual": 2.1, "surprise_pct": 10.5}))
+        s.add(Event(symbol="SOON", kind="earnings", d=fri, data={"epsEstimate": 0.5}, source="finnhub"))
+        for sym in ("LATE", "DONE", "SOON"):  # fresh: earnings_for doesn't refetch (no providers here)
+            s.add(RefreshLog(key=f"{REFRESH_KEY}:{sym}", at=datetime.now(UTC)))
+    ev = a.upcoming_events(symbols=["LATE", "DONE", "YHOO", "SOON"], refresh=False)
+    up = {e["symbol"]: e for e in ev["upcoming"]}
+    assert set(up) == {"LATE", "SOON"}
+    assert up["LATE"]["status"] == "awaiting" and up["LATE"]["note"]
+    assert "status" not in up["SOON"]
+    recent = {e["symbol"]: e for e in ev["recent"]}
+    assert set(recent) == {"DONE", "YHOO"}
+    assert (recent["YHOO"]["epsActual"], recent["YHOO"]["epsEstimate"]) == (2.1, 1.9)  # Yahoo's figures, one basis
+
+    rows = {r["symbol"]: r for r in a.earnings_for(["LATE", "DONE", "SOON"])["rows"]}
+    assert (rows["LATE"]["next"]["date"], rows["LATE"]["next"]["status"]) == ("2026-12-14", "awaiting")
+    assert rows["DONE"]["last"]["epsActual"] == 1.1 and rows["DONE"]["next"] is None
+    assert rows["SOON"]["next"]["date"] == "2026-12-18" and "status" not in rows["SOON"]["next"]
+
+    # The actual arrives: a normal recent report.
+    with session_scope(a.engine) as s:
+        s.merge(Event(symbol="LATE", kind="earnings", d=mon, data={"epsEstimate": 1.3, "epsActual": 1.4}, source="finnhub"))
+    ev = a.upcoming_events(symbols=["LATE"], refresh=False)
+    assert ev["upcoming"] == [] and ev["recent"][0]["epsActual"] == 1.4 and "status" not in ev["recent"][0]
+
+
+def test_a_symbol_awaiting_a_result_is_refreshed_sooner(make_argus):
+    from datetime import timedelta
+    from argus.db import session_scope
+    from argus.models import Event, RefreshLog
+    from argus.services.events import REFRESH_KEY, EventsService
+    a = make_argus()
+    today = datetime.now(UTC).date()
+    three_hours_ago = datetime.now(UTC) - timedelta(hours=3)
+    with session_scope(a.engine) as s:
+        s.add(Event(symbol="LATE", kind="earnings", d=today - timedelta(days=1), data={"epsEstimate": 1.0}, source="finnhub"))
+        s.add(Event(symbol="DONE", kind="earnings", d=today - timedelta(days=1), data={"epsActual": 1.0}, source="finnhub"))
+        for sym in ("LATE", "DONE"):
+            s.add(RefreshLog(key=f"{REFRESH_KEY}:{sym}", at=three_hours_ago))
+    assert EventsService(a.engine)._stale(["LATE", "DONE"], False, today) == ["LATE"]

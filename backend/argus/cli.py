@@ -393,9 +393,9 @@ def brief(portfolio: str, no_news: Annotated[bool, typer.Option("--no-news")] = 
         for line in b.get("macro", {}).get("lines", []):
             console.print(f"Macro: {line}")
         for e in b["earnings_upcoming"]:
-            console.print(f"Earnings {e['date']} {e.get('hour') or ''} {e['symbol']}")
+            console.print(f"Earnings {e['date']} {e.get('hour') or ''} {e['symbol']}{_awaiting(e)}")
         for e in b["watchlist_earnings"]["upcoming"]:
-            console.print(f"Watchlist earnings {e['date']} {e.get('hour') or ''} {e['symbol']} ({', '.join(e['lists'])})")
+            console.print(f"Watchlist earnings {e['date']} {e.get('hour') or ''} {e['symbol']} ({', '.join(e['lists'])}){_awaiting(e)}")
         for a in b["alerts_fired"]:
             where = "" if a.get("held", True) else (f" (not held; {', '.join(a['lists'])})" if a.get("lists")
                                                     else " (not held)")
@@ -407,13 +407,17 @@ def brief(portfolio: str, no_news: Annotated[bool, typer.Option("--no-news")] = 
     _run(as_json, lambda: _argus().daily_brief(portfolio, news=not no_news), render)
 
 
+def _awaiting(e: dict) -> str:
+    return " (date passed, result not in yet)" if e.get("status") == "awaiting" else ""
+
+
 @app.command()
 def events(days: int = 14, as_json: JsonOpt = False):
     """Upcoming earnings and dividend dates for holdings and watchlist."""
     def render(d):
         t = Table("Date", "Symbol", "Event", "When", "EPS est.", "Held")
         for e in d["upcoming"]:
-            kind = e["kind"].replace("_", " ") + (" (est.)" if e.get("estimated") else "")
+            kind = e["kind"].replace("_", " ") + (" (est.)" if e.get("estimated") else "") + _awaiting(e)
             t.add_row(e["date"], e["symbol"], kind, e.get("hour") or "",
                       "-" if e.get("epsEstimate") is None else f"{e['epsEstimate']:.2f}", "yes" if e["held"] else "")
         console.print(t)

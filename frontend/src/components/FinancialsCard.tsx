@@ -145,6 +145,7 @@ export function FinancialsCard({ symbol }: { symbol: string }) {
       {next && (
         <p className="small" style={{ marginTop: 0 }}>
           <span className="muted">Next report</span> {longDate(next.date)}{next.timing ? `, ${TIMING[next.timing]}` : ""}
+          {next.status === "awaiting" && <span className="muted" title={next.note}> (date passed, result not in yet; date unconfirmed)</span>}
           {next.eps_estimate != null && <> · <span className="muted">EPS est.</span> {eps(next.eps_estimate)}</>}
           {next.revenue_estimate != null && <> · <span className="muted">revenue est.</span> {big(next.revenue_estimate)}</>}
         </p>

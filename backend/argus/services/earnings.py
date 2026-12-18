@@ -22,6 +22,7 @@ from argus.market_calendar import NY
 from argus.providers.base import Quote
 
 MATCH_DAYS = 100  # a quarter's report comes within ~100 days of its period end
+LATE_DAYS = 45  # a report date this recent that passed without a result is still `next`, flagged awaiting
 IN_LINE = 0.005  # |actual - estimate| below this (per share) counts as in line
 
 
@@ -154,7 +155,12 @@ def build(periods: list[str], yahoo: list[dict], calendar: list[dict], results: 
             "reaction": reaction(rep["date"], when, bars, today, quote, session),
         })
 
-    upcoming = sorted(d for d in reports if d >= today and not (d == today and _reported(reports[d])))
+    # A report date that passed without a result (none in the calendar, Yahoo or Finnhub's history) after
+    # the last one that has one is still the next report: late, or the date was wrong (B-254).
+    done = [d for d in reports if d <= today and (_reported(reports[d]) or d in paired)]
+    late = sorted(d for d in reports if today - timedelta(days=LATE_DAYS) < d < today and d not in done
+                  and all(d > x for x in done))
+    upcoming = late + sorted(d for d in reports if d >= today and not (d == today and _reported(reports[d])))
     nxt = None
     if upcoming:
         rep = reports[upcoming[0]]
@@ -162,6 +168,8 @@ def build(periods: list[str], yahoo: list[dict], calendar: list[dict], results: 
         nxt = {"date": rep["date"].isoformat(), "timing": timing(None, rep.get("hour")),
                "eps_estimate": cal.get("epsEstimate") if cal.get("epsEstimate") is not None else yh.get("eps_estimate"),
                "revenue_estimate": cal.get("revenueEstimate")}
+        if rep["date"] < today:
+            nxt["status"] = "awaiting"
     return {"reports": out, "next": nxt}
 
 

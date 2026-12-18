@@ -90,7 +90,8 @@ const COLUMNS: Record<MetricTab, Col[]> = {
     { label: "Surprise", value: (r) => r.earn?.last?.epsSurprisePct ?? null,
       cell: (r) => { const v = r.earn?.last?.epsSurprisePct ?? null; return <span className={tone(v)}>{pct(v, 1)}</span>; } },
     { label: "Next report", value: (r) => r.earn?.next?.date ?? null,
-      cell: (r) => { const n = r.earn?.next; return !n ? "–" : <>{day(n.date)}{n.hour && HOUR[n.hour] ? <span className="muted"> · {HOUR[n.hour]}</span> : null}</>; } },
+      cell: (r) => { const n = r.earn?.next; return !n ? "–" : <>{day(n.date)}{n.hour && HOUR[n.hour] ? <span className="muted"> · {HOUR[n.hour]}</span> : null}
+        {n.status === "awaiting" ? <span className="muted" title={n.note}> · no result yet</span> : null}</>; } },
     { label: "EPS est.", value: (r) => r.earn?.next?.epsEstimate ?? null, cell: (r) => ratio(r.earn?.next?.epsEstimate) },
     { label: "Rev est.", value: (r) => r.earn?.next?.revenueEstimate ?? null, cell: (r) => big(r.earn?.next?.revenueEstimate) },
   ],

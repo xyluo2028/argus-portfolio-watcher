@@ -581,7 +581,7 @@ def test_coming_up_leaves_out_events_on_or_before_the_last_session(make_argus, m
     with session_scope(a.engine) as s:
         s.add(Event(symbol="TTT", kind="ex_dividend", d=date(2026, 12, 2), data={}, source="t"))
         s.add(Event(symbol="TTT", kind="ex_dividend", d=date(2026, 12, 3), data={}, source="t"))
-        s.add(Event(symbol="TTT", kind="earnings", d=date(2026, 11, 30), hour=None, data={}, source="t"))
+        s.add(Event(symbol="TTT", kind="earnings", d=date(2026, 11, 30), hour=None, data={"epsActual": 1.0}, source="t"))
         s.add(Event(symbol="TTT", kind="earnings", d=date(2026, 12, 9), hour="amc", data={}, source="t"))
 
     ev = a.upcoming_events(refresh=False, portfolio="p")
