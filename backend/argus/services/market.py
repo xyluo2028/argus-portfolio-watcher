@@ -558,6 +558,7 @@ class MarketService:
             "metrics": {f: metrics.get(f) for f in wanted},
             "sources": {f: sources[f] for f in wanted if f in sources},
             "sec": sec_coverage(sources.get("_sec")),
+            "errors": dict(sources.get("_errors") or {}),
             **({"beta_basis": beta_basis(metrics, sources)} if "beta" in wanted else {}),
         }
 
@@ -709,7 +710,7 @@ class MarketService:
                             previous: dict | None = None) -> tuple[dict, dict, datetime]:
         """Store a fresh merge. Fields from a provider that failed this time keep their last values
         (a Finnhub rate-limit hiccup shouldn't blank growth and momentum for a day). SEC's figures also
-        beat the fallback a provider supplied this time."""
+        beat the fallback a provider supplied this time. The failures are kept too (`_errors`)."""
         if errors and previous:
             metrics, sources = dict(metrics), dict(sources)
             for field, src in previous["sources"].items():
@@ -717,11 +718,14 @@ class MarketService:
                     if "sec" in errors:
                         sources.setdefault(field, src)
                     continue
+                if field.startswith("_"):
+                    continue
                 if src in errors and (field not in metrics or src == "sec") and previous["metrics"].get(field) is not None:
                     metrics[field], sources[field] = previous["metrics"][field], src
         metrics, sources = with_fcf_margin(metrics, sources)
         as_of = datetime.now(UTC)
-        sources = sources | {"_version": FUNDAMENTALS_VERSION}
+        # The sources that failed or answered with nothing, so a cached read still says why a field is empty.
+        sources = sources | {"_version": FUNDAMENTALS_VERSION} | ({"_errors": dict(errors)} if errors else {})
         with session_scope(self.engine) as s:
             upsert(s, Fundamental, symbol=symbol, as_of=as_of, metrics=metrics, sources=sources)
         return metrics, sources, as_of

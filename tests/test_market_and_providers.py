@@ -355,6 +355,18 @@ def test_sec_ttm_free_cash_flow_sums_four_quarters():
     assert ttm_free_cash_flow(build_financials(eur)) is None
 
 
+def test_sec_capex_from_productive_assets_tag():
+    """B-255: NVDA tags capex as PaymentsToAcquireProductiveAssets (its PP&E tag stops in 2020), so
+    its FCF was always empty; the tag with the newer data is used."""
+    from argus.providers.sec_edgar import ttm_free_cash_flow
+
+    facts = _cash_flow_facts((30, 70, 100, 150), (10, 20, 25, 40))
+    gaap = facts["facts"]["us-gaap"]
+    gaap["PaymentsToAcquireProductiveAssets"] = gaap.pop("PaymentsToAcquirePropertyPlantAndEquipment")
+    gaap["PaymentsToAcquirePropertyPlantAndEquipment"] = {"units": {"USD": [_fact("2020-01-01", "2020-03-31", 99)]}}
+    assert ttm_free_cash_flow(build_financials(facts, "quarterly", 4)) == (110, "2025-12-31")
+
+
 def test_sec_financials_flag_a_stale_latest_quarter():
     """SEC's companyfacts can lag a 10-Q by months (KO's Q2 2026, filed in July, was still missing in
     October): the statements say which period they end at and flag it once a newer one is overdue."""
@@ -1343,3 +1355,82 @@ def test_history_adds_nothing_intraday_or_on_a_weekend(make_argus, monkeypatch):
     # Intraday intervals are never filled.
     a, _ = _history_argus(make_argus, monkeypatch, NOV16, [NOV13], _quote(NOV16, 16))
     assert len(a.history("ADBE", "5d", "1h")["bars"]) == 1
+
+
+class _Analyst:
+    """Yahoo's research half: the EPS estimate trend."""
+
+    def __init__(self, year):
+        self.year = year
+
+    def get_analyst(self, symbol):
+        return {"eps_trend": {"+1y": self.year} if self.year else None}
+
+
+class _Bars:
+    name = "fake"
+
+    def __init__(self, closes):
+        today = datetime.now(UTC).date()
+        days = [today - timedelta(days=i) for i in range(len(closes) - 1, -1, -1)]
+        self.bars = [Bar(datetime(d.year, d.month, d.day, 21, tzinfo=UTC), c, c, c, c, 1) for d, c in zip(days, closes)]
+
+    def get_history(self, symbol, start, end, interval):
+        return [b for b in self.bars if b.ts >= start]
+
+
+def test_fundamentals_fill_sma_and_forward_pe_when_yahoo_comes_back_empty(settings):
+    """B-255: Yahoo's summary answered NVDA with nothing, which left forward P/E/EPS and the 50/200-day
+    averages null with `errors: {}`. The empty answer is now Yahoo's error, kept with the cached row,
+    and the fields come from Argus's own daily closes and the analysts' next-year EPS estimate."""
+    from argus.app import Argus
+    from argus.providers.base import ProviderError
+    from argus.services.market import MarketService
+
+    class EmptyYahoo:
+        name = "yahoo"
+
+        def get_metrics(self, symbol):
+            raise ProviderError(f"yahoo: returned no data for {symbol}")
+
+    closes = [100.0 + i for i in range(400)]  # one a calendar day: plenty for 200 sessions
+    analyst = _Analyst({"current": 16.62, "currency": "USD"})
+    fh = _Fund("finnhub", {"pe_ttm": 15.0, "market_cap": 3e12})
+    a = Argus(settings, market_factory=lambda engine, s: MarketService(
+        engine, s, [FakeQuotes("q", {"NVDA": (137.77, 123.28)})], _Bars(closes), [fh, EmptyYahoo()],
+        profile_provider=analyst))
+    for refresh in (True, False):  # fetched, then the cached row: the failure is still reported
+        out = a.fundamentals("NVDA", refresh=refresh)
+        m, src = out["metrics"], out["sources"]
+        assert m["sma50"] == pytest.approx(sum(closes[-50:]) / 50) and src["sma50"] == "history"
+        assert m["sma200"] == pytest.approx(sum(closes[-200:]) / 200) and src["sma200"] == "history"
+        assert m["eps_forward"] == 16.62 and src["eps_forward"] == "estimates"
+        assert m["pe_forward"] == pytest.approx(137.77 / 16.62) and src["pe_forward"] == "estimates"
+        assert out["errors"] == {"yahoo": "yahoo: returned no data for NVDA"}
+
+    # A loss expected next year: forward EPS shown, forward P/E not meaningful (null, from the estimates).
+    analyst.year = {"current": -0.5}
+    out = a.fundamentals("LOSS", ["eps_forward", "pe_forward"])
+    assert out["metrics"] == {"eps_forward": -0.5, "pe_forward": None} and out["sources"]["pe_forward"] == "estimates"
+
+    # No estimate and too little history: still null, each with the source that came up short.
+    analyst.year = None
+    a.market.history_provider = _Bars(closes[:120])
+    out = a.fundamentals("THIN", ["sma50", "sma200", "pe_forward"])
+    assert out["metrics"]["sma50"] is not None and out["metrics"]["sma200"] is None
+    assert out["metrics"]["pe_forward"] is None and "pe_forward" not in out["sources"]
+    assert out["errors"]["estimates"] == "Yahoo returned no next-year EPS estimate"
+    assert "too few for the 200-day average" in out["errors"]["history"]
+    assert out["errors"]["yahoo"] == "yahoo: returned no data for THIN"
+
+
+def test_yahoo_empty_summary_is_an_error(monkeypatch):
+    from argus.providers.base import ProviderError
+    from argus.providers.yahoo import YahooProvider
+
+    y = YahooProvider()
+    monkeypatch.setattr(y, "get_info", lambda symbol: {})
+    with pytest.raises(ProviderError, match="no data"):
+        y.get_metrics("NVDA")
+    monkeypatch.setattr(y, "get_info", lambda symbol: {"forwardPE": 8.3, "fiftyDayAverage": 177.9})
+    assert y.get_metrics("NVDA")["pe_forward"] == 8.3

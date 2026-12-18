@@ -117,8 +117,11 @@ CONCEPTS: tuple[Concept, ...] = (
     Concept("eps_diluted", ("EarningsPerShareDiluted", "DilutedEarningsLossPerShare"), additive=False),
     Concept("operating_cash_flow", ("NetCashProvidedByUsedInOperatingActivities",
                                     "CashFlowsFromUsedInOperatingActivities")),
+    # NVDA tags capex as PaymentsToAcquireProductiveAssets since late 2020 ("purchases related to property
+    # and equipment and intangible assets"); the tag with the newest data wins (_pick_series).
     Concept("capex", ("PaymentsToAcquirePropertyPlantAndEquipment",
-                      "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities")),
+                      "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+                      "PaymentsToAcquireProductiveAssets")),
 )
 
 # Balance-sheet lines at each period end, for ROE and ROA beside the TTM income (as the screener's

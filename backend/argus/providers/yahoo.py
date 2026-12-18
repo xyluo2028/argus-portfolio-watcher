@@ -345,7 +345,10 @@ class YahooProvider:
         return [x["symbol"] for x in (r or {}).get("quotes", []) if x.get("symbol")]
 
     def get_metrics(self, symbol: str) -> dict[str, float | None]:
-        return metrics_from_info(self.get_info(symbol))
+        info = self.get_info(symbol)
+        if not info:  # an empty answer (B-244) is a failure, so the fetch keeps and reports what it lacks
+            raise ProviderError(f"yahoo: returned no data for {symbol}")
+        return metrics_from_info(info)
 
 
 def metrics_from_info(i: dict) -> dict[str, float | str | None]:

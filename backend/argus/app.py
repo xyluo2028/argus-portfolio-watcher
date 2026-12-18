@@ -1134,8 +1134,62 @@ class Argus:
         if fields:
             extra = {k: v for k, v in extra.items() if k in fields}
         sources = out.get("sources", {}) | {k: "argus" for k in extra if k in MOMENTUM_RANGES}
-        return out | {"metrics": out["metrics"] | extra, "sources": sources,
-                      "errors": {"price_history": err} if err else {}}
+        metrics = out["metrics"] | extra
+        errors = dict(out.get("errors") or {}) | ({"price_history": err} if err else {})
+        self._fill_moving_averages(sym, metrics, sources, errors)
+        self._fill_forward_eps(sym, price or self.market.last_prices([sym]).get(sym), metrics, sources, errors)
+        return out | {"metrics": metrics, "sources": sources, "errors": errors}
+
+    SMA_DAYS = {"sma50": 50, "sma200": 200}
+
+    def _fill_moving_averages(self, sym: str, metrics: dict, sources: dict, errors: dict) -> None:
+        """50- and 200-day averages of Argus's own daily closes where the provider left them empty
+        (Yahoo's summary sometimes comes back blank, B-255). Source "history"."""
+        want = [k for k in self.SMA_DAYS if k in metrics and metrics[k] is None]
+        if not want:
+            return
+        start = datetime.now(NY).date() - timedelta(days=320)  # ~215 sessions
+        closes, err = self._history_part(f"moving averages {sym}", lambda: self.market.daily_closes(sym, start), {})
+        if err:
+            errors.setdefault("price_history", err)
+            return
+        series = [c for _, c in sorted(closes.items())]
+        for k in want:
+            n = self.SMA_DAYS[k]
+            if len(series) >= n:
+                metrics[k], sources[k] = sum(series[-n:]) / n, "history"
+            else:
+                errors.setdefault("history", f"{len(series)} daily closes, too few for the {n}-day average")
+
+    def _fill_forward_eps(self, sym: str, price: float | None, metrics: dict, sources: dict, errors: dict) -> None:
+        """Forward EPS from the analysts' estimate trend (next fiscal year, as the research page shows)
+        where the provider left it empty, and forward P/E as price ÷ that EPS: null, not meaningful,
+        when the EPS is ≤ 0. Source "estimates"."""
+        if not any(k in metrics and metrics[k] is None for k in ("eps_forward", "pe_forward")):
+            return
+        eps = metrics.get("eps_forward")
+        if eps is None:
+            get = getattr(self.market.profile_provider, "get_analyst", None)
+            if get is None:
+                return
+            try:
+                trend = (get(sym) or {}).get("eps_trend") or {}
+            except ProviderError as e:
+                errors["estimates"] = short_reason(e)
+                return
+            year = trend.get("+1y") or {}
+            eps = year.get("current")
+            if not isinstance(eps, (int, float)):
+                errors["estimates"] = "Yahoo returned no next-year EPS estimate"
+                return
+            if year.get("currency") not in (None, "USD"):
+                errors["estimates"] = f"next-year EPS estimate is in {year['currency']}, not USD"
+                return
+            if "eps_forward" in metrics:
+                metrics["eps_forward"], sources["eps_forward"] = eps, "estimates"
+        if "pe_forward" in metrics and metrics["pe_forward"] is None and price:
+            metrics["pe_forward"] = price / eps if eps > 0 else None
+            sources["pe_forward"] = sources.get("eps_forward", "estimates")
 
     def symbol_fundamentals(self, syms: list[str], wait: bool = False) -> dict:
         """Cached fundamentals for many symbols in one call, plus price stats and derived figures. Missing or stale
