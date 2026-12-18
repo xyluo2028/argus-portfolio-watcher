@@ -93,11 +93,15 @@ def test_market_news_off_or_failing_is_an_error_entry_not_a_500(make_argus):
 def test_brief_carries_the_top_market_headlines(make_argus):
     from argus import app as app_mod
     a = make_argus([FakeQuotes("fake", {"AAA": (11, 10), "SPY": (500, 495)})])
-    a.events.finnhub = _General([_row(i, f"Fed story {i}") for i in range(8)])
+    # Eight stories on different topics (the brief takes two per topic at most), all since the last close.
+    stories = ["Fed holds", "Inflation cools", "Payrolls beat", "Tariffs widen", "GDP revised", "Yields climb",
+               "Jobless claims fall", "Crude jumps"]
+    now = int(datetime.now(UTC).timestamp())
+    a.events.finnhub = _General([{**_row(i, h), "datetime": now - 60 * (8 - i)} for i, h in enumerate(stories)])
     a.portfolios.create_portfolio("p")
     a.portfolios.add_transactions("p", [TxnInput("BUY", "AAA", datetime.now(UTC) - timedelta(days=30), 10, 9)])
     got = a.daily_brief("p")["market_news"]
-    assert [n["headline"] for n in got] == [f"Fed story {i}" for i in range(7, 7 - app_mod.BRIEF_MARKET_NEWS, -1)]
+    assert [n["headline"] for n in got] == stories[::-1][:app_mod.BRIEF_MARKET_NEWS]
     assert "market_news" not in a.daily_brief("p", news=False)
 
 
@@ -245,3 +249,59 @@ def test_brief_ranks_market_news_by_relevance_before_recency(make_argus):
     assert not any("Cramer" in h for h in got) and old not in got
     # Markets' list stays newest first.
     assert [n["headline"] for n in a.market_news(3)["items"]] == [h for h, _ in rows[:3]]
+
+
+def test_brief_market_news_one_story_twice_at_most_and_the_sessions_wrap(make_argus):
+    """r041: four oil / tanker / Iran items filled the brief with the previous evening's futures preview while
+    the session's wrap (a Cramer "stocks soared" piece) and Micron's beat were left out."""
+    from argus.models import Instrument
+    from argus.db import session_scope
+    from argus.market_calendar import market_status, session_before
+    from zoneinfo import ZoneInfo
+    ny = ZoneInfo("America/New_York")
+    last = datetime.fromisoformat(market_status()["last_session"]).date()
+    prev = session_before(last)
+
+    def at(d, h, m=0):
+        return int(datetime(d.year, d.month, d.day, h, m, tzinfo=ny).timestamp())
+    wrap = "Jim Cramer says Wall Street’s worst fears didn’t materialize — and stocks soared"
+    micron = "Micron beats on earnings as revenue more than quadruples"
+    futures = "S&P 500, Nasdaq Futures Gain Amid Uptick In Chipmaker Stocks — META, ANT, NVDA, AVGO In Focus"
+    oil = ["Oil prices settle up 4% as Iran attacks more tankers",
+           "Iran hits at least eight oil tankers in a day, sources say",
+           "Iran says two tankers hit mines during oil transfers as part of new Hormuz management phase",
+           "Oil prices surge 3% as Iran escalates attacks on Middle East tankers"]
+    rows = [(wrap, "CNBC's Jim Cramer said Thursday's market rally was driven less by positive developments.",
+             at(last, 18, 15)),
+            (micron, "Micron is in the midst of a growth surge due to AI demand and price hikes for memory.",
+             at(last, 16, 12)),
+            ("Cramer's Kimberly-Clark buy level — plus, Amazon's trillion-dollar ambitions",
+             "Every weekday, the Investing Club releases the Homestretch.", at(last, 15, 37)),
+            (oil[0], "", at(last, 14, 45)), (oil[1], "", at(last, 13, 40)), (oil[2], "", at(last, 13, 39)),
+            (oil[3], "", at(last, 11, 4)),
+            (futures, "", at(prev, 19, 34)),  # after the previous close, but the session it previews is over
+            ("Stock Market Today: Dow falls as hot inflation lifts Treasury yields", "", at(prev, 15))]  # before it
+    a = make_argus([FakeQuotes("fake", {"LNG": (200, 198), "NXPI": (220, 210), "SPY": (500, 495)})])
+    a.events.finnhub = _General([{**_row(0, h, summary=s), "datetime": t, "url": f"https://x/{i}"}
+                                 for i, (h, s, t) in enumerate(rows)])
+    a.portfolios.create_portfolio("p")
+    a.portfolios.add_transactions("p", [TxnInput("BUY", x, datetime.now(UTC) - timedelta(days=30), 10, 150)
+                                        for x in ("LNG", "NXPI")])
+    with session_scope(a.engine) as s:
+        s.merge(Instrument(symbol="LNG", name="CHENIERE ENERGY INC", type="Common Stock", sector="Energy"))
+        s.merge(Instrument(symbol="NXPI", name="NXP SEMICONDUCTORS NV", type="Common Stock", sector="Technology"))
+    got = [n["headline"] for n in a.daily_brief("p")["market_news"]]
+    assert len(got) == 5
+    assert sum(h in oil for h in got) == 2
+    assert wrap in got and micron in got
+    assert futures not in got and not any(h.startswith("Stock Market Today") for h in got)
+    # The brief takes only what Markets lists now: an item pushed out of its 10 newest isn't picked.
+    assert set(got) <= {n["headline"] for n in a.market_news()["items"]}
+
+
+def test_wrap_terms_score_as_an_index_move():
+    from argus.services.events import rank_market_news
+    items = [{"ts": "2026-12-17T20:00:00+00:00", "headline": "Retailers' stock picks for the holiday season"},
+             {"ts": "2026-12-17T19:00:00+00:00", "headline": "Jim Cramer says stocks soared on relief"},
+             {"ts": "2026-12-17T18:00:00+00:00", "headline": "Tech sell-off deepens into the close"}]
+    assert [n["headline"] for n in rank_market_news(items)][:2] == [items[1]["headline"], items[2]["headline"]]

@@ -1423,16 +1423,19 @@ class Argus:
         return out
 
     def _brief_market_news(self, positions: list[dict], last_session: date) -> list[dict]:
-        """The BRIEF_MARKET_NEWS most relevant market headlines (events.rank_market_news): index moves,
-        oil / the Fed / rates / data, and the held companies and their sectors before the newest (B-249),
-        those since the close before the last completed session (as the brief's headlines) first."""
+        """The BRIEF_MARKET_NEWS most relevant market headlines (events.pick_market_news): index moves and
+        rally / sell-off wraps, oil / the Fed / rates / data, and the held companies and their sectors before
+        the newest (B-249), at most two per story. Only Markets' current list (/api/market-news) since the
+        close before the last completed session, less index-futures previews from before that session."""
         prev = session_before(last_session)
         syms = list(dict.fromkeys(p["symbol"] for p in positions))
         with session_scope(self.engine) as s:
             sectors = list(s.scalars(select(Instrument.sector).where(Instrument.symbol.in_(syms))))
-        items = self.market_news(MARKET_NEWS_LIMIT)["items"]
-        return events_mod.rank_market_news(items, [self._news_about(x) for x in syms], sectors,
-                                           datetime(prev.year, prev.month, prev.day, 16, tzinfo=NY))[:BRIEF_MARKET_NEWS]
+        items = self.market_news()["items"]
+        return events_mod.pick_market_news(
+            items, BRIEF_MARKET_NEWS, [self._news_about(x) for x in syms], sectors,
+            since=datetime(prev.year, prev.month, prev.day, 16, tzinfo=NY),
+            opened=datetime(last_session.year, last_session.month, last_session.day, 9, 30, tzinfo=NY))
 
     def macro_brief(self) -> dict:
         """The FOMC decision of the last week, the major US releases of the last session and the next two

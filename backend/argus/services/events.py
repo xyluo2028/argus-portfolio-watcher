@@ -148,6 +148,32 @@ SECTOR_WORDS = {
 }
 
 
+# A rally or sell-off wrap names no index ("Jim Cramer says Wall Street's worst fears didn't materialize
+# — and stocks soared", r041): it gets the index-move score too, and the opinion demotion doesn't apply.
+WRAP_TERMS = re.compile(r"\bstocks? (?:" + _MOVE + r"|end|finish\w*)\b|\b(?:rall(?:y|ies|ied)|sell-?offs?|rout)\b",
+                        re.I)
+# An index-futures item from before the last session opened is that session's preview: stale once it closed.
+FUTURES = re.compile(r"\bfutures\b", re.I)
+# Words that don't make two headlines one story (r041: four oil / tanker / Iran items filled the top 5).
+TOPIC_STOP = frozenset("""
+    the and for with from into over amid after before about than that this what why how who are was were has have
+    had its his her their they them you your our not but can could would will may might says said sees see new
+    more most just plus here there also all any some out off per via day days week weeks year years today
+    tonight morning afternoon evening monday tuesday wednesday thursday friday saturday sunday stock stocks
+    market markets share shares price prices wall street investor investors trader traders trading jim cramer
+    club investing mad money top things watch record high higher low lower up down percent point points
+    earnings report reports quarter quarterly revenue profit profits analyst analysts buy sell sources source
+    two three four five six seven eight nine ten least first second big biggest best worst
+""".split())
+
+
+def _topic_terms(headline: str) -> set[str]:
+    words = re.findall(r"[a-z][a-z0-9&]*", headline.casefold().replace("\u2019", "'").replace("'s ", " "))
+    stems = {w[:-1] if w.endswith("s") and not w.endswith("ss") and len(w) > 3 else w
+             for w in words if len(w) >= 3 and w not in TOPIC_STOP}
+    return stems - TOPIC_STOP
+
+
 def rank_market_news(items: list[dict], about: list[Callable[[str], bool]] = (),
                      sectors: list[str | None] = (), since: datetime | None = None) -> list[dict]:
     """Market news most relevant first (see MARKET_MOVING): `about` tests whether a text names a held
@@ -158,13 +184,50 @@ def rank_market_news(items: list[dict], about: list[Callable[[str], bool]] = (),
 
     def score(n: dict) -> int:
         text = f"{n['headline']} \n {n.get('summary') or ''}"
-        return (2 * bool(MARKET_WRAP.search(n["headline"])) + 2 * bool(MARKET_MOVING.search(text))
+        wrap = bool(MARKET_WRAP.search(n["headline"]) or WRAP_TERMS.search(n["headline"]))
+        return (2 * wrap + 2 * bool(MARKET_MOVING.search(text))
                 + 2 * any(a(text) for a in about) + bool(sector_re and sector_re.search(text))
-                - bool(COMMENTARY.search(text)))
+                - (not wrap and bool(COMMENTARY.search(text))))
     def key(n: dict) -> tuple:
         ts = datetime.fromisoformat(n["ts"])
         return since is not None and ts < since, -score(n), -ts.timestamp()
     return sorted(items, key=key)
+
+
+def pick_market_news(items: list[dict], limit: int, about: list[Callable[[str], bool]] = (),
+                     sectors: list[str | None] = (), since: datetime | None = None,
+                     opened: datetime | None = None, per_topic: int = 2) -> list[dict]:
+    """The brief's `limit` market headlines (B-249, r041): `items` since `since` (the close before the last
+    session; older ones are dropped, not ranked last), less index-futures items from before `opened` (the
+    last session's open), ranked by `rank_market_news`, with at most `per_topic` items per story. Items
+    sharing a headline word other than TOPIC_STOP ("oil", "tanker", "Iran") are one story, transitively."""
+    def fresh(n: dict) -> bool:
+        ts = datetime.fromisoformat(n["ts"])
+        return (since is None or ts >= since) and not (opened and ts < opened and FUTURES.search(n["headline"]))
+    ranked = rank_market_news([n for n in items if fresh(n)], about, sectors, since)
+    terms = [_topic_terms(n["headline"]) for n in ranked]
+    parent = list(range(len(ranked)))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = i = parent[parent[i]]
+        return i
+    owner: dict[str, int] = {}
+    for i, ts in enumerate(terms):
+        for w in ts:
+            if w in owner:
+                parent[root(i)] = root(owner[w])
+            else:
+                owner[w] = i
+    out, taken = [], {}
+    for i, n in enumerate(ranked):
+        r = root(i)
+        if taken.get(r, 0) < per_topic:
+            taken[r] = taken.get(r, 0) + 1
+            out.append(n)
+            if len(out) == limit:
+                break
+    return out
 
 
 def market_items(raw: list[dict]) -> list[dict]:
