@@ -26,7 +26,7 @@ from argus.errors import ArgusError
 from argus.market_calendar import NY, market_status, session_before, session_date
 from argus.models import (DividendHistory, Event, ExtQuote, Fundamental, Instrument, PriceBar, QuoteCache, RefreshLog,
                           StockSplit)
-from argus.providers.base import Bar, ProviderError, Quote
+from argus.providers.base import Bar, ProviderError, Quote, short_reason
 from argus.providers.sec_edgar import freshness, ttm_figures, ttm_free_cash_flow, with_filing_status
 from argus.services.splits import clean_ratio, rebased
 
@@ -67,7 +67,7 @@ SEC_WINDOW_FIELDS = ("revenue_ttm", "eps_ttm", "revenue_growth_q_yoy_pct", "gros
                      "eps_growth_q_yoy_pct", "roe_pct", "roa_pct")
 SEC_NOT_MEANINGFUL = ("eps_growth_yoy_pct", "eps_growth_q_yoy_pct", "net_margin_pct", "roe_pct", "roa_pct")
 SEC_PERIOD_SLACK_DAYS = 7  # 52/53-week fiscal quarters end on slightly different dates
-FUNDAMENTALS_VERSION = 16  # bump to invalidate cached rows when merge rules change
+FUNDAMENTALS_VERSION = 18  # bump to invalidate cached rows when merge rules change
 
 log = logging.getLogger("argus.market")
 
@@ -128,6 +128,20 @@ def with_pe(metrics: dict, sources: dict, price: float | None) -> tuple[dict, di
         sources["pe_ttm"] = src
     else:
         sources.pop("pe_ttm", None)
+    return metrics, sources
+
+
+def with_pe_forward(metrics: dict, sources: dict, price: float | None) -> tuple[dict, dict]:
+    """Forward P/E as the latest price ÷ forward EPS where the provider gave none (the EPS may be the
+    analysts' estimate, source "estimates", B-255/B-258), carrying the EPS's source. Null, not
+    meaningful, when that EPS is ≤ 0. Worked out on read, as the price moves."""
+    eps = metrics.get("eps_forward")
+    if metrics.get("pe_forward") is not None or eps is None or not price:
+        return metrics, sources
+    metrics, sources = dict(metrics), dict(sources)
+    metrics["pe_forward"] = price / eps if eps > 0 else None
+    if src := sources.get("eps_forward"):
+        sources["pe_forward"] = src
     return metrics, sources
 
 
@@ -548,7 +562,8 @@ class MarketService:
                 metrics, sources, as_of = cached["metrics"], cached["sources"], cached["as_of"]  # stale beats nothing
             else:
                 raise ArgusError("PROVIDER_ERROR", f"No fundamentals for {symbol}.", hint="; ".join(errors.values()) or None)
-        metrics, sources = with_pe(metrics, sources, price or self.last_prices([symbol]).get(symbol))
+        price = price or self.last_prices([symbol]).get(symbol)
+        metrics, sources = with_pe_forward(*with_pe(metrics, sources, price), price)
         if rng := self.post_split_ranges([symbol]).get(symbol):
             metrics, sources = with_range(metrics, sources, rng)
         wanted = fields or list(METRIC_FIELDS)
@@ -569,7 +584,8 @@ class MarketService:
         prices = self.last_prices(list(out))
         ranges = self.post_split_ranges(list(out))
         for sym, c in out.items():
-            c["metrics"], c["sources"] = with_pe(c["metrics"], c["sources"], prices.get(sym))
+            c["metrics"], c["sources"] = with_pe_forward(*with_pe(c["metrics"], c["sources"], prices.get(sym)),
+                                                         prices.get(sym))
             if sym in ranges:
                 c["metrics"], c["sources"] = with_range(c["metrics"], c["sources"], ranges[sym])
         return out
@@ -704,7 +720,34 @@ class MarketService:
                     break
         if metrics and by_provider.get("sec", {}).get("_sec"):
             sources["_sec"] = by_provider["sec"]["_sec"]
+        if metrics:
+            self._forward_eps_from_estimates(symbol, metrics, sources, errors)
         return ((metrics, sources) if metrics else None), errors
+
+    def _forward_eps_from_estimates(self, symbol: str, metrics: dict, sources: dict, errors: dict[str, str]) -> None:
+        """Forward EPS from the analysts' estimate trend (next fiscal year, as the research page shows)
+        where the providers left it empty (Yahoo's summary sometimes comes back blank, B-255). Stored
+        with the row, so every view (one symbol, portfolio, watchlist, Compare) shows the same figure
+        (B-258); forward P/E follows on read (with_pe_forward). Source "estimates"; when it has none
+        either, `errors["estimates"]` says why. Network only: runs on the fetch's worker thread."""
+        if metrics.get("eps_forward") is not None:
+            return
+        get = getattr(self.profile_provider, "get_analyst", None)
+        if get is None:
+            return
+        try:
+            trend = (get(symbol) or {}).get("eps_trend") or {}
+        except Exception as e:  # noqa: BLE001 - the rest of the fundamentals still stand
+            errors["estimates"] = short_reason(e)
+            return
+        year = trend.get("+1y") or {}
+        eps = year.get("current")
+        if not isinstance(eps, (int, float)):
+            errors["estimates"] = "Yahoo returned no next-year EPS estimate"
+        elif year.get("currency") not in (None, "USD"):
+            errors["estimates"] = f"next-year EPS estimate is in {year['currency']}, not USD"
+        else:
+            metrics["eps_forward"], sources["eps_forward"] = eps, "estimates"
 
     def _store_fundamentals(self, symbol: str, metrics: dict, sources: dict, errors: dict[str, str] | None = None,
                             previous: dict | None = None) -> tuple[dict, dict, datetime]:

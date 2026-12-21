@@ -583,23 +583,38 @@ class Argus:
                 row |= data["metrics"].get(sym, {})
                 if sym not in data["metrics"]:
                     errors.setdefault(sym, "no fundamentals")
+                self._note_sources(errors, sym, data["errors"].get(sym))
                 rows.append(row)
             fields_out = sorted({k for r in rows for k in r} - {"symbol", "name", "type", "price", "change_pct",
                                                                    "ext_price", "ext_change_pct", "ext_session"})
             return {"fields": fields_out, "rows": rows, "errors": errors, "pending": data["pending"]}
         wanted = fields or list(self.COMPARE_FIELDS)
         quotes, errors = self.market.get_quotes(syms)
-        rows = []
+        rows, filled = [], {}
         for sym in syms:
             row: dict = {"symbol": sym}
             q = quotes.get(sym)
             row |= {"price": q.price, "change_pct": q.change_pct} if q else {"price": None, "change_pct": None}
             try:
-                row |= self.market.get_fundamentals(sym, wanted)["metrics"]
+                got = self.market.get_fundamentals(sym, wanted, price=q.price if q else None)
+                row |= got["metrics"]
+                filled[sym] = (row, dict(got["sources"]), got["errors"])
             except ArgusError as e:
                 errors.setdefault(sym, e.message)
             rows.append(row)
+        # The moving averages from Argus's closes where the provider had none, as on the other views (B-258).
+        hist_err = self._fill_moving_averages(filled)
+        for sym, (row, _, sym_errors) in filled.items():
+            if any(row.get(f) is None for f in wanted):  # only when something asked for is still empty
+                self._note_sources(errors, sym, sym_errors | ({"price_history": hist_err} if hist_err else {}))
         return {"fields": wanted, "rows": rows, "errors": errors}
+
+    @staticmethod
+    def _note_sources(errors: dict, sym: str, failed: dict | None) -> None:
+        """Compare's errors are one line per symbol: add the sources that came up short for it."""
+        if failed:
+            text = "; ".join(f"{k}: {v}" for k, v in failed.items())
+            errors[sym] = f"{errors[sym]}; {text}" if errors.get(sym) else text
 
     def compare_history(self, symbols: list[str], period: str = "1y") -> dict:
         """Daily closes for 1-10 symbols over `period` (1mo 3mo 6mo ytd 1y 3y 5y), for a relative-performance
@@ -1126,12 +1141,13 @@ class Argus:
             price = q.price if q else None
         except ArgusError as e:
             log.warning("quote %s: %s", sym, e.message)
+        # Price stats first: they bring the daily closes in, the price P/E falls back to without a quote.
+        stats, err = self._history_part(f"price stats {sym}", lambda: self.price_stats([sym]).get(sym, {}),
+                                        dict.fromkeys(self.PRICE_STATS))
         out = self.market.get_fundamentals(sym, stored or (None if not fields else ["market_cap"]), refresh,
                                            price=price)
         if fields and not stored:
             out["metrics"] = {}
-        stats, err = self._history_part(f"price stats {sym}", lambda: self.price_stats([sym]).get(sym, {}),
-                                        dict.fromkeys(self.PRICE_STATS))
         full = self.market.cached_fundamentals([sym]).get(sym, {}).get("metrics", {}) or out["metrics"]
         extra = stats | self._derived(full)
         if fields:
@@ -1139,60 +1155,36 @@ class Argus:
         sources = out.get("sources", {}) | {k: "argus" for k in extra if k in MOMENTUM_RANGES}
         metrics = out["metrics"] | extra
         errors = dict(out.get("errors") or {}) | ({"price_history": err} if err else {})
-        self._fill_moving_averages(sym, metrics, sources, errors)
-        self._fill_forward_eps(sym, price or self.market.last_prices([sym]).get(sym), metrics, sources, errors)
+        if hist_err := self._fill_moving_averages({sym: (metrics, sources, errors)}):
+            errors.setdefault("price_history", hist_err)
         return out | {"metrics": metrics, "sources": sources, "errors": errors}
 
     SMA_DAYS = {"sma50": 50, "sma200": 200}
 
-    def _fill_moving_averages(self, sym: str, metrics: dict, sources: dict, errors: dict) -> None:
+    def _fill_moving_averages(self, rows: dict[str, tuple[dict, dict, dict]]) -> str | None:
         """50- and 200-day averages of Argus's own daily closes where the provider left them empty
-        (Yahoo's summary sometimes comes back blank, B-255). Source "history"."""
-        want = [k for k in self.SMA_DAYS if k in metrics and metrics[k] is None]
+        (Yahoo's summary sometimes comes back blank, B-255), for {symbol: (metrics, sources, errors)}
+        in place: one read of the cached closes for them all, shared by the one-symbol and the batch
+        views (B-258). Source "history"; too short a history is `errors["history"]`. Fields absent from
+        `metrics` (not asked for) are left alone. Returns the history's failure, if any."""
+        want = {s: [k for k in self.SMA_DAYS if k in m and m[k] is None] for s, (m, _, _) in rows.items()}
+        want = {s: ks for s, ks in want.items() if ks}
         if not want:
-            return
+            return None
         start = datetime.now(NY).date() - timedelta(days=320)  # ~215 sessions
-        closes, err = self._history_part(f"moving averages {sym}", lambda: self.market.daily_closes(sym, start), {})
+        closes, err = self._history_part("moving averages", lambda: self.market.daily_closes_many(list(want), start), {})
         if err:
-            errors.setdefault("price_history", err)
-            return
-        series = [c for _, c in sorted(closes.items())]
-        for k in want:
-            n = self.SMA_DAYS[k]
-            if len(series) >= n:
-                metrics[k], sources[k] = sum(series[-n:]) / n, "history"
-            else:
-                errors.setdefault("history", f"{len(series)} daily closes, too few for the {n}-day average")
-
-    def _fill_forward_eps(self, sym: str, price: float | None, metrics: dict, sources: dict, errors: dict) -> None:
-        """Forward EPS from the analysts' estimate trend (next fiscal year, as the research page shows)
-        where the provider left it empty, and forward P/E as price ÷ that EPS: null, not meaningful,
-        when the EPS is ≤ 0. Source "estimates"."""
-        if not any(k in metrics and metrics[k] is None for k in ("eps_forward", "pe_forward")):
-            return
-        eps = metrics.get("eps_forward")
-        if eps is None:
-            get = getattr(self.market.profile_provider, "get_analyst", None)
-            if get is None:
-                return
-            try:
-                trend = (get(sym) or {}).get("eps_trend") or {}
-            except ProviderError as e:
-                errors["estimates"] = short_reason(e)
-                return
-            year = trend.get("+1y") or {}
-            eps = year.get("current")
-            if not isinstance(eps, (int, float)):
-                errors["estimates"] = "Yahoo returned no next-year EPS estimate"
-                return
-            if year.get("currency") not in (None, "USD"):
-                errors["estimates"] = f"next-year EPS estimate is in {year['currency']}, not USD"
-                return
-            if "eps_forward" in metrics:
-                metrics["eps_forward"], sources["eps_forward"] = eps, "estimates"
-        if "pe_forward" in metrics and metrics["pe_forward"] is None and price:
-            metrics["pe_forward"] = price / eps if eps > 0 else None
-            sources["pe_forward"] = sources.get("eps_forward", "estimates")
+            return err
+        for sym, keys in want.items():
+            metrics, sources, errors = rows[sym]
+            series = [c for _, c in sorted(closes.get(sym, {}).items())]
+            for k in keys:
+                n = self.SMA_DAYS[k]
+                if len(series) >= n:
+                    metrics[k], sources[k] = sum(series[-n:]) / n, "history"
+                else:
+                    errors.setdefault("history", f"{len(series)} daily closes, too few for the {n}-day average")
+        return None
 
     def symbol_fundamentals(self, syms: list[str], wait: bool = False) -> dict:
         """Cached fundamentals for many symbols in one call, plus price stats and derived figures. Missing or stale
@@ -1213,13 +1205,22 @@ class Argus:
                 self._fund_attempted |= {s: now for s in todo}
                 self.run_background("fundamentals", lambda: self.market.refresh_fundamentals(todo))
         stats, err = self._history_part("price stats", lambda: self.price_stats(syms), {})  # absent = null
-        metrics = {s: dict(c["metrics"]) | self._derived(c["metrics"]) for s, c in cached.items()}
+        metrics = {s: dict.fromkeys(self.SMA_DAYS) | c["metrics"] | self._derived(c["metrics"]) for s, c in cached.items()}
         for s, v in stats.items():
             metrics.setdefault(s, {}).update(v)
-        return {"symbols": syms, "pending": todo, "metrics": metrics,
+        # The same fallbacks and reasons as the one-symbol view (B-258): forward EPS/P/E come with the
+        # cached rows (market.with_pe_forward); the moving averages from the closes here.
+        sources = {s: {k: v for k, v in c["sources"].items() if not k.startswith("_")} for s, c in cached.items()}
+        sym_errors = {s: dict(c["sources"].get("_errors") or {}) for s, c in cached.items()}
+        hist_err = self._fill_moving_averages({s: (metrics[s], sources[s], sym_errors[s]) for s in cached}) \
+            if not err else None
+        errors: dict = {s: e for s, e in sym_errors.items() if e}
+        if err or hist_err:
+            errors["price_history"] = err or hist_err
+        return {"symbols": syms, "pending": todo, "metrics": metrics, "sources": sources,
                 "as_of": {s: c["as_of"].isoformat() for s, c in cached.items()},
                 "beta_basis": {s: beta_basis(c["metrics"], c["sources"]) for s, c in cached.items()},
-                "errors": {"price_history": err} if err else {}}
+                "errors": errors}
 
     def held_positions(self) -> dict[str, tuple[float, float]]:
         """symbol -> (total shares, weighted average cost) across your portfolios (every account's, for SYSTEM)."""
@@ -1981,8 +1982,11 @@ class Argus:
         got["series"] = (ratio_series, got["series"][1] or series_err or (None if fh else "not configured"))
         if fetched is not None:
             cached = self.market.save_fundamentals(sym, fetched)  # SQLite write on this thread
-            if fetched[1] or not fetched[0]:  # a provider failed: what it supplies may be missing
-                got["fundamentals"] = (None, "; ".join(f"{k}: {v}" for k, v in fetched[1].items()) or "no data")
+            # A provider failed: what it supplies may be missing. (No analysts' estimate behind the
+            # forward EPS is the analyst section's business, not a fundamentals failure.)
+            failed = {k: v for k, v in fetched[1].items() if k != "estimates"}
+            if failed or not fetched[0]:
+                got["fundamentals"] = (None, "; ".join(f"{k}: {v}" for k, v in failed.items()) or "no data")
         errors = {k: e for k, (_, e) in got.items() if e}
         stats, err = self._history_part(f"price stats {sym}", lambda: self.price_stats([sym]).get(sym, {}), {})
         if err:

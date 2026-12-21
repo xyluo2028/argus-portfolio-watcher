@@ -73,6 +73,10 @@ class YahooProvider:
         # `info` feeds fundamentals, company profiles and sector lookups; one fetch serves all three.
         self._info: dict[str, tuple[float, dict]] = {}
         self._info_lock = threading.Lock()
+        # Until one analyst fetch has come back with data, they run one at a time: parallel first calls
+        # race for Yahoo's crumb and all get 401s (a fundamentals refresh of a watchlist, B-258).
+        self._analyst_warm = threading.Event()
+        self._analyst_first = threading.Lock()
 
     @staticmethod
     def _quote_rows(symbols: list[str], fields: str) -> list[dict]:
@@ -250,7 +254,18 @@ class YahooProvider:
                     out[name] = {str(h): {str(k): (_num(v) if not isinstance(v, str) else v) for k, v in vals.items()}
                                  for h, vals in df.to_dict("index").items()}
             return out
-        return self._memo(f"analyst2:{symbol}", fetch, keep=lambda out: any(v is not None for v in out.values()))
+        def answered(out: dict) -> bool:
+            return any(v is not None for v in out.values())
+
+        def first_alone() -> dict:
+            if self._analyst_warm.is_set():
+                return fetch()
+            with self._analyst_first:
+                out = fetch()
+                if answered(out):
+                    self._analyst_warm.set()
+                return out
+        return self._memo(f"analyst2:{symbol}", first_alone, keep=answered)
 
     def get_statements(self, symbol: str) -> dict:
         """Annual statements, newest first: {"years": [...], "balance"|"income"|"cashflow": {row: [values]}}."""

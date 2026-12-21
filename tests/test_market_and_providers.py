@@ -1424,6 +1424,67 @@ def test_fundamentals_fill_sma_and_forward_pe_when_yahoo_comes_back_empty(settin
     assert out["errors"]["yahoo"] == "yahoo: returned no data for THIN"
 
 
+
+def test_batch_fundamentals_share_the_fallbacks_and_their_errors(settings):
+    """B-258: the portfolio, watchlist and Compare views read the cached rows in bulk, which skipped
+    B-255's fallbacks: META's forward P/E and SMAs were null there (`errors: {}`) beside 21.1 on its
+    own page. Every view now shows the same figures, and a field still empty names its source."""
+    from argus.app import Argus
+    from argus.providers.base import ProviderError
+    from argus.services.market import MarketService
+
+    class EmptyYahoo:
+        name = "yahoo"
+
+        def get_metrics(self, symbol):
+            raise ProviderError(f"yahoo: returned no data for {symbol}")
+
+    class Counting(_Analyst):
+        calls = 0
+
+        def get_analyst(self, symbol):
+            Counting.calls += 1
+            return {"eps_trend": {"+1y": {"current": 33.7, "currency": "USD"}} if symbol == "META" else None}
+
+    closes = [100.0 + i for i in range(400)]
+    a = Argus(settings, market_factory=lambda engine, s: MarketService(
+        engine, s, [FakeQuotes("q", {"META": (499.0, 490.0), "THIN": (499.0, 490.0)})], _Bars(closes),
+        [_Fund("finnhub", {"pe_ttm": 25.0, "market_cap": 1.8e12}), EmptyYahoo()], profile_provider=Counting(None)))
+    a.watchlists.add(["META", "THIN"])
+    fields = ["eps_forward", "pe_forward", "sma50", "sma200"]
+
+    batch = a.watchlist_fundamentals()
+    assert batch["pending"] == ["META", "THIN"]  # fetched in the background
+    a.market.refresh_fundamentals(["META", "THIN"])
+    calls = Counting.calls
+    single = a.fundamentals("META")  # quote = the last close: both views price alike
+    batch = a.watchlist_fundamentals()
+    assert Counting.calls == calls  # the estimate is stored with the row, not asked for on each read
+    m, src = batch["metrics"]["META"], batch["sources"]["META"]
+    assert m["eps_forward"] == 33.7 and src["eps_forward"] == "estimates"
+    assert m["pe_forward"] == pytest.approx(499.0 / 33.7) and src["pe_forward"] == "estimates"
+    assert m["sma50"] == pytest.approx(sum(closes[-50:]) / 50) and src["sma50"] == "history"
+    assert m["sma200"] == pytest.approx(sum(closes[-200:]) / 200) and src["sma200"] == "history"
+    assert {f: m[f] for f in fields} == pytest.approx({f: single["metrics"][f] for f in fields})
+    # No estimate for THIN: its forward figures stay null and say why, per symbol.
+    assert batch["metrics"]["THIN"].get("eps_forward") is None and batch["metrics"]["THIN"].get("pe_forward") is None
+    assert batch["errors"]["THIN"]["estimates"] == "Yahoo returned no next-year EPS estimate"
+    assert batch["errors"]["THIN"] == a.fundamentals("THIN")["errors"]
+    assert batch["errors"]["META"] == {"yahoo": "yahoo: returned no data for META"}
+
+    for out in (a.compare(["META", "THIN"], fields), a.compare(["META", "THIN"], full=True)):
+        rows = {r["symbol"]: r for r in out["rows"]}
+        assert {f: rows["META"][f] for f in fields} == pytest.approx({f: single["metrics"][f] for f in fields})
+        assert "estimates: Yahoo returned no next-year EPS estimate" in out["errors"]["THIN"]
+    # Compare names the sources only when a field asked for is still empty.
+    assert "META" not in a.compare(["META"], fields)["errors"]
+
+    # Too little history: the 200-day average stays null with the reason, in the batch as on its own.
+    a.market.history_provider = _Bars(closes[:120])
+    batch = a.symbol_fundamentals(["SHORT"], wait=True)
+    assert batch["metrics"]["SHORT"]["sma50"] is not None and batch["metrics"]["SHORT"]["sma200"] is None
+    assert "too few for the 200-day average" in batch["errors"]["SHORT"]["history"]
+
 def test_yahoo_empty_summary_is_an_error(monkeypatch):
     from argus.providers.base import ProviderError
     from argus.providers.yahoo import YahooProvider
