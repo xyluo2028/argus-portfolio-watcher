@@ -6,8 +6,12 @@ import { nyTime, pct, tone } from "../format";
 // What each `errors` key is, in the banner's words (B-158).
 const SOURCE_NAMES: Record<string, string> = {
   closes: "Price history", quotes: "Quotes", curve: "Treasury yield curve", fomc: "FOMC meetings",
-  events: "Economic calendar", breadth: "Breadth",
+  events: "Economic calendar", breadth: "Breadth", settles: "Futures settles",
 };
+
+/** "Fri 2:30 PM ET": a gauge's figures are at most a few days old, the full date is in the tooltip. */
+const shortTime = (iso: string) =>
+  new Date(iso).toLocaleString("en-US", { timeZone: "America/New_York", weekday: "short", hour: "numeric", minute: "2-digit" }) + " ET";
 
 const CURVE_STYLE = [
   { stroke: "var(--series-1)", dash: undefined, width: 2.5 },  // today
@@ -125,6 +129,20 @@ export function Markets() {
                   </Fragment>
                 ))}
               </div>
+              {g.as_of_time && (
+                <div className="gauge-time small muted" title={g.settle ? `1D is settle to settle; settled ${nyTime(g.as_of_time)}` : nyTime(g.as_of_time)}>
+                  {g.settle ? `Settle ${shortTime(g.as_of_time)}` : shortTime(g.as_of_time)}
+                </div>
+              )}
+              {g.extended && (
+                <div className="gauge-ext small" title={`Last trade ${nyTime(g.extended.at)}, for the ${day(g.extended.session)} session; change from the settle`}>
+                  <span className="nowrap">
+                    <span className="muted">{g.extended.label === "overnight" ? "Overnight" : "After settle"} </span>
+                    {fmtLevel(g.kind, g.extended.price)} <span className={tone(g.extended.change_pct)}>{pct(g.extended.change_pct, 2)}</span>
+                  </span>
+                  <span className="muted"> · <span className="nowrap">{shortTime(g.extended.at)}</span></span>
+                </div>
+              )}
               <Spark values={g.spark} />
             </div>
           );

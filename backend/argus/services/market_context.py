@@ -15,7 +15,7 @@ their 50-day average). CNN's put/call ratio is replaced by the VIX term structur
 from __future__ import annotations
 
 import re
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from argus.market_calendar import session_before, session_date, sessions_between
@@ -28,6 +28,7 @@ GAUGES = [
     ("^VIX", "VIX (volatility)", "level"), ("^TNX", "10-year yield", "yield"), ("JPY=X", "USD/JPY", "level"),
     ("CL=F", "WTI crude oil", "$"), ("GC=F", "Gold", "$"), ("BTC-USD", "Bitcoin", "$"),
 ]
+GAUGE_SYMBOLS = {s for s, *_ in GAUGES}
 SECTORS = [("XLK", "Technology"), ("XLC", "Communication Services"), ("XLY", "Consumer Discretionary"),
            ("XLF", "Financials"), ("XLV", "Health Care"), ("XLI", "Industrials"), ("XLE", "Energy"),
            ("XLB", "Materials"), ("XLU", "Utilities"), ("XLP", "Consumer Staples"), ("XLRE", "Real Estate")]
@@ -43,6 +44,13 @@ BREADTH_FIELDS = ("regularMarketPrice,regularMarketPreviousClose,regularMarketDa
 # Yahoo sometimes returns a null close for a past session, and for futures, FX and crypto the bar for
 # "today" holds the overnight price while the settle it moved from is gone.
 QUOTE_FIELDS = "regularMarketPrice,regularMarketPreviousClose,regularMarketTime,quoteType"
+# The futures gauges' settle times (New York): NYMEX crude at 2:30 pm, COMEX gold at 1:30 pm. Their daily
+# bars don't hold the settle (the session's bar takes the overnight price, B-016), so each session's settle
+# is read from 30-minute bars: the close of the bar ending at the settle time.
+SETTLES = {"CL=F": time(14, 30), "GC=F": time(13, 30)}
+SETTLE_BARS = ("10d", "30m")
+SETTLE_BAR = timedelta(minutes=30)
+LIVE_FROM = time(9, 30)  # from the US open to the settle a futures quote is the session's live price
 # The seven fear & greed readings; while any is missing the score is flagged partial and gets no rating,
 # since the missing ones (usually today's breadth, before the screener's universe is built) can move it a lot.
 FG_COMPONENTS = {"momentum": "Market momentum", "strength": "Price strength", "breadth": "Price breadth",
@@ -154,6 +162,69 @@ def with_quote(closes: dict[date, float], row: dict | None, raw: dict[date, floa
         out[before] = prev
     out[d] = price
     return out
+
+
+def settles(bars: list[tuple[datetime, float]], settle: time, now: datetime) -> dict[date, float]:
+    """Each day's settle from 30-minute bars (start time, close): the close of the last bar ending by
+    the settle time in the two hours before it, once that time has passed. A day without such a bar (a
+    holiday) has no settle."""
+    out: dict[date, float] = {}
+    for ts, v in sorted(bars):
+        local = ts.astimezone(NY)
+        at = datetime.combine(local.date(), settle, NY)
+        if at - timedelta(hours=2) <= local <= at - SETTLE_BAR and now >= at and _num(v):
+            out[local.date()] = v
+    return out
+
+
+def futures_closes(closes: dict[date, float], settled: dict[date, float], row: dict | None,
+                   settle: time) -> tuple[dict[date, float], dict]:
+    """A futures gauge's daily settles, and the time of its last figure (`as_of_time`, `settle` when it is
+    a settle) with the extended price (B-016).
+    The series is the settles (`settles`) after the older daily bars, with the quote's previous close as
+    the settle it names (Yahoo's official one). The quote joins the series only while it is the session's
+    live price (US hours, before its settle); after the settle, overnight and on days off it is the
+    extended price, kept apart and labelled, so 1D stays the last session's settle-to-settle move."""
+    price = _num((row or {}).get("regularMarketPrice"))
+    sessions = quote_sessions(row) if price else None
+    c = {d: v for d, v in closes.items() if d < min(settled)} | settled if settled else dict(closes)
+    if sessions and c and sessions[0] < max(c) - timedelta(days=5):  # a stale quote
+        sessions = None
+    if sessions:
+        d, before = sessions
+        if not settled:  # the bars after the quote's previous session hold overnight prices, not settles
+            c = {k: v for k, v in c.items() if k <= before}
+        prev = _num(row.get("regularMarketPreviousClose"))
+        if prev and (before in c or before >= max(c, default=before)):
+            c[before] = prev
+    if not c:
+        return c, {"as_of_time": None, "settle": False, "extended": None}
+    last = max(c)
+    meta = {"as_of_time": datetime.combine(last, settle, NY).isoformat(), "settle": True, "extended": None}
+    if not sessions:
+        return c, meta
+    ts = datetime.fromtimestamp(row["regularMarketTime"], UTC).astimezone(NY)
+    d = sessions[0]
+    if ts <= datetime.combine(last, settle, NY) or d < last:
+        return c, meta
+    if d > last and ts.date() == d and LIVE_FROM <= ts.time() < settle:
+        c[d] = price
+        return c, meta | {"as_of_time": ts.isoformat(), "settle": False}
+    after_settle = ts.date() == last and ts.time() < time(18)
+    meta["extended"] = {"label": "after settle" if after_settle else "overnight", "price": price, "at": ts.isoformat(),
+                        "session": d.isoformat(), "change": price - c[last], "change_pct": (price / c[last] - 1) * 100}
+    return c, meta
+
+
+def _quote_time(row: dict | None, last: date) -> str | None:
+    """The quote's time when its price is the gauge's last figure (its session is the series' last day)."""
+    sessions = quote_sessions(row) if row and _num(row.get("regularMarketPrice")) else None
+    if not sessions or sessions[0] != last:
+        return None
+    ts = datetime.fromtimestamp(row["regularMarketTime"], UTC).astimezone(NY)
+    if row.get("quoteType") not in OFF_CALENDAR and not sessions_between(ts.date(), ts.date()):
+        return None  # off-session trading (^VIX on Thanksgiving): the figure is the bar's, not the quote's
+    return ts.isoformat()
 
 
 def _stale(prev: float, closes: dict[date, float], before: date, tol: float = 1e-4) -> bool:
@@ -456,9 +527,15 @@ def macro_brief(events: list[dict] | None, now: datetime) -> dict:
 
 def build(closes: dict[str, dict[date, float]], curve: dict[date, dict[str, float]] | None,
           fomc: list[dict] | None, events: list[dict] | None, today: date, stocks: dict | None = None,
-          quotes: list[dict] | None = None) -> dict:
+          quotes: list[dict] | None = None, intraday: dict[str, list[tuple[datetime, float]]] | None = None,
+          now: datetime | None = None) -> dict:
+    """`intraday` holds the futures' 30-minute bars (their settles, B-016); `now` is when it was fetched."""
+    now = now or datetime.now(NY)
     rows = {r.get("symbol"): r for r in quotes or []}
-    closes = {s: with_quote(session_closes(c), rows.get(s), c) if nyse_calendar(s) else with_quote(c, rows.get(s))
+    futures = {s: futures_closes(closes[s], settles((intraday or {}).get(s) or [], t, now), rows.get(s), t)
+               for s, t in SETTLES.items() if closes.get(s)}
+    closes = {s: futures[s][0] if s in futures else
+              with_quote(session_closes(c), rows.get(s), c) if nyse_calendar(s) else with_quote(c, rows.get(s))
               for s, c in closes.items()}
     gauges = []
     for sym, label, kind in GAUGES:
@@ -467,8 +544,10 @@ def build(closes: dict[str, dict[date, float]], curve: dict[date, dict[str, floa
             continue
         days = sorted(c)
         r = period_returns(c)
+        meta = futures[sym][1] if sym in futures else {
+            "as_of_time": _quote_time(rows.get(sym), days[-1]), "settle": False, "extended": None}
         gauges.append({"symbol": sym, "label": label, "kind": kind, "last": c[days[-1]], "as_of": days[-1].isoformat(),
-                       "change": c[days[-1]] - c[days[-2]] if len(days) > 1 else None, "returns": r,
+                       "change": c[days[-1]] - c[days[-2]] if len(days) > 1 else None, "returns": r, **meta,
                        "spark": [round(c[d], 4) for d in days[-63:]]})
 
     sectors = []
@@ -521,5 +600,5 @@ def build(closes: dict[str, dict[date, float]], curve: dict[date, dict[str, floa
             "all_count": all_count,
         }
 
-    return {"as_of": today.isoformat(), "gauges": gauges, "sectors": sectors, "periods": PERIODS,
+    return {"as_of": today.isoformat(), "fetched_at": now.isoformat(timespec="seconds"), "gauges": gauges, "sectors": sectors, "periods": PERIODS,
             "breadth": breadth, "fear_greed": fear_greed(closes, stocks), "yield_curve": yc, "calendar": calendar}

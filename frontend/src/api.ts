@@ -603,8 +603,14 @@ export interface MarketContext {
   as_of: string; periods: string[]; errors: Record<string, string>;
   /** The raw error text where it says more than `errors`' short reason (B-158). */
   error_details?: Record<string, string>;
+  /** When the figures were put together (ET). */
+  fetched_at?: string;
   gauges: { symbol: string; label: string; kind: string; last: number; as_of: string; change: number | null;
-            returns: Record<string, number | null>; spark: number[] }[];
+            returns: Record<string, number | null>; spark: number[];
+            /** Time of `last`: the quote's, or for oil and gold their settle time (`settle`). */
+            as_of_time?: string | null; settle?: boolean;
+            /** A futures price after the last settle (overnight / after settle), apart from the session's 1D (B-016). */
+            extended?: { label: string; price: number; at: string; session: string; change: number; change_pct: number } | null }[];
   sectors: { symbol: string; name: string; returns: Record<string, number | null>; above_50d: boolean; above_200d: boolean }[];
   breadth: { equal_vs_cap: Record<string, number | null>; small_vs_large: Record<string, number | null>;
              sectors_above_50d: number; sectors_above_200d: number; sectors: number; stocks: StockBreadth | null };

@@ -190,6 +190,8 @@ tr.self td { background: var(--accent-wash); }
 /* markets */
 .gauges { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
 .gauge .delta { line-height: 1.5; }
+.gauge .nowrap { white-space: nowrap; }
+.gauge .gauge-time, .gauge .gauge-ext { line-height: 1.4; margin-top: 2px; font-variant-numeric: tabular-nums; }
 .gauge .spark { display: block; width: 100%; height: 26px; margin-top: 6px; }
 svg.fg-dial { display: block; width: 100%; max-width: 300px; margin: 0 auto; }
 svg.fg-dial .axis { font-size: 10px; fill: var(--muted); }

@@ -54,6 +54,11 @@ def offline_macro(monkeypatch):
 
     def offline(self, client=None, cache_dir=None):
         init(self, client or httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(503))), cache_dir)
+        if client is None:  # Yahoo's downloads (the brief's market gauges) don't go through the client
+            def yahoo_offline(*_a, **_k):
+                raise ProviderError("yahoo offline in tests")
+            for name in ("closes", "quote_rows", "intraday"):
+                setattr(self, name, yahoo_offline)
     monkeypatch.setattr(MacroProvider, "__init__", offline)
 
 

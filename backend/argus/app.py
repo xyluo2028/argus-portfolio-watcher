@@ -1419,6 +1419,7 @@ class Argus:
             "theses_due": self.notes_due(ref, mine),
             **self._brief_watchlists(mine, live_quotes),
             "macro": events["macro"],
+            "markets": self.market_gauges(),
         }
         if news:
             out["headlines"] = self._brief_headlines(positions, last_session)
@@ -1876,22 +1877,13 @@ class Argus:
             if not universe:
                 raise RuntimeError(self.screener_waiting_note())
             return context_mod.stock_breadth(self.macro.quote_rows(universe, context_mod.BREADTH_FIELDS))
-        jobs = {"closes": lambda: self.macro.closes(context_mod.ALL_SYMBOLS, context_mod.HISTORY),
-                "quotes": lambda: self.macro.quote_rows(context_mod.ALL_SYMBOLS, context_mod.QUOTE_FIELDS, 60),
-                "curve": self.macro.treasury_curve, "fomc": self.macro.fomc_meetings,
-                "events": lambda: self.macro.economic_calendar(21), "breadth": stocks}
-        def run(item):
-            name, fn = item
-            try:
-                return name, fn(), None
-            except Exception as e:  # noqa: BLE001
-                return name, None, e
-        with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
-            got = {n: (v, e) for n, v, e in pool.map(run, jobs.items())}
+        got = self._market_fetch({"curve": self.macro.treasury_curve, "fomc": self.macro.fomc_meetings,
+                                  "events": lambda: self.macro.economic_calendar(21), "breadth": stocks})
         # The calendar comes back with a note when some of its days failed: shown, but not as a total loss (B-156).
         events, events_note = got["events"][0] or (None, None)
+        now = datetime.now(NY)
         out = context_mod.build(got["closes"][0] or {}, got["curve"][0], got["fomc"][0], events,
-                                datetime.now(NY).date(), got["breadth"][0], got["quotes"][0])
+                                now.date(), got["breadth"][0], got["quotes"][0], got["settles"][0], now)
         # The banner reads the short reason; the raw text stays in `error_details` for whoever digs (B-158).
         errors = {k: short_reason(e) for k, (_, e) in got.items() if e}
         details = {k: str(e) for k, (_, e) in got.items() if e and str(e) != errors[k]}
@@ -1900,6 +1892,35 @@ class Argus:
         if out.get("calendar") is not None:  # shown on the calendar card itself, by the days it's about (B-135)
             out["calendar"]["warning"] = events_note
         return out | {"errors": errors, "error_details": details}
+
+    def _market_fetch(self, more: dict) -> dict[str, tuple]:
+        """The gauges' daily closes, quotes and futures settle bars, plus `more`, fetched in parallel, each
+        failing on its own: {name: (value, error)}."""
+        jobs = {"closes": lambda: self.macro.closes(context_mod.ALL_SYMBOLS, context_mod.HISTORY),
+                "quotes": lambda: self.macro.quote_rows(context_mod.ALL_SYMBOLS, context_mod.QUOTE_FIELDS, 60),
+                "settles": lambda: self.macro.intraday(list(context_mod.SETTLES), *context_mod.SETTLE_BARS), **more}
+        def run(item):
+            name, fn = item
+            try:
+                return name, fn(), None
+            except Exception as e:  # noqa: BLE001
+                return name, None, e
+        with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+            return {n: (v, e) for n, v, e in pool.map(run, jobs.items())}
+
+    def market_gauges(self) -> dict:
+        """Markets' gauges alone (indices, VIX, the 10-year, USD/JPY, oil, gold, bitcoin) for the brief: the
+        same figures as market_context's, from the same cached fetches. Futures show their last settle-to-
+        settle move, with an overnight price apart (B-016)."""
+        got = self._market_fetch({})
+        now = datetime.now(NY)
+        closes = got["closes"][0] or {}
+        out = context_mod.build({s: c for s, c in closes.items() if s in context_mod.GAUGE_SYMBOLS}, None, None, None,
+                                now.date(), None, got["quotes"][0], got["settles"][0], now)
+        keep = ("symbol", "label", "last", "as_of", "as_of_time", "settle", "change", "extended")
+        return {"fetched_at": out["fetched_at"],
+                "gauges": [{k: g[k] for k in keep} | {"change_pct": g["returns"]["1D"]} for g in out["gauges"]],
+                "errors": {k: short_reason(e) for k, (_, e) in got.items() if e}}
 
     def market_news(self, limit: int = 10) -> dict:
         """Market-wide headlines (politics, macro, index moves) newest first, one per headline, cached a few

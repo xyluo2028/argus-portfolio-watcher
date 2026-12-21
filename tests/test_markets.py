@@ -750,8 +750,11 @@ def test_one_day_uses_the_previous_session_close_with_ragged_bars(monkeypatch):
     one_day = lambda last, prev: pytest.approx((last / prev - 1) * 100)
     assert g["^GSPC"]["returns"]["1D"] == one_day(7663.43, 7757.17)  # not 7712.57, two sessions back
     assert g["^GSPC"]["as_of"] == "2026-10-22" and g["^GSPC"]["change"] == pytest.approx(7663.43 - 7757.17)
-    assert g["CL=F"]["returns"]["1D"] == one_day(100.76, 99.47)  # vs the 10-22 settle, on the 10-23 session
-    assert g["CL=F"]["as_of"] == "2026-10-23" and g["CL=F"]["spark"][-3:] == [97.15, 99.47, 100.76]
+    # B-016: after the settle, oil's 1D is the 10-22 session (settle to settle); the overnight price is apart
+    assert g["CL=F"]["returns"]["1D"] == one_day(99.47, 97.15) and g["CL=F"]["last"] == 99.47
+    assert g["CL=F"]["as_of"] == "2026-10-22" and g["CL=F"]["spark"][-3:] == [101.79, 97.15, 99.47]
+    assert g["CL=F"]["extended"]["label"] == "overnight" and g["CL=F"]["extended"]["price"] == 100.76
+    assert g["CL=F"]["extended"]["change_pct"] == one_day(100.76, 99.47)
     assert g["JPY=X"]["returns"]["1D"] == one_day(156.90, 156.80)
     assert g["BTC-USD"]["returns"]["1D"] == one_day(81338.7, 81316.2)
     assert g["BTC-USD"]["spark"][-3:] == [84011.97, 81316.2, 81338.7]  # 10-21, 10-22 (filled), 10-23
@@ -804,7 +807,10 @@ def test_vix_bar_on_a_holiday_is_not_a_session():
     quotes[0] |= {"regularMarketPrice": 28.29, "regularMarketPreviousClose": 26.86,
                   "regularMarketTime": _ts("2026-11-25T21:15:00+00:00")}
     same = mc.build(normal, None, None, None, date(2026, 11, 25), quotes=quotes)
-    assert (same["gauges"], same["fear_greed"]) == (out["gauges"], out["fear_greed"])
+    # ...except the as-of time: the Thanksgiving quote's isn't the figure's, the session-day quote's is
+    assert g["as_of_time"] is None and same["gauges"][0]["as_of_time"] == "2026-11-25T16:15:00-05:00"
+    untimed = lambda gs: [x | {"as_of_time": None} for x in gs]
+    assert (untimed(same["gauges"]), same["fear_greed"]) == (untimed(out["gauges"]), out["fear_greed"])
     g = {x["symbol"]: x for x in mc.build(normal, None, None, None, date(2026, 11, 25))["gauges"]}["^VIX"]
     assert g["last"] == 28.29 and g["as_of"] == "2026-11-25" and len(g["spark"]) == 63
 
@@ -1057,3 +1063,134 @@ def test_brief_and_coming_up_carry_the_macro_section(make_argus, monkeypatch, fr
     monkeypatch.setattr(a.macro, "economic_calendar", lambda *_a: ([], None))
     monkeypatch.setattr(a.macro, "kept_releases", lambda since: [])
     assert a.daily_brief("growth", news=False)["macro"]["lines"] == []
+
+
+def _half_hours(prices: dict[str, float]) -> list[tuple[datetime, float]]:
+    """30-minute bars keyed by their New York start time ("2026-12-17 14:00")."""
+    return [(datetime.fromisoformat(k).replace(tzinfo=mc.NY).astimezone(UTC), v) for k, v in prices.items()]
+
+
+def _oil_bars(*days: str) -> dict[str, float]:
+    """Around each day's 2:30 pm settle: the 14:00 bar holds the settle (`days` as "date=settle")."""
+    out = {}
+    for spec in days:
+        d, settle = spec.split("=")
+        out |= {f"{d} 12:00": float(settle) - 0.4, f"{d} 14:00": float(settle), f"{d} 16:30": float(settle) + 0.3,
+                f"{d} 18:00": float(settle) + 0.5}
+    return out
+
+
+def test_settles_are_the_bar_ending_at_the_settle_time_once_it_has_passed():
+    bars = _half_hours(_oil_bars("2026-12-16=78.34", "2026-12-17=80.91") | {"2026-12-18 13:30": 81.2})
+    late = datetime(2026, 12, 18, 13, 50, tzinfo=mc.NY)
+    assert mc.settles(bars, mc.SETTLES["CL=F"], late) == {date(2026, 12, 16): 78.34, date(2026, 12, 17): 80.91}
+    # Gold settles at 1:30 pm: its bar is the 13:00 one (none here on 12-16/17 at 13:00, so the 12:00 one)
+    gold = mc.settles(bars, mc.SETTLES["GC=F"], late)
+    assert gold == {date(2026, 12, 16): pytest.approx(77.94), date(2026, 12, 17): pytest.approx(80.51)}
+
+
+def _oil_closes(**bad: float) -> dict[date, float]:
+    from argus.market_calendar import sessions_between
+
+    days = sessions_between(date(2026, 9, 1), date(2026, 12, 15))
+    return {d: 70 + i * 0.05 for i, d in enumerate(days)} | {date.fromisoformat(k.replace("_", "-")[1:]): v
+                                                              for k, v in bad.items()}
+
+
+def test_futures_one_day_on_a_weekday_evening_is_the_sessions_settle_to_settle_move():
+    """B-016 (r041): on the evening of 12-17, a +3.3% settle-to-settle oil day (78.34 -> 80.91), the
+    quote is the 12-18 overnight tick (80.76) and the daily bars hold overnight prices for 12-16/12-17.
+    The gauge shows the session's move at its 2:30 pm settle, and the overnight price apart, labelled."""
+    closes = {"CL=F": _oil_closes(d2026_12_16=78.80, d2026_12_17=80.76)}
+    intraday = {"CL=F": _half_hours(_oil_bars("2026-12-15=76.08", "2026-12-16=78.34", "2026-12-17=80.91"))}
+    at = datetime(2026, 12, 17, 21, 15, tzinfo=mc.NY)
+    quotes = [{"symbol": "CL=F", "quoteType": "FUTURE", "regularMarketPrice": 80.76, "regularMarketPreviousClose": 80.91,
+               "regularMarketTime": at.timestamp()}]
+    out = mc.build(closes, None, None, None, at.date(), quotes=quotes, intraday=intraday, now=at)
+    g = out["gauges"][0]
+    assert g["last"] == 80.91 and g["as_of"] == "2026-12-17" and g["settle"] is True
+    assert g["returns"]["1D"] == pytest.approx((80.91 / 78.34 - 1) * 100)  # +3.28%, not the overnight -0.19%
+    assert g["change"] == pytest.approx(80.91 - 78.34) and g["spark"][-3:] == [76.08, 78.34, 80.91]
+    assert g["as_of_time"] == "2026-12-17T14:30:00-05:00"
+    assert g["extended"] == {"label": "overnight", "price": 80.76, "at": "2026-12-17T21:15:00-05:00",
+                             "session": "2026-12-18", "change": pytest.approx(80.76 - 80.91),
+                             "change_pct": pytest.approx((80.76 / 80.91 - 1) * 100)}
+    assert out["fetched_at"] == "2026-12-17T21:15:00-05:00"
+
+    # Between the settle and the 5 pm halt the price is an after-settle trade, not the session's close.
+    late = datetime(2026, 12, 17, 16, 40, tzinfo=mc.NY)
+    quotes[0] |= {"regularMarketPrice": 81.2, "regularMarketTime": late.timestamp(), "regularMarketPreviousClose": 78.34}
+    g = mc.build(closes, None, None, None, late.date(), quotes=quotes, intraday=intraday, now=late)["gauges"][0]
+    assert g["last"] == 80.91 and g["returns"]["1D"] == pytest.approx((80.91 / 78.34 - 1) * 100)
+    assert g["extended"]["label"] == "after settle" and g["extended"]["price"] == 81.2
+
+    # During US hours before the settle the quote is the session's live price: 1D runs from the last settle.
+    live = datetime(2026, 12, 18, 11, 5, tzinfo=mc.NY)
+    quotes[0] |= {"regularMarketPrice": 81.6, "regularMarketTime": live.timestamp(), "regularMarketPreviousClose": 80.91}
+    g = mc.build(closes, None, None, None, live.date(), quotes=quotes, intraday=intraday, now=live)["gauges"][0]
+    assert g["last"] == 81.6 and g["as_of"] == "2026-12-18" and g["settle"] is False and g["extended"] is None
+    assert g["returns"]["1D"] == pytest.approx((81.6 / 80.91 - 1) * 100)
+    assert g["as_of_time"] == "2026-12-18T11:05:00-05:00"
+
+
+def test_futures_on_a_weekend_show_fridays_session_and_sundays_overnight_apart():
+    """B-016 (r005/r010/r014): on Sunday night the futures have reopened for Monday; the gauges show
+    Friday's settle-to-settle move under "as of Fri", and the Sunday-night prices as overnight."""
+    closes = {"CL=F": _oil_closes(d2026_12_17=81.51, d2026_12_18=81.25, d2026_12_20=81.29),
+              "GC=F": _oil_closes(d2026_12_17=3734.6, d2026_12_18=3677.9, d2026_12_20=3665.8)}
+    gold = {f"{d} {t}": v for d, t, v in [("2026-12-17", "13:00", 3732.5), ("2026-12-18", "13:00", 3677.7)]}
+    intraday = {"CL=F": _half_hours(_oil_bars("2026-12-17=80.90", "2026-12-18=80.66")), "GC=F": _half_hours(gold)}
+    sunday = datetime(2026, 12, 20, 21, 51, tzinfo=mc.NY)
+    quotes = [{"symbol": "CL=F", "quoteType": "FUTURE", "regularMarketPrice": 81.29, "regularMarketPreviousClose": 80.69,
+               "regularMarketTime": sunday.timestamp()},
+              {"symbol": "GC=F", "quoteType": "FUTURE", "regularMarketPrice": 3665.8, "regularMarketPreviousClose": 3677.9,
+               "regularMarketTime": sunday.timestamp()}]
+    g = {x["symbol"]: x for x in mc.build(closes, None, None, None, sunday.date(), quotes=quotes,
+                                          intraday=intraday, now=sunday)["gauges"]}
+    oil, au = g["CL=F"], g["GC=F"]
+    # Friday's settle is the quote's previous close (Yahoo's official one), measured from Thursday's
+    assert oil["last"] == 80.69 and oil["as_of"] == "2026-12-18" and oil["as_of_time"] == "2026-12-18T14:30:00-05:00"
+    assert oil["returns"]["1D"] == pytest.approx((80.69 / 80.90 - 1) * 100)
+    assert oil["extended"]["label"] == "overnight" and oil["extended"]["session"] == "2026-12-21"
+    assert oil["extended"]["change_pct"] == pytest.approx((81.29 / 80.69 - 1) * 100)
+    assert au["last"] == 3677.9 and au["as_of_time"] == "2026-12-18T13:30:00-05:00"
+    assert au["returns"]["1D"] == pytest.approx((3677.9 / 3732.5 - 1) * 100)  # Friday -1.5%, not Sunday's -0.3%
+    assert au["extended"]["price"] == 3665.8 and 3665.8 not in au["spark"] and 81.29 not in oil["spark"]
+
+    # Saturday, before the reopen: the quote is Friday's last trade after the settle.
+    saturday = datetime(2026, 12, 19, 12, tzinfo=mc.NY)
+    quotes[0] |= {"regularMarketPrice": 80.69, "regularMarketPreviousClose": 80.91,
+                  "regularMarketTime": datetime(2026, 12, 18, 16, 59, tzinfo=mc.NY).timestamp()}
+    oil = mc.build(closes, None, None, None, saturday.date(), quotes=quotes[:1], intraday=intraday, now=saturday)["gauges"][0]
+    assert oil["last"] == 80.66 and oil["as_of"] == "2026-12-18"
+    assert oil["returns"]["1D"] == pytest.approx((80.66 / 80.91 - 1) * 100)  # Thursday's official settle
+    assert oil["extended"]["label"] == "after settle"
+
+    # Without the 30-minute bars the quote still anchors Friday and the overnight price stays apart.
+    quotes[0] |= {"regularMarketPrice": 81.29, "regularMarketPreviousClose": 80.69, "regularMarketTime": sunday.timestamp()}
+    oil = mc.build(closes, None, None, None, sunday.date(), quotes=quotes, now=sunday)["gauges"][0]
+    assert oil["last"] == 80.69 and oil["as_of"] == "2026-12-18" and oil["extended"]["price"] == 81.29
+
+
+def test_brief_and_market_context_carry_the_futures_settle_and_overnight(make_argus, monkeypatch):
+    from tests.conftest import FakeQuotes
+
+    a = make_argus([FakeQuotes("fake", {"AAA": (110, 100), "SPY": (500, 495)})])
+    a.portfolios.create_portfolio("growth")
+    closes = {"CL=F": _oil_closes(d2026_12_16=78.80, d2026_12_17=80.76)}
+    at = datetime(2026, 12, 17, 21, 15, tzinfo=mc.NY)
+    monkeypatch.setattr(a.macro, "closes", lambda *_a, **_k: closes)
+    monkeypatch.setattr(a.macro, "intraday", lambda *_a, **_k: {
+        "CL=F": _half_hours(_oil_bars("2026-12-16=78.34", "2026-12-17=80.91"))})
+    monkeypatch.setattr(a.macro, "quote_rows", lambda *_a, **_k: [
+        {"symbol": "CL=F", "quoteType": "FUTURE", "regularMarketPrice": 80.76, "regularMarketPreviousClose": 80.91,
+         "regularMarketTime": at.timestamp()}])
+    for name in ("treasury_curve", "fomc_meetings", "economic_calendar"):
+        monkeypatch.setattr(a.macro, name, lambda *_a, **_k: None)
+    m = a.daily_brief("growth", news=False)["markets"]
+    oil = m["gauges"][0]
+    assert oil["symbol"] == "CL=F" and oil["last"] == 80.91 and oil["settle"] is True
+    assert oil["change_pct"] == pytest.approx((80.91 / 78.34 - 1) * 100) and oil["extended"]["price"] == 80.76
+    assert m["errors"] == {} and m["fetched_at"]
+    g = a.market_context()["gauges"][0]
+    assert (g["returns"]["1D"], g["extended"]) == (oil["change_pct"], oil["extended"])

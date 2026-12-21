@@ -309,7 +309,7 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
         its lists, `macro` (the FOMC rate decision of the last 7 days with actual vs previous, `released`: the major US releases
         of the last completed session and today so far with actual vs consensus and `surprise` in line/above/below, `upcoming`:
         those not out yet on the next 2 trading days with ET time and consensus, and `lines` summing them up), and up to 2 headlines about each holding (up to 12, biggest movers first) since the close before
-        the last completed session, plus `market_news`: the 5 most relevant market-wide headlines since the close before the last session, from Markets' current list (index moves and rally / sell-off wraps, oil, Fed and rates, economic data and news of held companies and their sectors rank first, then the newest; at most 2 per story). Write the brief from these facts; say when a section is empty rather than inventing detail."""
+        the last completed session, plus `market_news`: the 5 most relevant market-wide headlines since the close before the last session, from Markets' current list (index moves and rally / sell-off wraps, oil, Fed and rates, economic data and news of held companies and their sectors rank first, then the newest; at most 2 per story), and `markets`: Markets' gauges (indices, VIX, 10-year, USD/JPY, oil, gold, bitcoin) with last, 1D `change_pct` and `as_of_time` (oil and gold: the last settle-to-settle move, `settle` true, and any overnight / after-settle price apart in `extended` with its time). Write the brief from these facts; say when a section is empty rather than inventing detail."""
         return argus.daily_brief(portfolio, quotes_now(), news=include_news)
 
     @mcp.tool(annotations=READ)
@@ -378,7 +378,9 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
     @_tool
     def get_market_context() -> dict:
         """The market backdrop: S&P 500, Nasdaq 100, Russell 2000, VIX, 10-year yield, USD/JPY,
-        oil, gold, bitcoin (levels and 1D/1W/1M/3M/YTD/1Y returns); the 11 sector ETFs with returns and
+        oil, gold, bitcoin (levels and 1D/1W/1M/3M/YTD/1Y returns, `as_of_time` of the last figure; oil and gold
+        are settles, so 1D is the last session's settle-to-settle move, and an overnight or after-settle price
+        is in `extended` with its time and change from the settle); the 11 sector ETFs with returns and
         50/200-day trend; a fear & greed score (0-100) with its seven components
         (`partial` with `components_used`/`components_total` and no rating while any is missing); breadth over the 500
         largest US stocks (advancers/decliners, % above the 50- and 200-day averages, new 52-week highs

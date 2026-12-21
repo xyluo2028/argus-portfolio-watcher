@@ -118,6 +118,24 @@ class MacroProvider:
             return out
         return self._memo(f"closes:{','.join(symbols)}:{period}", 15 * 60, fetch)
 
+    def intraday(self, symbols: list[str], period: str = "10d", interval: str = "30m") -> dict[str, list[tuple[datetime, float]]]:
+        """Intraday closes (bar start, close) for Yahoo symbols, one batch download. The futures' daily
+        bars don't hold their settles (B-016): the settles are read from these at the settle time."""
+        def fetch():
+            from argus.providers.yahoo import _yf
+
+            df = _yf().download(symbols, period=period, interval=interval, auto_adjust=False, group_by="ticker",
+                                progress=False, threads=True)
+            out: dict[str, list[tuple[datetime, float]]] = {}
+            for s in symbols:
+                try:
+                    col = df[s]["Close"].dropna()
+                except KeyError:
+                    continue
+                out[s] = [(ts.to_pydatetime(), float(v)) for ts, v in col.items()]
+            return out
+        return self._memo(f"intraday:{','.join(symbols)}:{period}:{interval}", 5 * 60, fetch)
+
     def quote_rows(self, symbols: list[str], fields: str, ttl: float = 5 * 60) -> list[dict]:
         """Yahoo batch quote rows (100 symbols per request) for a fixed list, e.g. the breadth universe."""
         from argus.providers.yahoo import YahooProvider
