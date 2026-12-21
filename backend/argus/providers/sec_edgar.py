@@ -12,6 +12,7 @@ later, so holdings are 2-5 months old.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 import time
@@ -25,6 +26,8 @@ from pathlib import Path
 import httpx
 
 from argus.providers.base import ProviderError
+
+log = logging.getLogger("argus.sec")
 
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 FRAMES_MAX_AGE_S = 7 * 24 * 3600
@@ -79,7 +82,27 @@ EIGHT_K_ITEMS = {
     "8.01": "Other events", "9.01": "Financial statements and exhibits",
 }
 # SEC allows 10 requests a second; the screener's share-basis checks make hundreds in a row.
-MIN_REQUEST_INTERVAL_S = 0.12
+MIN_REQUEST_INTERVAL_S = 0.15
+# SEC still answers 429 at times (B-257: hundreds in a row on a cold screener build), and may keep doing
+# so for a while: back off and retry, honouring Retry-After, with every request in the process waiting.
+# Once the retries run out SEC is blocking us; for THROTTLED_S after that each request is tried once, so a
+# build of hundreds of requests fails in minutes rather than hours.
+RETRY_STATUSES = {429, 503}
+RETRY_BACKOFF_S = (2.0, 5.0, 15.0, 30.0)
+RETRY_AFTER_MAX_S = 60.0
+THROTTLED_S = 300.0
+# One pace for every SecEdgarProvider in the process, so the limit holds however many there are.
+_PACE = threading.Lock()
+_NEXT_REQUEST = [0.0]  # time.monotonic() before which no request may start
+_THROTTLED_UNTIL = [0.0]
+
+
+def retry_after_s(value: str | None) -> float | None:
+    """Seconds from a Retry-After header (delta-seconds; an HTTP date counts as unknown)."""
+    try:
+        return min(max(float(value), 0.0), RETRY_AFTER_MAX_S) if value else None
+    except ValueError:
+        return None
 
 
 @dataclass(frozen=True)
@@ -149,16 +172,39 @@ class SecEdgarProvider:
         self._ua = user_agent
         self._cache_dir = cache_dir
         self._client = client or httpx.Client(timeout=20.0)
-        self._pace = threading.Lock()
-        self._last_request = 0.0
+        self._sleep = time.sleep
         self._issuers: tuple[float, dict[str, str]] | None = None
 
     def _wait_turn(self) -> None:
-        with self._pace:
-            wait = self._last_request + MIN_REQUEST_INTERVAL_S - time.monotonic()
+        with _PACE:
+            wait = _NEXT_REQUEST[0] - time.monotonic()
             if wait > 0:
-                time.sleep(wait)
-            self._last_request = time.monotonic()
+                self._sleep(wait)
+            _NEXT_REQUEST[0] = time.monotonic() + MIN_REQUEST_INTERVAL_S
+
+    def _back_off(self, seconds: float) -> None:
+        with _PACE:  # every caller waits it out, not just this one
+            _NEXT_REQUEST[0] = max(_NEXT_REQUEST[0], time.monotonic() + seconds)
+
+    def _get(self, url: str, **kw) -> httpx.Response:
+        """GET with SEC's pace, retrying a 429/503 after Retry-After or the next RETRY_BACKOFF_S step."""
+        retries = 0 if time.monotonic() < _THROTTLED_UNTIL[0] else len(RETRY_BACKOFF_S)
+        for attempt in range(retries + 1):
+            self._wait_turn()
+            try:
+                r = self._client.get(url, headers={"User-Agent": self._ua, "Accept-Encoding": "gzip"}, **kw)
+            except httpx.HTTPError as e:
+                raise ProviderError(f"sec {url}: {e}") from e
+            if r.status_code not in RETRY_STATUSES:
+                _THROTTLED_UNTIL[0] = 0.0
+                return r
+            if attempt == retries:
+                _THROTTLED_UNTIL[0] = time.monotonic() + THROTTLED_S
+                return r
+            wait = retry_after_s(r.headers.get("Retry-After")) or RETRY_BACKOFF_S[attempt]
+            log.info("sec %s: HTTP %s, retrying in %.0f s", url, r.status_code, wait)
+            self._back_off(wait)
+        return r
 
     def _fetch_json(self, url: str, cache_name: str | None, max_age: int) -> dict:
         cache = self._cache_dir / "sec" / cache_name if self._cache_dir and cache_name else None
@@ -166,11 +212,7 @@ class SecEdgarProvider:
             return json.loads(cache.read_text())
         if not self._ua:
             raise ProviderError("SEC EDGAR needs SEC_USER_AGENT in .env, e.g. 'argus you@example.com'.")
-        self._wait_turn()
-        try:
-            r = self._client.get(url, headers={"User-Agent": self._ua, "Accept-Encoding": "gzip"})
-        except httpx.HTTPError as e:
-            raise ProviderError(f"sec {url}: {e}") from e
+        r = self._get(url)
         if r.status_code == 404:
             raise ProviderError("sec: no XBRL financials for this company (ETFs and funds have none).")
         if r.status_code != 200:
@@ -184,12 +226,7 @@ class SecEdgarProvider:
     def _fetch_text(self, url: str, params: dict | None = None) -> str:
         if not self._ua:
             raise ProviderError("SEC EDGAR needs SEC_USER_AGENT in .env, e.g. 'argus you@example.com'.")
-        self._wait_turn()
-        try:
-            r = self._client.get(url, params=params, timeout=60.0,
-                                 headers={"User-Agent": self._ua, "Accept-Encoding": "gzip"})
-        except httpx.HTTPError as e:
-            raise ProviderError(f"sec {url}: {e}") from e
+        r = self._get(url, params=params, timeout=60.0)
         if r.status_code != 200:
             raise ProviderError(f"sec {url}: HTTP {r.status_code}")
         return r.text

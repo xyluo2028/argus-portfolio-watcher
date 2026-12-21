@@ -725,3 +725,119 @@ def test_share_basis_ignored_when_it_pulls_the_frames_share_counts_apart(tmp_pat
     svc.build(today=date(2026, 11, 17))
     row = svc.load()["rows"][0]
     assert row["eps_diluted"] == -0.5 and row["eps_diluted_ttm"] == pytest.approx(-0.5)
+
+
+# B-257: a SEC 429 on a cold build aborted the whole screener build, and the status then hid it.
+
+def _throttle_sec(monkeypatch, responses):
+    """A SecEdgarProvider whose requests get `responses` in turn (status, headers); sleeps are recorded."""
+    import httpx
+    from argus.providers import sec_edgar as se
+
+    monkeypatch.setattr(se, "_NEXT_REQUEST", [0.0])
+    monkeypatch.setattr(se, "_THROTTLED_UNTIL", [0.0])
+    calls, waits = [], []
+    clock = [1000.0]
+    monkeypatch.setattr(se.time, "monotonic", lambda: clock[0])
+
+    def handler(request):
+        calls.append(request.url.path)
+        status, headers = responses.pop(0) if responses else (200, {})
+        return httpx.Response(status, headers=headers, json={"data": [{"cik": 1, "val": 5.0, "end": "2025-12-31"}]})
+    p = se.SecEdgarProvider("argus test", client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+    def sleep(s):
+        waits.append(round(s, 2))
+        clock[0] += s
+    p._sleep = sleep
+    return p, calls, waits
+
+
+def test_sec_retries_a_429_after_retry_after_then_backs_off(monkeypatch):
+    p, calls, waits = _throttle_sec(monkeypatch, [(429, {"Retry-After": "7"}), (429, {}), (200, {})])
+    assert p.frame("Revenues", "USD", "CY2025") == {1: {"val": 5.0, "end": "2025-12-31", "start": None, "accn": None}}
+    assert len(calls) == 3 and waits == [7.0, 5.0]  # Retry-After, then the second attempt's backoff step
+
+
+def test_sec_gives_up_after_its_retries_and_stops_retrying_while_blocked(monkeypatch):
+    from argus.providers import sec_edgar as se
+    from argus.providers.base import ProviderError
+
+    p, calls, waits = _throttle_sec(monkeypatch, [(429, {})] * 10)
+    with pytest.raises(ProviderError, match="HTTP 429"):
+        p.frame("Revenues", "USD", "CY2025")
+    assert len(calls) == len(se.RETRY_BACKOFF_S) + 1 and waits == list(se.RETRY_BACKOFF_S)
+    with pytest.raises(ProviderError, match="HTTP 429"):  # still blocked: one try, no long waits
+        p.frame("Revenues", "USD", "CY2024")
+    assert len(calls) == len(se.RETRY_BACKOFF_S) + 2
+    assert all(w <= se.MIN_REQUEST_INTERVAL_S for w in waits[len(se.RETRY_BACKOFF_S):])
+
+
+def test_sec_requests_keep_under_ten_a_second(monkeypatch):
+    p, calls, waits = _throttle_sec(monkeypatch, [])
+    for period in ("CY2023", "CY2024", "CY2025"):
+        p.frame("Revenues", "USD", period)
+    assert len(calls) == 3 and waits == [0.15, 0.15]  # one process-wide pace, below SEC's 10 a second
+
+
+def test_a_failing_frame_is_skipped_and_the_build_completes(tmp_path):
+    from argus.providers.base import ProviderError
+
+    class Sec(_FakeSec):
+        def frame(self, concept, unit, period):
+            if concept == "RevenueFromContractWithCustomerIncludingAssessedTax":
+                raise ProviderError(f"sec frames/us-gaap/{concept}/USD/{period}.json: HTTP 429")
+            return super().frame(concept, unit, period)
+
+    svc = sc.ScreenerService(tmp_path, Sec(), _FakeYahoo())
+    st = svc.build(today=date(2026, 11, 17))
+    assert st["built"] and st["companies"] == 1
+    assert "RevenueFromContractWithCustomerIncludingAssessedTax CY2025" in st["skipped_frames"]
+    assert svc.load()["rows"][0]["revenue"] == 1000.0  # from the frames that answered
+
+
+def test_a_build_sec_mostly_fails_is_not_saved(tmp_path):
+    from argus.providers.base import ProviderError
+
+    class Sec(_FakeSec):
+        def frame(self, concept, unit, period):
+            raise ProviderError("sec: HTTP 429")
+
+    svc = sc.ScreenerService(tmp_path, Sec(), _FakeYahoo())
+    with pytest.raises(ProviderError, match="SEC failed on"):
+        svc.build(today=date(2026, 11, 17))
+    assert svc.load() is None
+
+
+def test_a_failed_build_is_reported_not_hidden_as_not_built(make_argus, monkeypatch):
+    import time
+
+    from argus.providers.base import ProviderError
+
+    a = make_argus()
+    monkeypatch.setattr(a.macro, "quote_rows", lambda *_a, **_k: [])
+    for name in ("closes", "treasury_curve", "fomc_meetings", "economic_calendar"):
+        monkeypatch.setattr(a.macro, name, lambda *_a, **_k: None)
+
+    def build(progress=lambda _: None):
+        raise ProviderError("sec frames/us-gaap/Revenues/USD/CY2025.json: HTTP 429")
+    monkeypatch.setattr(a.screener, "build", build)
+    a.rebuild_screener()
+    _wait(lambda: not a.job_running("screener"))
+    st = a.screener_status()
+    assert (st["built"], st["building"]) == (False, False)
+    assert st["last_error"] == "sec frames/us-gaap/Revenues/USD/CY2025.json: HTTP 429" and st["last_error_at"]
+    assert st["waiting"].startswith("screener universe build failed under a minute ago: sec frames") and "not built yet" not in st["waiting"]
+    assert st["waiting"].endswith("(retried after 5 minutes)")
+    assert a.market_context()["errors"]["breadth"] == st["waiting"]
+    # A screen (the page polls) doesn't start another build straight away; a rebuild does
+    assert not a.screen_stocks()["status"]["building"] and not a.job_running("screener")
+
+    def ok(progress=lambda _: None):  # the next build succeeding clears it
+        now = time.time()
+        a.screener._mem = {"rows": _rows(), "fundamentals_at": "x", "prices_at": "x", "fiscal_year": 2025,
+                           "fundamentals_ts": now, "prices_ts": now}
+    monkeypatch.setattr(a.screener, "build", ok)
+    a.rebuild_screener()
+    _wait(lambda: not a.job_running("screener"))
+    assert a.screener_status()["built"] and a.screener_status()["last_error"] is None

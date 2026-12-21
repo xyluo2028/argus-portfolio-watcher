@@ -58,6 +58,7 @@ from argus.symbols import is_plausible_symbol, normalize_symbol
 
 log = logging.getLogger("argus.app")
 FUND_RETRY_S = 15 * 60
+SCREENER_RETRY_S = 5 * 60  # after a failed screener build, before a screen starts another
 SCREEN_MAX_ROWS = 500  # rows per screener call; page through the rest with offset
 
 RETURN_MONTHS = {"1M": 1, "3M": 3, "6M": 6, "1Y": 12, "5Y": 60}
@@ -186,6 +187,8 @@ class Argus:
         self.screener = screener_mod.ScreenerService(self.settings.cache_dir, self.market.sec, self.market.profile_provider)
         self.screener_progress: str | None = None
         self.screener_started: float | None = None  # time.time() the running screener job started
+        # The last screener job's failure, until one succeeds (B-257): (time.time(), message)
+        self.screener_failed: tuple[float, str] | None = None
         self._jobs: set[str] = set()  # background refreshes in flight (single-flight by name)
         self._jobs_lock = threading.Lock()
         self._econ_rows: tuple[date, list[dict]] | None = None  # (New York day, rows) of the last calendar fetch
@@ -1798,19 +1801,27 @@ class Argus:
                 self.screener_started = time.time()
                 set_progress = lambda msg: setattr(self, "screener_progress", msg)  # noqa: E731
                 (self.screener.refresh_prices if prices_only else self.screener.build)(set_progress)
+                self.screener_failed = None
+            except Exception as e:
+                self.screener_failed = (time.time(), str(e) or type(e).__name__)
+                raise  # run_background logs it
             finally:
                 self.screener_progress = self.screener_started = None
         return self.run_background("screener", go)
 
     def screener_waiting_note(self) -> str:
         """Why a figure that needs the universe (breadth, the screener) has none: a build is running,
-        with its stage and how long it has run (a first build takes 10-15 minutes), or nothing has
-        built it yet. One wording for the API, the Markets banner and the Screener page (B-212)."""
-        started = self.screener_started
+        with its stage and how long it has run (a first build takes 10-15 minutes), the last build
+        failed and why (B-257), or nothing has built it yet. One wording for the API, the Markets banner
+        and the Screener page (B-212)."""
+        def ago(t: float | None) -> str:
+            mins = int((time.time() - t) // 60) if t else 0
+            return f"{mins} min ago" if mins else "under a minute ago"
         if self.job_running("screener"):
-            mins = int((time.time() - started) // 60) if started else 0
-            ago = f"started {mins} min ago" if mins else "started under a minute ago"
-            return f"screener universe building ({self.screener_progress or 'starting'}), {ago}"
+            return f"screener universe building ({self.screener_progress or 'starting'}), started {ago(self.screener_started)}"
+        if self.screener_failed:  # B-257: say why there's none rather than that nothing tried
+            at, err = self.screener_failed
+            return f"screener universe build failed {ago(at)}: {err} (retried after {SCREENER_RETRY_S // 60} minutes)"
         return "needs the screener's universe, not built yet (open the Screener page to build it)"
 
     def screener_status(self) -> dict:
@@ -1818,6 +1829,8 @@ class Argus:
         return st | {"building": self.job_running("screener"), "progress": self.screener_progress,
                      "started_at": datetime.fromtimestamp(self.screener_started, UTC).isoformat() if self.screener_started else None,
                      "waiting": None if st["built"] else self.screener_waiting_note(),
+                     "last_error": self.screener_failed[1] if self.screener_failed else None,
+                     "last_error_at": datetime.fromtimestamp(self.screener_failed[0], UTC).isoformat() if self.screener_failed else None,
                      "fields": {k: {"label": l, "unit": u, "period": screener_mod.PERIODS.get(k)}
                                 for k, (l, u) in screener_mod.FIELDS.items()}}
 
@@ -1829,14 +1842,18 @@ class Argus:
         At most SCREEN_MAX_ROWS rows per call: `truncated`, `offset` and `limit` say which page came back.
         The first call starts building the universe in the background (`building`)."""
         status = self.screener.status()
+        # After a failed build, screens (the page polls every few seconds) wait a while before trying again
+        # rather than hitting SEC with a build each time (B-257); a rebuild still starts one at once.
+        retry = not self.screener_failed or time.time() - self.screener_failed[0] > SCREENER_RETRY_S
         if not status["built"]:
-            self._screener_job()
+            if retry:
+                self._screener_job()
             return {"status": self.screener_status(), "matches": 0, "offset": offset, "limit": min(limit, SCREEN_MAX_ROWS),
                     "truncated": False,
                     "rows": []}
-        if status["stale"]:
+        if status["stale"] and retry:
             self._screener_job()
-        elif status["prices_stale"]:
+        elif status["prices_stale"] and retry:
             self._screener_job(prices_only=True)
         try:
             result = screener_mod.screen(self.screener.load()["rows"], filters or {}, sort, descending,

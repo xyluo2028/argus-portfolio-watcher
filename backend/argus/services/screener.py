@@ -54,6 +54,7 @@ OTC_CODES = {"PNK", "OQX", "OQB", "OTC", "OBB", "OEM", "OGM"}  # Yahoo exchange 
 # The flows summed into TTM figures. Diluted EPS's sum only vetoes a P/E TTM on a TTM loss per share (B-192).
 QUARTERLY = ("revenue", "operating_income", "net_income", "eps_diluted")
 FUNDAMENTALS_MAX_AGE_S = 7 * 24 * 3600
+MAX_SKIPPED_FRAMES = 0.2  # share of a build's frames SEC may fail on before the build counts as failed
 PRICES_MAX_AGE_S = 4 * 3600
 
 # Fields a screen can filter or sort on, with a label and unit for the UI.
@@ -589,7 +590,8 @@ class ScreenerService:
         return {"built": True, "fundamentals_at": u["fundamentals_at"], "prices_at": u.get("prices_at"),
                 "fiscal_year": u["fiscal_year"], "companies": len(u["rows"]),
                 "stale": time.time() - u["fundamentals_ts"] > FUNDAMENTALS_MAX_AGE_S,
-                "prices_stale": time.time() - u.get("prices_ts", 0) > PRICES_MAX_AGE_S}
+                "prices_stale": time.time() - u.get("prices_ts", 0) > PRICES_MAX_AGE_S,
+                "skipped_frames": u.get("skipped_frames", [])}
 
     def build(self, progress: Callable[[str], None] = lambda _: None, today: date | None = None) -> dict:
         """Fetch frames (about 230 SEC requests, each cached a week) and prices; save the universe."""
@@ -597,6 +599,19 @@ class ScreenerService:
         year = today.year - 1  # the latest calendar year most companies have reported in full
         progress("SEC ticker map")
         tickers = self.sec.company_tickers()
+
+        fetched, skipped = [0], []
+
+        def frame(concept: str, unit: str, period: str) -> dict[int, dict]:
+            """A frame, or none when SEC fails on it (B-257: a 429 on one concept aborted the whole build);
+            the figures it would add are missing for that period, as for companies that didn't tag it."""
+            fetched[0] += 1
+            try:
+                return self.sec.frame(concept, unit, period)
+            except ProviderError as e:
+                log.warning("screener frame %s %s skipped: %s", concept, period, e)
+                skipped.append(f"{concept} {period}")
+                return {}
 
         fy_end: dict[int, str] = {}
         q_ends: dict[str, dict[int, str]] = {}  # each quarter's revenue fact end dates
@@ -609,7 +624,7 @@ class ScreenerService:
             (e.g. contract revenue at a REIT) besides the total, and the total is never smaller."""
             out: dict[int, float] = {}
             for c in concepts:
-                for cik, f in self.sec.frame(c, "USD", period).items():
+                for cik, f in frame(c, "USD", period).items():
                     if f["val"] is not None and (cik not in out or f["val"] > out[cik]):
                         out[cik] = f["val"]
                         if ends is not None and f.get("end"):
@@ -620,7 +635,7 @@ class ScreenerService:
 
         def revenue(period: str, ends: dict[int, str] | None = None, span: dict[int, tuple[str, str]] | None = None) -> dict[int, float]:
             out = best(REVENUE, period, ends, span)
-            nii, fees = (self.sec.frame(c, "USD", period) for c in BANK_REVENUE)
+            nii, fees = (frame(c, "USD", period) for c in BANK_REVENUE)
             for cik in nii.keys() & fees.keys():
                 bank = (nii[cik]["val"] or 0) + (fees[cik]["val"] or 0)
                 if bank > out.get(cik, 0):
@@ -650,9 +665,9 @@ class ScreenerService:
 
         def income_inputs(period: str) -> tuple:
             if period not in income_frames:
-                income_frames[period] = (*(self.sec.frame(c, "USD", period) for c in (NET_INCOME, PROFIT_LOSS, NCI)),
-                                         self.sec.frame(EPS_DILUTED, "USD-per-shares", period),
-                                         self.sec.frame(DILUTED_SHARES, "shares", period))
+                income_frames[period] = (*(frame(c, "USD", period) for c in (NET_INCOME, PROFIT_LOSS, NCI)),
+                                         frame(EPS_DILUTED, "USD-per-shares", period),
+                                         frame(DILUTED_SHARES, "shares", period))
             return income_frames[period]
 
         # Each company's usual basis across the years and quarters used, for the periods whose EPS can't
@@ -724,13 +739,16 @@ class ScreenerService:
         for k, concept in INSTANT.items():
             merged: dict[int, float] = {}
             for period in quarters:  # newest first: keep each company's latest
-                for cik, f in self.sec.frame(concept, "USD", period).items():
+                for cik, f in frame(concept, "USD", period).items():
                     merged.setdefault(cik, f["val"])
             instant[k] = merged
 
+        # A few gaps leave a usable universe; SEC failing on most of them (blocking us) leaves none worth keeping.
+        if len(skipped) > fetched[0] * MAX_SKIPPED_FRAMES:
+            raise ProviderError(f"SEC failed on {len(skipped)} of {fetched[0]} frames, the last {skipped[-1]}")
         rows = build_rows(tickers, annual, prior, instant, latest, year, fy_end)
         universe = {"fiscal_year": year, "fundamentals_at": datetime.now(UTC).isoformat(),
-                    "fundamentals_ts": time.time(), "rows": rows}
+                    "fundamentals_ts": time.time(), "rows": rows, "skipped_frames": skipped}
         self._save(universe)
         return self.refresh_prices(progress)
 

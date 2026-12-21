@@ -623,6 +623,8 @@ export interface ScreenerStatus {
   built: boolean; building: boolean; progress: string | null; fiscal_year?: number; companies?: number;
   // waiting: while there's no universe, the build's stage and age, or how to start one (B-212)
   started_at?: string | null; waiting?: string | null;
+  // the last build's failure and when, until one succeeds (B-257); skipped_frames: SEC frames a build went without
+  last_error?: string | null; last_error_at?: string | null; skipped_frames?: string[];
   fundamentals_at?: string; prices_at?: string; fields: Record<string, { label: string; unit: "$" | "%" | "x"; period: "fy" | "quarter" | "ttm" | "mrq" | null }>;
 }
 export type ScreenRow = Record<string, number | string | boolean | null> & { symbol: string; name: string | null; exchange: string | null };

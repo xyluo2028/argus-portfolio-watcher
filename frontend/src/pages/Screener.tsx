@@ -57,6 +57,8 @@ function show(field: string, v: unknown, unit: string | undefined) {
   return v.toFixed(field === "debt_to_equity" || field === "current_ratio" ? 2 : 1);
 }
 
+const capitalize = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
 export function Screener() {
   const [status, setStatus] = useState<ScreenerStatus | null>(null);
   const [filters, setFilters] = useState<Filter[]>(PRESETS[0].filters);
@@ -179,9 +181,15 @@ export function Screener() {
       </section>
 
       <section className="card">
-        {!res || (!res.status.built && res.status.building) ? (
+        {res && !res.status.built && !res.status.building && res.status.last_error ? (
+          // A failed build says so and why, not that nothing has been built (B-257)
+          <div className="error" role="alert">
+            {capitalize((res.status.waiting ?? `screener universe build failed: ${res.status.last_error}`).replace(/\.? \(retried after (\d+) minutes\)$/, ". Argus tries again after $1 minutes").replace(/\.?$/, "."))}
+          </div>
+        ) : !res || (!res.status.built && res.status.building) ? (
           <p className="muted">
-            {res?.status.building ? `${res.status.waiting ?? "screener universe building"} from SEC filings. A first build takes 10–15 minutes; then it's refreshed weekly.`.replace(/^s/, "S") : "Screening…"}
+            {res?.status.building ? `${capitalize(res.status.waiting ?? "screener universe building")} from SEC filings. A first build takes 10–15 minutes; then it's refreshed weekly.` : "Screening…"}
+            {res?.status.last_error && <><br /><span className="small">The last attempt failed: {res.status.last_error}</span></>}
           </p>
         ) : (
           <>
@@ -197,6 +205,11 @@ export function Screener() {
                 </select>
               </label>
             </div>
+            {res.status.last_error && !res.status.building && (
+              <p className="warn-box small" role="status" style={{ margin: "0 0 8px" }}>
+                The last rebuild failed ({res.status.last_error}); these figures are from the build of {res.status.fundamentals_at?.slice(0, 10)}.
+              </p>
+            )}
             {(res.excluded_no_ttm ?? 0) > 0 && (
               <p className="small muted" style={{ margin: "0 0 8px" }}
                  title="Their latest quarter in SEC's data is over 135 days old (a newer 10-Q isn't in SEC's XBRL frames yet) or they have no trailing-twelve-month figures, so quarter and TTM filters can't test them">
