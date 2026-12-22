@@ -2,15 +2,15 @@
 
 Play money, started with $10,000.00. Orders fill at the middle of the last US session's range, (high + low) / 2; positions are valued at its close. No trades on days without a new session. Rewritten by `scripts/sim.py report` at the end of every round; the history is in `equity.csv`.
 
-**As of the 2026-12-18 close**
+**As of the 2026-12-21 close**
 
 | | |
 |---|---|
-| Account value | **$9,593.16** (-4.07% since the start) |
-| SPY over the same sessions | -3.58% |
-| Change since the previous session | +$108.22 |
+| Account value | **$9,661.82** (-3.38% since the start) |
+| SPY over the same sessions | -3.03% |
+| Change since the previous session | +$68.66 |
 | Cash | $2,719.80 |
-| Invested (market value) | $6,857.83 |
+| Invested (market value) | $6,926.49 |
 | Realized P&L | −$518.19 |
 | Dividends accrued, not yet recorded | $15.53 |
 | Trades so far | 22 |
@@ -19,15 +19,15 @@ Play money, started with $10,000.00. Orders fill at the middle of the last US se
 
 | Symbol | Shares | Avg cost | Close | Value | Weight | Unrealized |
 |---|---:|---:|---:|---:|---:|---:|
-| SPY | 3.2025 | 737.58 | 727.39 | $2,329.47 | 24.3% | −$32.62 (-1.38%) |
-| META | 1.5764 | 634.35 | 712.46 | $1,123.12 | 11.7% | +$123.13 (+12.31%) |
-| LNG | 3.234 | 309.21 | 306.63 | $991.64 | 10.3% | −$8.34 (-0.83%) |
-| TMUS | 5.2579 | 171.17 | 164.96 | $867.34 | 9.0% | −$32.65 (-3.63%) |
-| INTU | 2.8563 | 280.07 | 277.76 | $793.37 | 8.3% | −$6.61 (-0.83%) |
-| NXPI | 2.7519 | 254.36 | 273.59 | $752.89 | 7.8% | +$52.91 (+7.56%) |
-| Cash | | | | $2,719.80 | 28.4% | |
+| SPY | 3.2025 | 737.58 | 731.48 | $2,342.56 | 24.2% | −$19.52 (-0.83%) |
+| META | 1.5764 | 634.35 | 722.49 | $1,138.93 | 11.8% | +$138.94 (+13.89%) |
+| LNG | 3.234 | 309.21 | 315.28 | $1,019.62 | 10.6% | +$19.63 (+1.96%) |
+| TMUS | 5.2579 | 171.17 | 168.55 | $886.22 | 9.2% | −$13.78 (-1.53%) |
+| INTU | 2.8563 | 280.07 | 276.47 | $789.68 | 8.2% | −$10.29 (-1.29%) |
+| NXPI | 2.7519 | 254.36 | 272.35 | $749.48 | 7.8% | +$49.50 (+7.07%) |
+| Cash | | | | $2,719.80 | 28.1% | |
 
-## Trades for the 2026-12-18 session
+## Trades for the 2026-12-21 session
 
 None.
 
@@ -35,6 +35,7 @@ None.
 
 | Session | Account value | Return | SPY | Cash |
 |---|---:|---:|---:|---:|
+| 2026-12-21 | $9,661.82 | -3.38% | -3.03% | $2,719.80 |
 | 2026-12-18 | $9,593.16 | -4.07% | -3.58% | $2,719.80 |
 | 2026-12-17 | $9,484.94 | -5.15% | -4.67% | $2,719.80 |
 | 2026-12-16 | $9,275.52 | -7.24% | -7.72% | $2,719.80 |

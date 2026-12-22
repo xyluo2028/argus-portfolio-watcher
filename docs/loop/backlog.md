@@ -109,6 +109,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r014: on Sunday night the gold card shows futures +1.5% while Friday was −0.9% and the header says "Market closed as of Fri"
 - r041: the WTI gauge read −0.19% (overnight only) on the evening of a +3.3% settle-to-settle oil day (78.34 → 80.91), with no "overnight" label; the news card below said "Oil prices settle up 4%" (rounds/041/trader.md #4)
 - acceptance: after the futures' settle (or on a day off), WTI, Brent (if shown) and gold 1D on Markets, market-context and the brief show the last session's settle-to-settle move, not only the overnight move; when an overnight/extended price is shown it is labelled as such with its time, separately from the session move; each figure carries its fetched-at/as-of time; tests cover the evening case (overnight tick after a settle) and a weekend
+- r043: confirmed: WTI +1.25% settle to settle (80.66 → 81.67), gold −1.14%, overnight labelled separately
 - status: done (r042, e74ebfe)
 
 ### B-017 Asset-class view: bonds, TIPS, gold, commodities and cash show as "Unclassified"; no asset-class targets or duration
@@ -214,7 +215,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-026 Risk, events and the brief take 11–15 s on first load after a trade
 - kind: perf · severity: medium
-- reported by: income r001, still present r002 (cold `/risk` 17.7 s), income r003, macro r003, income r005, macro r006, income r008, income r009, multibagger r009, macro r010, income r010, multibagger r010, multibagger r012, macro r013, income r013, multibagger r013, income r014, multibagger r014, macro r015, income r015, multibagger r015, macro r016, multibagger r016, income r016, trader r017, trader r018
+- reported by: income r001, still present r002 (cold `/risk` 17.7 s), income r003, macro r003, income r005, macro r006, income r008, income r009, multibagger r009, macro r010, income r010, multibagger r010, multibagger r012, macro r013, income r013, multibagger r013, income r014, multibagger r014, macro r015, income r015, multibagger r015, macro r016, multibagger r016, income r016, trader r017, trader r018, trader r043
 - r003: worse — cold `/risk` 33.4 s (income), 18.6 s (macro); brief 6.1 s
 - r004: cold `/risk` 24.1 s (macro), 21.5 s (income); cold portfolio fundamentals 26.8 s then all 17 "pending" (income r004 #7)
 - r005: cold `/risk` 15.5 s; portfolio fundamentals now 2.2 s (was 26.8 s) (income r005 #8)
@@ -230,6 +231,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r016: first risk load 53.5 s (income), ~15 s (macro); performance ~12 s, brief 7.7 s, watchlist 10.2 s cold
 - r017: on a 5-holding portfolio the first risk load took 3.4 s
 - r018: first brief load of the round 5.65 s, later 0.08 s; risk 0.90 s (trader r018 #6)
+- r043: first brief call after restart 8.3 s, cached 0.7 s (trader r043 #7)
 - status: open
 
 ### B-027 Screener universe isn't built until someone runs a screen (breadth unavailable meanwhile)
@@ -1200,7 +1202,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-168 Argus has no cash balance: value, weights, exposure and risk leave cash out
 - kind: feature · severity: high
-- reported by: trader r017, trader r018, trader r035, trader r038, trader r039, trader r040, trader r041
+- reported by: trader r017, trader r018, trader r035, trader r038, trader r039, trader r040, trader r041, trader r043
 - evidence: bot0-sim holds $2,100 cash (21%) of a $10,033 account; the Dashboard shows total value $7,933 and SPY at 44.2% when it is 35% of the account, so the 25%/50% house-rule caps can't be checked in Argus (rounds/017/trader.md #1). Related: B-024
 - note: a fix probably needs a per-portfolio starting-cash/deposit concept; setting it on bot0-sim would be a change to the trader's account outside `scripts/sim.py`, so a human should decide how the loop applies it
 - r018: still open; Dashboard total $8,733 against a $9,933 account (trader r018)
@@ -1211,6 +1213,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r039: Dashboard excess +0.03% vs SPY while the account with cash is ~0.86 pp ahead (−7.82% vs −8.68%) (rounds/039/trader.md #8)
 - r040: Dashboard excess −0.16% vs SPY while the account with cash is ~0.43 pp ahead (rounds/040/trader.md #3)
 - r041: Dashboard performance said −0.26% vs SPY (TWR −4.71% vs −4.45%) while the account is ~0.53 pp behind under the sim rule (−5.15% vs −4.62%); 29% cash isn't counted (rounds/041/trader.md #5)
+- r043: Dashboard excess +0.60% vs SPY while the account with 28% cash is ~0.3 pp behind (−3.38% vs ≈−3.04%); the brief gives SPY 33.8% vs 24.2% of the account (rounds/043/trader.md #6)
 - status: open
 
 ### B-169 SPY's quote day low (Finnhub 745.20) disagrees with Argus's own daily bar (Yahoo 747.88)
@@ -1842,18 +1845,6 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - acceptance: on a symbol's ex-dividend session, quotes report change/change_pct against the unadjusted previous close (the price move the bars show) and carry the dividend amount (e.g. `ex_dividend`), and the stock page header shows "ex-div $X" next to Day %; on other days nothing changes; Day P&L keeps reconciling with the dividend accrued separately; tests cover an ex-date quote and a normal day
 - status: done (r038, 660a37e)
 
-### B-249 Market news is half off-topic; the session's market wrap is missing
-- kind: ux · severity: medium
-- reported by: trader r039, trader r040 (follows B-245), trader r041, trader r042
-- evidence: `/api/market-news` 10 items, only 4 about markets (S&P lowest close since April, oil 4-month low, oil and the Fed, UNH outlook); the rest were G20, Starbucks CEO, a founders' story, Iraq, a Seoul taxi, Pakistan; the brief's top 5 held one market item; "Dow Dives 786 Points… Stock Market Today" reached Argus only as a META headline (rounds/039/trader.md #1)
-- acceptance: market news keeps items that bear on markets (stocks, indexes, Fed/rates, inflation/jobs data, oil/commodities, earnings, sectors, government/fiscal) and drops general-interest ones, using a keyword/source filter on headline and summary; it may also take market-wrap headlines ("Stock Market Today", "Dow", "S&P 500", "Nasdaq") from holdings' company news; the brief's `market_news` uses the filtered list; when filtering leaves nothing, the list is empty rather than unfiltered; tests cover keep/drop on sample headlines and wrap pickup
-- r040 (partly fixed): ~3 of 10 items still off topic (holiday "guilt traps", Dr. Oz ethics, a Carlsberg India IPO); the brief's top 5 is picked by recency, so it showed Cramer items and Dr. Oz but none of the oil/Hormuz tanker-attack news on a day oil rose 3% with LNG held (rounds/040/trader.md #2)
-- acceptance (r040): the filter also drops lifestyle/personal-finance, celebrity/politics-ethics and non-US-listing items that name no market term; the brief's top 5 is ranked by relevance (market-moving terms such as oil, Fed, rates, index moves, and names of held symbols/sectors score higher) before recency; tests cover the three r040 off-topic headlines being dropped and an oil headline outranking a newer Cramer item
-- r041 (partly fixed): `/api/market-news` is on topic now, but the brief's top 5 was four copies of one oil/Iran tanker story plus the previous evening's futures wrap (12-17 00:34 UTC, no longer in `/api/market-news`); the day's +3.2% rally wrap ("stocks soared") and Micron's results were in the list but not in the brief (rounds/041/trader.md #1)
-- acceptance (r041): the brief's top 5 holds at most two items on one topic (items sharing key terms such as oil/tanker/Iran count as one topic); rally/sell-off wraps ("stocks soared", "rally", "sell-off", "stocks fall") get the index-move score; the brief only takes items that are in the current `/api/market-news` list and newer than the previous session's close; tests reproduce the r041 list (4 oil items + a wrap + Micron) and assert ≤2 oil items, the wrap and Micron included
-- r042: reopened. `/api/market-news` had 10 items, all weekend (12-19/12-20), none from the 12-18 session; the brief picked a Beirut rally and a Ukraine refinery strike over the tariff-refund ruling, CNBC's weekly wrap and the week-ahead preview; grouping itself was fine (rounds/042/trader.md #3)
-- status: open (reopened r042; earlier fixes r041 fcc4838)
-
 ### B-250 Alerts don't show where the price stands now (distance to each exit)
 - kind: feature · severity: medium
 - reported by: trader r039
@@ -1911,9 +1902,10 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-256 A fired alert gives no way to see whether its stated condition holds (NXPI ≥ 270 "if XLK above 50d")
 - kind: feature · severity: low
-- reported by: trader r041
+- reported by: trader r041, trader r043
 - evidence: alert 17 (NXPI ≥ 270, note "add to ~10% if XLK back above 50d") fired; nothing on the brief or Alerts page showed XLK still 3.8% below its 50-day, so the trader computed it from history and created alert 21 (XLK close above SMA 50) as a workaround (rounds/041/trader.md #7)
 - suggestion: let an alert reference another alert as a condition, or show a linked alert's `now` line next to the fired event
+- r043: alert 17 fired a third session running (NXPI 272.35) while alert 21 says XLK −1.26% below its 50-day; nothing links them (rounds/043/trader.md #5)
 - status: open
 
 ### B-257 A SEC HTTP 429 aborts the whole screener build; the status then says "not built yet" and hides the failure
@@ -1921,6 +1913,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - reported by: trader r042
 - evidence: cold build after restart: 940 `share basis for CIK …: sec … HTTP 429` warnings, then `ERROR background job screener failed` at `screener.py:693 build → revenue → best` with `ProviderError: sec … RevenueFromContractWithCustomerIncludingAssessedTax/USD/CY2025.json: HTTP 429`; `/api/screener` then said `built: false, building: false` "not built yet (open the Screener page to build it)" with no error; a manual rebuild failed the same way; breadth and the screener were unavailable all round, fear & greed 5/7 (rounds/042/trader.md #1)
 - acceptance: SEC requests back off and retry on 429 (honouring Retry-After when present) under a shared rate limit below 10 req/s; a 429 or other provider error on one frames concept during the screener build is logged and that concept skipped (like the share-basis step), so the build still completes; when a build does fail, `/api/screener` keeps `last_error` and its time and the Screener/Markets banners and market-context breadth error show it instead of "not built yet"; tests cover a 429 retry, a concept failing without aborting the build, and the failed-build status
+- r043: confirmed: cold build 02:12–02:25 UTC, 5,319 companies, `skipped_frames` empty, no 429s; breadth and 7/7 fear & greed back
 - status: done (r042, 3bfd678)
 
 ### B-258 B-255's fundamentals fallbacks don't reach the portfolio, watchlist or Compare views (silent nulls)
@@ -1928,13 +1921,15 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - reported by: trader r042
 - evidence: `/api/fundamentals/META` has `pe_forward` 21.14 (estimates), `eps_forward` 33.71, `sma50` 649.7 (history), but `/api/watchlists/candidates/fundamentals`, `/api/portfolios/bot0-sim/fundamentals` and `/api/compare?symbols=META,INTU,NVDA&fields=pe_forward,sma50,pe_ttm` return null for META, INTU, TMUS, LNG, NXPI with `errors: {}` (rounds/042/trader.md #2)
 - acceptance: the batch fundamentals paths (portfolio, watchlist, compare) apply the same fallbacks as the single-symbol path (sma50/sma200 from history, eps_forward/pe_forward from the estimate trend, with sources noted) and name the source in `errors` for any field still null; for a symbol the batch and single views agree on those fields; tests cover the batch path's fallback and errors entry
+- r043: confirmed: forward P/E, forward EPS and SMAs identical across single, portfolio, watchlist and Compare; SPY/XLV show the "no next-year EPS estimate" reason
 - status: done (r042, 415801c)
 
 ### B-259 An "awaiting" earnings date keeps the passed date for days while the company's report moved (PAYX)
-- kind: ux · severity: low
-- reported by: trader r042
+- kind: ux · severity: medium
+- reported by: trader r042, trader r043
 - evidence: `/api/earnings/PAYX` `next` = 2026-12-17 `awaiting` on 12-21 while Argus's own PAYX news says it reports Christmas week (rounds/042/trader.md #4)
 - suggestion: while awaiting, refetch the date from a second calendar; show "moved to …" (B-176) or "date unknown" instead of the passed date
+- r043: still awaiting 12-17 on 12-21 while Argus's own PAYX news says "ahead of Dec 22 report"; the brief's `watchlist_earnings` is empty, so the next-session report shows nowhere (rounds/043/trader.md #4)
 - status: open
 
 ### B-260 SPY's quote `as_of` is the request time, not the session close (ex-dividend day)
@@ -1949,6 +1944,27 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - evidence: `fear_greed.score` 46.4, `partial: true`, missing price strength and breadth (breadth down all round, B-257); the brief and card show the score without the part count (rounds/042/trader.md #6; related to B-036)
 - suggestion: show "46 (5/7)" in the brief and on the Markets card
 - status: open
+
+### B-262 Screener FCF is operating cash flow when capex isn't read (PNW FCF yield 15.1% vs negative FCF)
+- kind: bug · severity: high
+- reported by: trader r043
+- evidence: `POST /api/screener {"symbols":["PNW","WEC","NEE","DUK"]}`: PNW `fcf` 1,805,095,000 (= its FY2025 operating cash flow), `fcf_yield_pct` 15.07, `fcf_margin_pct` 33.8, while `/api/financials/PNW?period=annual` has capex 2,624,618,000 and `free_cash_flow` −819,523,000; WEC (yield 8.94) and NEE (7.24) inflated likewise; DUK correct (−1.69B). Related: B-069, B-177 (rounds/043/trader.md #1)
+- acceptance: the screener build never uses operating cash flow as FCF: it reads capex with the same tag set the statements path uses (so PNW, WEC, NEE get capex), and when capex is still missing `fcf`, `fcf_yield_pct` and `fcf_margin_pct` are null rather than OCF-based; a test with a PNW-like fixture (OCF present, capex under the alternative tag) gives negative FCF, and one with capex absent gives null; live, PNW/WEC/NEE FCF is negative or null and DUK unchanged
+- status: done (r043, 3b3d427)
+
+### B-263 Fundamentals' 50- and 200-day averages are one session stale and disagree with the alerts (SPY 200d 735.88 vs 736.18)
+- kind: bug · severity: medium
+- reported by: trader r043
+- evidence: after the 12-21 close `/api/fundamentals/SPY` `sma50` 741.998 / `sma200` 735.885 (source yahoo) = the SMAs of Argus's own history through 12-18; through 12-21 they are 741.057 / 736.18, which alert 19 reports; XLK 171.35 vs 170.74, NVDA, LNG, META likewise; portfolio, watchlist and Compare share the stale values (rounds/043/trader.md #2)
+- acceptance: `sma50`/`sma200` in single and batch fundamentals equal the averages of Argus's own daily closes through the last completed session (the values alerts use) whenever that history is available, with the provider's figure only as a fallback; `sources` names the method/session; a test where the provider figure lags one bar gets the history value; live, SPY's sma200 equals alert 19's level
+- status: done (r043, d15699d)
+
+### B-264 Forward EPS silently switched to Yahoo's forwardEps and no longer matches Research's +1y estimate (META 35.56 vs 33.71)
+- kind: bug · severity: medium
+- reported by: trader r043 (related: B-120)
+- evidence: r042 `/api/fundamentals/META` `eps_forward` 33.71 (source estimates, pe_forward 21.14); r043 35.558 (source yahoo, pe_forward 20.32) while `/api/research/META` `estimates.trend["+1y"].current` is 33.709; LNG 23.01 vs 24.95, TMUS 14.37 vs 13.98; INTU, NVDA match (rounds/043/trader.md #3)
+- acceptance: `eps_forward` (and `pe_forward` from it) in single and batch fundamentals and Compare is the +1y consensus from the estimate trend whenever that exists, so it equals Research → Estimates +1y; Yahoo's `forwardEps` is only a fallback with its source named; the result doesn't depend on whether the Yahoo session succeeded first; test covers both orders
+- status: done (r043, 4150885)
 
 ## Done
 ### B-134 When Yahoo's daily bar for the last completed session is missing, performance and earnings reactions use the previous close
@@ -2226,6 +2242,19 @@ Format, one item per heading, newest IDs at the bottom of their section:
   and TWR is consistent; a unit test covers a one-day-old portfolio
 - status: done (r001, 5ff1aad)
 
+
+### B-249 Market news is half off-topic; the session's market wrap is missing
+- kind: ux · severity: medium
+- reported by: trader r039, trader r040 (follows B-245), trader r041, trader r042, trader r043
+- evidence: `/api/market-news` 10 items, only 4 about markets (S&P lowest close since April, oil 4-month low, oil and the Fed, UNH outlook); the rest were G20, Starbucks CEO, a founders' story, Iraq, a Seoul taxi, Pakistan; the brief's top 5 held one market item; "Dow Dives 786 Points… Stock Market Today" reached Argus only as a META headline (rounds/039/trader.md #1)
+- acceptance: market news keeps items that bear on markets (stocks, indexes, Fed/rates, inflation/jobs data, oil/commodities, earnings, sectors, government/fiscal) and drops general-interest ones, using a keyword/source filter on headline and summary; it may also take market-wrap headlines ("Stock Market Today", "Dow", "S&P 500", "Nasdaq") from holdings' company news; the brief's `market_news` uses the filtered list; when filtering leaves nothing, the list is empty rather than unfiltered; tests cover keep/drop on sample headlines and wrap pickup
+- r040 (partly fixed): ~3 of 10 items still off topic (holiday "guilt traps", Dr. Oz ethics, a Carlsberg India IPO); the brief's top 5 is picked by recency, so it showed Cramer items and Dr. Oz but none of the oil/Hormuz tanker-attack news on a day oil rose 3% with LNG held (rounds/040/trader.md #2)
+- acceptance (r040): the filter also drops lifestyle/personal-finance, celebrity/politics-ethics and non-US-listing items that name no market term; the brief's top 5 is ranked by relevance (market-moving terms such as oil, Fed, rates, index moves, and names of held symbols/sectors score higher) before recency; tests cover the three r040 off-topic headlines being dropped and an oil headline outranking a newer Cramer item
+- r041 (partly fixed): `/api/market-news` is on topic now, but the brief's top 5 was four copies of one oil/Iran tanker story plus the previous evening's futures wrap (12-17 00:34 UTC, no longer in `/api/market-news`); the day's +3.2% rally wrap ("stocks soared") and Micron's results were in the list but not in the brief (rounds/041/trader.md #1)
+- acceptance (r041): the brief's top 5 holds at most two items on one topic (items sharing key terms such as oil/tanker/Iran count as one topic); rally/sell-off wraps ("stocks soared", "rally", "sell-off", "stocks fall") get the index-move score; the brief only takes items that are in the current `/api/market-news` list and newer than the previous session's close; tests reproduce the r041 list (4 oil items + a wrap + Micron) and assert ≤2 oil items, the wrap and Micron included
+- r042: reopened. `/api/market-news` had 10 items, all weekend (12-19/12-20), none from the 12-18 session; the brief picked a Beirut rally and a Ukraine refinery strike over the tariff-refund ruling, CNBC's weekly wrap and the week-ahead preview; grouping itself was fine (rounds/042/trader.md #3)
+- r043: confirmed on a weekday: all 10 `/api/market-news` items from the 12-21 session including the wraps; minor: the brief's fifth pick was a prediction-market bill over the "Stocks close higher" wrap (rounds/043/trader.md)
+- status: done (r041, fcc4838; confirmed r043)
 
 ## Won't do
 

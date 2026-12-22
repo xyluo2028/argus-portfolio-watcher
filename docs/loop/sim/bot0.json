@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-12-21T03:12:56.073250+00:00",
+ "created_at": "2026-12-22T02:46:04.552951+00:00",
  "tables": {
   "portfolio": [
    {
@@ -820,6 +820,15 @@
     "value": 273.59,
     "message": "NXPI: price 273.59 \u2265 270.00",
     "detail": null
+   },
+   {
+    "id": 15,
+    "alert_id": 17,
+    "session_date": "2026-12-21",
+    "ts": "2026-12-22T02:12:46.598887+00:00",
+    "value": 272.35,
+    "message": "NXPI: price 272.35 \u2265 270.00",
+    "detail": null
    }
   ],
   "note": [
@@ -1369,11 +1378,11 @@
     "symbol": "META",
     "kind": "note",
     "text": "Hold, 12-14 session, round 038. META 659.14 (-4.10%; traded 692.65 then reversed to the low 657.19) on a big-tech day: Argus headlines 'US Equity Indexes Drop as Hacking, Outages Hit Big Tech' and the UK CMA ordering WhatsApp kept open to rival AI agents pending an investigation. Still above the 50d 653.1 and 200d 627.5 and far above the 560 exit (alert 2). 63 analysts, target mean 843. Ex-dividend 12-14 counted (0.525, pay 12-22). Split (B-243) still unconfirmed in Argus.",
-    "review_on": "2026-12-21",
+    "review_on": "2026-12-28",
     "archived": false,
     "created_by": "cli",
     "created_at": "2026-12-15T02:17:22.315894+00:00",
-    "updated_at": "2026-12-15T02:17:22.315899+00:00"
+    "updated_at": "2026-12-22T02:29:42.729080+00:00"
    },
    {
     "id": 47,
@@ -1381,11 +1390,11 @@
     "symbol": "TMUS",
     "kind": "note",
     "text": "Hold, 12-14 session, round 038. TMUS 157.69 (-0.37%), -6.6% since 12-07, below the 50d 161.8 and 200d 181.6; exit at a close < 150 (alert 5) unchanged. News is Starlink-competition narrative plus a Serve Robotics 5G partnership; estimates still rising (+1y 14.01 vs 13.90 90d ago; 0y up 2 / down 1 in 30 days). Thesis (cheap FCF, dividend growth) intact; no add while below the 50d.",
-    "review_on": "2026-12-21",
+    "review_on": "2026-12-28",
     "archived": false,
     "created_by": "cli",
     "created_at": "2026-12-15T02:17:23.612331+00:00",
-    "updated_at": "2026-12-15T02:17:23.612337+00:00"
+    "updated_at": "2026-12-22T02:29:42.745079+00:00"
    },
    {
     "id": 48,
@@ -1405,11 +1414,11 @@
     "symbol": "NXPI",
     "kind": "note",
     "text": "Hold, 12-14 session, round 038. NXPI 240.55 (-4.54%) with XLK -1.85% (153.19, below its 50d 174.5 and 200d 172.7) and META/NVDA lower on a big-tech hacking/outage day; no NXPI-specific news in Argus. Now below its 50d 249.5 and 200d 250.1, so the 'sits on the averages' entry argument is gone; exit at a close < 232 (alert 16) stands, no add (alert 17 at 270).",
-    "review_on": "2026-12-21",
+    "review_on": "2026-12-28",
     "archived": false,
     "created_by": "cli",
     "created_at": "2026-12-15T02:18:48.991356+00:00",
-    "updated_at": "2026-12-15T02:18:48.991362+00:00"
+    "updated_at": "2026-12-22T02:29:42.763578+00:00"
    },
    {
     "id": 50,
@@ -1429,11 +1438,11 @@
     "symbol": "INTU",
     "kind": "note",
     "text": "Hold, 12-15 session, round 039. INTU 273.00 (-1.11%), 1M -20%, below 50d 311.2 / 200d 337.4, above the 262 exit (alert 9). News (Argus research 12-15): Intuit selling Mailchimp for 3.68B (paid 12B in 2021) - a write-down but sharpens focus on TurboTax/QuickBooks/Credit Karma; Chime free-filing tie-up. Estimates: FY+1 25.90 (7d unchanged, 90d 27.00) still above my 25 floor; current quarter 3.20 vs 4.00 90d ago. P/E TTM 15.6 (0th percentile of its 5y band), Piotroski 8/9. Thesis weakened (estimates) but not broken: exit on close < 262 or FY+1 < 25.",
-    "review_on": "2026-12-21",
+    "review_on": "2026-12-28",
     "archived": false,
     "created_by": "cli",
     "created_at": "2026-12-16T02:24:10.952845+00:00",
-    "updated_at": "2026-12-16T02:24:10.952850+00:00"
+    "updated_at": "2026-12-22T02:29:42.784943+00:00"
    },
    {
     "id": 52,
@@ -1502,10 +1511,22 @@
     "kind": "note",
     "text": "No trades, 12-18 session, round 042. S&P 500 +1.46% (7196.60 -> 7301.33), 3rd straight up day; VIX 17.39 (-14.7%); fear & greed 46.4 (partial 5/7, breadth missing: screener build failed on SEC 429s). SPY 727.39 (price +1.15%; ex-dividend 2.337 on 12-18, recorded as 7.48 accrued) is still 1.2% under its 200d 735.88 and under a falling 50d 742.0: re-add rule (alert 19) not met. XLK 168.27 vs 50d 171.35: NXPI add condition (alert 17 fired again at 273.59) not met. Holdings all up; TMUS +5.42% back above its 50d 161.0; every exit far away. INTU FY+1 est 25.90 still above my 25 floor. PAYX still 'awaiting' on 12-17 in Argus while its own news says it reports Christmas week - revisit after the print. Cash 28.7% stays; revisit on a SPY close above its 200d, an XLK close above its 50d, or after PCE/GDP 12-23.",
     "review_on": "2026-12-22",
-    "archived": false,
+    "archived": true,
     "created_by": "cli",
     "created_at": "2026-12-21T02:33:16.197131+00:00",
-    "updated_at": "2026-12-21T02:33:23.943642+00:00"
+    "updated_at": "2026-12-22T02:29:42.801397+00:00"
+   },
+   {
+    "id": 58,
+    "account_id": 1,
+    "symbol": "SPY",
+    "kind": "note",
+    "text": "No trades, 12-21 session, round 043. S&P 500 +0.66% (7301.33 -> 7349.16), 4th straight up day; NDX +0.26%, VIX 17.00; fear & greed 59.8 (7/7 after the screener rebuilt); breadth 47.8% of top 500 above 50d, 54.6% above 200d, 310 adv / 189 dec; 4 of 11 sector SPDRs above 50d. SPY 731.48 (mid 730.90) still 0.64% below its 200d 736.18 (alert 19 now block) and below the 50d 741.06: re-add trigger not met. XLK 168.59, 1.26% below its 50d 170.74 (alert 21): NXPI add (alert 17 fired at 272.35) still conditional, not met. Holdings: LNG +2.8% (oil settle +1.25%), TMUS +2.2% (carrier satellite JV with AST SpaceMobile), META +1.4%, INTU -0.5%, NXPI -0.5%; all far from exits. Screener ideas (CRM fwd P/E 9.7, FICO) are 25%/12% below their 50d in downtrends with a KeyBanc AI downgrade on CRM: pass. PAYX reports 12-22 per its own news (Argus still shows 12-17 awaiting): wait for the print. Core PCE/GDP 12-23. Cash stays ~28%.",
+    "review_on": "2026-12-23",
+    "archived": false,
+    "created_by": "api",
+    "created_at": "2026-12-22T02:29:42.708673+00:00",
+    "updated_at": "2026-12-22T02:29:42.708677+00:00"
    }
   ],
   "peer_list": [],
