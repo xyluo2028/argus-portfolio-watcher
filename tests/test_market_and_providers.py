@@ -1496,6 +1496,58 @@ def test_batch_fundamentals_share_the_fallbacks_and_their_errors(settings):
     assert "too few for the 200-day average" in batch["errors"]["SHORT"]["history"]
 
 
+def test_forward_eps_is_the_next_year_consensus_over_yahoos_forward_eps(settings):
+    """B-264: Yahoo's `forwardEps` (META 35.56) is another horizon than Research's +1y consensus (33.71),
+    and it won whenever Yahoo's summary answered. The +1y estimate now wins in every view, forward P/E
+    follows from it; Yahoo's figure is only the fallback, under its own source."""
+    from argus.app import Argus
+    from argus.providers.base import ProviderError
+    from argus.services.market import MarketService
+
+    class Flaky(_Analyst):
+        fail = False
+
+        def get_analyst(self, symbol):
+            if self.fail:
+                raise ProviderError("yahoo: 401 Unauthorized")
+            return super().get_analyst(symbol)
+
+    analyst = Flaky({"current": 33.709, "currency": "USD"})
+    yahoo = _Fund("yahoo", {"eps_forward": 35.558, "pe_forward": 20.32, "pe_ttm": 25.0})
+    a = Argus(settings, market_factory=lambda engine, s: MarketService(
+        engine, s, [FakeQuotes("q", {"META": (712.5, 700.0)})], _Bars([712.5] * 10),
+        [_Fund("finnhub", {"market_cap": 1.8e12}), yahoo], profile_provider=analyst))
+    a.watchlists.add(["META"])
+    fields = ["eps_forward", "pe_forward"]
+
+    def views():
+        single = a.fundamentals("META", fields)
+        batch = a.watchlist_fundamentals()
+        row = {r["symbol"]: r for r in a.compare(["META"], fields)["rows"]}["META"]
+        return single, batch["metrics"]["META"], batch["sources"]["META"], row
+
+    a.fundamentals("META", refresh=True)
+    single, bm, bsrc, row = views()
+    for m, src in ((single["metrics"], single["sources"]), (bm, bsrc)):
+        assert m["eps_forward"] == 33.709 and src["eps_forward"] == "estimates"
+        assert m["pe_forward"] == pytest.approx(712.5 / 33.709) and src["pe_forward"] == "estimates"
+    assert row["eps_forward"] == 33.709 and row["pe_forward"] == pytest.approx(712.5 / 33.709)
+    assert "estimates" not in single["errors"]
+
+    # The estimate fetch fails on a refresh: the stored estimate stands, not Yahoo's figure.
+    analyst.fail = True
+    out = a.fundamentals("META", fields, refresh=True)
+    assert out["metrics"]["eps_forward"] == 33.709 and out["sources"]["eps_forward"] == "estimates"
+    assert out["metrics"]["pe_forward"] == pytest.approx(712.5 / 33.709)
+
+    # No +1y estimate at all: Yahoo's forward EPS and P/E, named as Yahoo's, with the reason.
+    analyst.fail, analyst.year = False, None
+    out = a.fundamentals("NEW", fields, refresh=True)
+    assert out["metrics"] == {"eps_forward": 35.558, "pe_forward": 20.32}
+    assert out["sources"] == {"eps_forward": "yahoo", "pe_forward": "yahoo"}
+    assert out["errors"]["estimates"] == "Yahoo returned no next-year EPS estimate"
+
+
 def test_moving_averages_are_the_alerts_not_the_providers_lagging_ones(settings):
     """B-263: Yahoo's fiftyDayAverage/twoHundredDayAverage ran one session behind (SPY 200d 735.88 vs
     736.18 in the close-above-SMA200 alert). Every view now averages Argus's closes through the last

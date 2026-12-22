@@ -67,7 +67,7 @@ SEC_WINDOW_FIELDS = ("revenue_ttm", "eps_ttm", "revenue_growth_q_yoy_pct", "gros
                      "eps_growth_q_yoy_pct", "roe_pct", "roa_pct")
 SEC_NOT_MEANINGFUL = ("eps_growth_yoy_pct", "eps_growth_q_yoy_pct", "net_margin_pct", "roe_pct", "roa_pct")
 SEC_PERIOD_SLACK_DAYS = 7  # 52/53-week fiscal quarters end on slightly different dates
-FUNDAMENTALS_VERSION = 18  # bump to invalidate cached rows when merge rules change
+FUNDAMENTALS_VERSION = 19  # bump to invalidate cached rows when merge rules change
 
 log = logging.getLogger("argus.market")
 
@@ -725,13 +725,13 @@ class MarketService:
         return ((metrics, sources) if metrics else None), errors
 
     def _forward_eps_from_estimates(self, symbol: str, metrics: dict, sources: dict, errors: dict[str, str]) -> None:
-        """Forward EPS from the analysts' estimate trend (next fiscal year, as the research page shows)
-        where the providers left it empty (Yahoo's summary sometimes comes back blank, B-255). Stored
-        with the row, so every view (one symbol, portfolio, watchlist, Compare) shows the same figure
-        (B-258); forward P/E follows on read (with_pe_forward). Source "estimates"; when it has none
-        either, `errors["estimates"]` says why. Network only: runs on the fetch's worker thread."""
-        if metrics.get("eps_forward") is not None:
-            return
+        """Forward EPS as the analysts' next-fiscal-year consensus from the estimate trend, the figure
+        Research → Estimates shows as +1y. It wins over the providers' forward EPS: Yahoo's `forwardEps`
+        is on another horizon/basis (META 35.56 vs +1y 33.71, B-264), so which one showed used to depend
+        on whether Yahoo's summary answered. The providers' figure stays only as the fallback, under its
+        own source, when the trend has none; `errors["estimates"]` then says why. Stored with the row,
+        so every view (one symbol, portfolio, watchlist, Compare) shows the same figure (B-258); forward
+        P/E follows on read (with_pe_forward). Network only: runs on the fetch's worker thread."""
         get = getattr(self.profile_provider, "get_analyst", None)
         if get is None:
             return
@@ -763,8 +763,15 @@ class MarketService:
                     continue
                 if field.startswith("_"):
                     continue
-                if src in errors and (field not in metrics or src == "sec") and previous["metrics"].get(field) is not None:
+                # The estimate that failed this time beats the providers' fallback forward EPS (B-264).
+                wins = field not in metrics or src == "sec" or (src == "estimates" and sources.get(field) != src)
+                if src in errors and wins and previous["metrics"].get(field) is not None:
                     metrics[field], sources[field] = previous["metrics"][field], src
+        if sources.get("eps_forward") == "estimates" and sources.get("pe_forward") != "estimates":
+            # A provider's forward P/E is on its own forward EPS: worked out from the estimate on read.
+            metrics, sources = dict(metrics), dict(sources)
+            metrics.pop("pe_forward", None)
+            sources.pop("pe_forward", None)
         metrics, sources = with_fcf_margin(metrics, sources)
         as_of = datetime.now(UTC)
         # The sources that failed or answered with nothing, so a cached read still says why a field is empty.
