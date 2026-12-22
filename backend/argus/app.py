@@ -378,13 +378,13 @@ class Argus:
         sym = normalize_symbol(symbol)
         return sma_state(*self.session_closes([sym])[sym], period)
 
-    def session_closes(self, symbols: list[str]) -> dict[str, tuple[list[date], list[float]]]:
-        """Two years of daily closes per symbol up to the last completed session, from cached bars
+    def session_closes(self, symbols: list[str], days: int = 731) -> dict[str, tuple[list[date], list[float]]]:
+        """`days` (two years) of daily closes per symbol up to the last completed session, from cached bars
         (missing history downloads in one batch), with that session's close from the quote while
         Yahoo's bar is late (B-175; one batched quote call). For moving-average alerts and the alert
         list's `now` (B-250)."""
         session = date.fromisoformat(market_status()["last_session"])
-        by_sym = self.market.daily_closes_many(symbols, session - timedelta(days=731))
+        by_sym = self.market.daily_closes_many(symbols, session - timedelta(days=days))
         out = {s: ([d for d in sorted(c) if d <= session], []) for s, c in by_sym.items()}
         for s, (days, closes) in out.items():
             closes += [by_sym[s][d] for d in days]
@@ -1162,27 +1162,30 @@ class Argus:
     SMA_DAYS = {"sma50": 50, "sma200": 200}
 
     def _fill_moving_averages(self, rows: dict[str, tuple[dict, dict, dict]]) -> str | None:
-        """50- and 200-day averages of Argus's own daily closes where the provider left them empty
-        (Yahoo's summary sometimes comes back blank, B-255), for {symbol: (metrics, sources, errors)}
-        in place: one read of the cached closes for them all, shared by the one-symbol and the batch
-        views (B-258). Source "history"; too short a history is `errors["history"]`. Fields absent from
-        `metrics` (not asked for) are left alone. Returns the history's failure, if any."""
-        want = {s: [k for k in self.SMA_DAYS if k in m and m[k] is None] for s, (m, _, _) in rows.items()}
+        """50- and 200-day averages of Argus's own daily closes through the last completed session,
+        the same closes and session close-vs-SMA alerts use (session_closes, B-263): Yahoo's
+        fiftyDayAverage/twoHundredDayAverage lag a session, and its summary sometimes comes back blank
+        (B-255). For {symbol: (metrics, sources, errors)} in place, one read of the cached closes for
+        them all, shared by the one-symbol and the batch views (B-258). Source "history through
+        <session>"; the provider's figure stays only when the history is too short (or unavailable),
+        and a field still empty says why in `errors["history"]`. Fields absent from `metrics` (not
+        asked for) are left alone. Returns the history's failure, if any."""
+        want = {s: [k for k in self.SMA_DAYS if k in m] for s, (m, _, _) in rows.items()}
         want = {s: ks for s, ks in want.items() if ks}
         if not want:
             return None
-        start = datetime.now(NY).date() - timedelta(days=320)  # ~215 sessions
-        closes, err = self._history_part("moving averages", lambda: self.market.daily_closes_many(list(want), start), {})
+        closes, err = self._history_part("moving averages",
+                                         lambda: self.session_closes(list(want), days=320), {})  # ~215 sessions
         if err:
             return err
         for sym, keys in want.items():
             metrics, sources, errors = rows[sym]
-            series = [c for _, c in sorted(closes.get(sym, {}).items())]
+            days, series = closes.get(sym, ([], []))
             for k in keys:
                 n = self.SMA_DAYS[k]
                 if len(series) >= n:
-                    metrics[k], sources[k] = sum(series[-n:]) / n, "history"
-                else:
+                    metrics[k], sources[k] = sum(series[-n:]) / n, f"history through {days[-1].isoformat()}"
+                elif metrics[k] is None:
                     errors.setdefault("history", f"{len(series)} daily closes, too few for the {n}-day average")
         return None
 

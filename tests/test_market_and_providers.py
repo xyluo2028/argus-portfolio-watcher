@@ -1378,6 +1378,13 @@ class _Bars:
     def get_history(self, symbol, start, end, interval):
         return [b for b in self.bars if b.ts >= start]
 
+    def through_session(self):
+        """(last completed session, the closes through it): what the SMAs and the alerts average."""
+        from argus.market_calendar import market_status
+
+        session = date.fromisoformat(market_status()["last_session"])
+        return session, [b.c for b in self.bars if b.ts.date() <= session]
+
 
 def test_fundamentals_fill_sma_and_forward_pe_when_yahoo_comes_back_empty(settings):
     """B-255: Yahoo's summary answered NVDA with nothing, which left forward P/E/EPS and the 50/200-day
@@ -1396,14 +1403,16 @@ def test_fundamentals_fill_sma_and_forward_pe_when_yahoo_comes_back_empty(settin
     closes = [100.0 + i for i in range(400)]  # one a calendar day: plenty for 200 sessions
     analyst = _Analyst({"current": 16.62, "currency": "USD"})
     fh = _Fund("finnhub", {"pe_ttm": 15.0, "market_cap": 3e12})
+    bars = _Bars(closes)
+    session, done = bars.through_session()
     a = Argus(settings, market_factory=lambda engine, s: MarketService(
-        engine, s, [FakeQuotes("q", {"NVDA": (137.77, 123.28)})], _Bars(closes), [fh, EmptyYahoo()],
+        engine, s, [FakeQuotes("q", {"NVDA": (137.77, 123.28)})], bars, [fh, EmptyYahoo()],
         profile_provider=analyst))
     for refresh in (True, False):  # fetched, then the cached row: the failure is still reported
         out = a.fundamentals("NVDA", refresh=refresh)
         m, src = out["metrics"], out["sources"]
-        assert m["sma50"] == pytest.approx(sum(closes[-50:]) / 50) and src["sma50"] == "history"
-        assert m["sma200"] == pytest.approx(sum(closes[-200:]) / 200) and src["sma200"] == "history"
+        assert m["sma50"] == pytest.approx(sum(done[-50:]) / 50) and src["sma50"] == f"history through {session}"
+        assert m["sma200"] == pytest.approx(sum(done[-200:]) / 200) and src["sma200"] == f"history through {session}"
         assert m["eps_forward"] == 16.62 and src["eps_forward"] == "estimates"
         assert m["pe_forward"] == pytest.approx(137.77 / 16.62) and src["pe_forward"] == "estimates"
         assert out["errors"] == {"yahoo": "yahoo: returned no data for NVDA"}
@@ -1447,6 +1456,7 @@ def test_batch_fundamentals_share_the_fallbacks_and_their_errors(settings):
             return {"eps_trend": {"+1y": {"current": 33.7, "currency": "USD"}} if symbol == "META" else None}
 
     closes = [100.0 + i for i in range(400)]
+    session, done = _Bars(closes).through_session()
     a = Argus(settings, market_factory=lambda engine, s: MarketService(
         engine, s, [FakeQuotes("q", {"META": (499.0, 490.0), "THIN": (499.0, 490.0)})], _Bars(closes),
         [_Fund("finnhub", {"pe_ttm": 25.0, "market_cap": 1.8e12}), EmptyYahoo()], profile_provider=Counting(None)))
@@ -1463,8 +1473,8 @@ def test_batch_fundamentals_share_the_fallbacks_and_their_errors(settings):
     m, src = batch["metrics"]["META"], batch["sources"]["META"]
     assert m["eps_forward"] == 33.7 and src["eps_forward"] == "estimates"
     assert m["pe_forward"] == pytest.approx(499.0 / 33.7) and src["pe_forward"] == "estimates"
-    assert m["sma50"] == pytest.approx(sum(closes[-50:]) / 50) and src["sma50"] == "history"
-    assert m["sma200"] == pytest.approx(sum(closes[-200:]) / 200) and src["sma200"] == "history"
+    assert m["sma50"] == pytest.approx(sum(done[-50:]) / 50) and src["sma50"] == f"history through {session}"
+    assert m["sma200"] == pytest.approx(sum(done[-200:]) / 200) and src["sma200"] == f"history through {session}"
     assert {f: m[f] for f in fields} == pytest.approx({f: single["metrics"][f] for f in fields})
     # No estimate for THIN: its forward figures stay null and say why, per symbol.
     assert batch["metrics"]["THIN"].get("eps_forward") is None and batch["metrics"]["THIN"].get("pe_forward") is None
@@ -1484,6 +1494,41 @@ def test_batch_fundamentals_share_the_fallbacks_and_their_errors(settings):
     batch = a.symbol_fundamentals(["SHORT"], wait=True)
     assert batch["metrics"]["SHORT"]["sma50"] is not None and batch["metrics"]["SHORT"]["sma200"] is None
     assert "too few for the 200-day average" in batch["errors"]["SHORT"]["history"]
+
+
+def test_moving_averages_are_the_alerts_not_the_providers_lagging_ones(settings):
+    """B-263: Yahoo's fiftyDayAverage/twoHundredDayAverage ran one session behind (SPY 200d 735.88 vs
+    736.18 in the close-above-SMA200 alert). Every view now averages Argus's closes through the last
+    completed session, the alert's level; the provider's figure is only the fallback."""
+    from argus.app import Argus
+    from argus.services.market import MarketService
+
+    closes = [100.0 + i for i in range(400)]
+    bars = _Bars(closes)
+    session, done = bars.through_session()
+    lag = {"sma50": sum(done[-51:-1]) / 50, "sma200": sum(done[-201:-1]) / 200}  # one bar behind
+    a = Argus(settings, market_factory=lambda engine, s: MarketService(
+        engine, s, [FakeQuotes("q", {"SPY": (done[-1], done[-2]), "NEW": (done[-1], done[-2])})], bars,
+        [_Fund("yahoo", {"pe_ttm": 25.0} | lag)]))
+    a.watchlists.add(["SPY"])
+    a.market.refresh_fundamentals(["SPY"])
+    want = {"sma50": a.close_vs_sma("SPY", 50)["sma"], "sma200": a.close_vs_sma("SPY", 200)["sma"]}
+    assert want == pytest.approx({"sma50": sum(done[-50:]) / 50, "sma200": sum(done[-200:]) / 200})
+    assert want["sma200"] != pytest.approx(lag["sma200"])
+    single = a.fundamentals("SPY")
+    batch = a.watchlist_fundamentals()
+    rows = {r["symbol"]: r for r in a.compare(["SPY"], ["sma50", "sma200"])["rows"]}
+    for m, src in ((single["metrics"], single["sources"]), (batch["metrics"]["SPY"], batch["sources"]["SPY"]),
+                   (rows["SPY"], None)):
+        assert {k: m[k] for k in want} == pytest.approx(want)
+        if src is not None:
+            assert src["sma50"] == src["sma200"] == f"history through {session}"
+
+    # Too short a history for the 200-day average: the provider's figure stays, with its source.
+    a.market.history_provider = _Bars(closes[:120])
+    out = a.fundamentals("NEW", ["sma50", "sma200"])
+    assert out["metrics"]["sma200"] == pytest.approx(lag["sma200"]) and out["sources"]["sma200"] == "yahoo"
+    assert out["sources"]["sma50"].startswith("history") and "history" not in out["errors"]
 
 def test_yahoo_empty_summary_is_an_error(monkeypatch):
     from argus.providers.base import ProviderError
