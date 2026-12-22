@@ -125,6 +125,8 @@ class Concept:
 # tax, so it only counts when a company tags nothing else for the period, as Rambus and BioCryst do.
 REVENUE_TAGS = ("RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet")
 REVENUE_FALLBACK_TAGS = ("RevenueFromContractWithCustomerIncludingAssessedTax",)
+# The us-gaap capex tags, shared with the screener (B-262: PNW and other utilities tag only the second).
+CAPEX_TAGS = ("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets")
 
 CONCEPTS: tuple[Concept, ...] = (
     Concept("revenue", (*REVENUE_TAGS, "Revenue"), fallback=REVENUE_FALLBACK_TAGS,  # "Revenue": ifrs-full
@@ -142,9 +144,8 @@ CONCEPTS: tuple[Concept, ...] = (
                                     "CashFlowsFromUsedInOperatingActivities")),
     # NVDA tags capex as PaymentsToAcquireProductiveAssets since late 2020 ("purchases related to property
     # and equipment and intangible assets"); the tag with the newest data wins (_pick_series).
-    Concept("capex", ("PaymentsToAcquirePropertyPlantAndEquipment",
-                      "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
-                      "PaymentsToAcquireProductiveAssets")),
+    Concept("capex", (CAPEX_TAGS[0], "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+                      *CAPEX_TAGS[1:])),
 )
 
 # Balance-sheet lines at each period end, for ROE and ROA beside the TTM income (as the screener's

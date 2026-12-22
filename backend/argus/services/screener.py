@@ -26,6 +26,7 @@ from pathlib import Path
 
 from argus.providers.base import ProviderError
 from argus.providers.sec_edgar import (
+    CAPEX_TAGS,
     REVENUE_FALLBACK_TAGS,
     REVENUE_TAGS,
     SPLIT_MIN_RATIO,
@@ -46,7 +47,7 @@ NET_INCOME, PROFIT_LOSS, NCI = "NetIncomeLoss", "ProfitLoss", "NetIncomeLossAttr
 EPS_DILUTED, DILUTED_SHARES = "EarningsPerShareDiluted", "WeightedAverageNumberOfDilutedSharesOutstanding"
 ANNUAL = {"net_income": (NET_INCOME,), "operating_income": ("OperatingIncomeLoss",),
           "gross_profit": ("GrossProfit",), "cfo": ("NetCashProvidedByUsedInOperatingActivities",),
-          "capex": ("PaymentsToAcquirePropertyPlantAndEquipment",)}
+          "capex": CAPEX_TAGS}
 INSTANT = {"assets": "Assets", "liabilities": "Liabilities", "equity": "StockholdersEquity",
            "current_assets": "AssetsCurrent", "current_liabilities": "LiabilitiesCurrent",
            "cash": "CashAndCashEquivalentsAtCarryingValue", "long_term_debt": "LongTermDebtNoncurrent"}
@@ -425,7 +426,8 @@ def build_rows(tickers: list[dict], annual: dict[str, dict[int, float]], prior: 
         # The years' net income on EPS's footing for the row; TTM adds quarters to the year as filed
         ni = _common_income(a["net_income"], a.get("eps_diluted"), a.get("diluted_shares"))
         p["net_income"] = _common_income(p["net_income"], p.get("eps_diluted"), p.get("diluted_shares"))
-        fcf = a["cfo"] - (a.get("capex") or 0) if a.get("cfo") is not None else None
+        # No capex read is no FCF, not operating cash flow as FCF (B-262: PNW's 15% FCF yield on negative FCF)
+        fcf = a["cfo"] - a["capex"] if a.get("cfo") is not None and a.get("capex") is not None else None
         rev = a.get("revenue")
         # Profit more than twice revenue (mark-to-market gains, a mis-tagged revenue line): margins
         # and revenue multiples would mislead, so leave them out for this company.
@@ -709,7 +711,16 @@ class ScreenerService:
         prior["revenue"] = revenue(f"CY{year - 1}", span=spans.setdefault(year - 1, {}))
         nxt["revenue"] = revenue(f"CY{year + 1}", span=spans.setdefault(year + 1, {}))
         for k, concepts in ANNUAL.items():
-            annual[k] = net_income(f"CY{year}") if k == "net_income" else best(concepts, f"CY{year}")
+            if k == "net_income":
+                annual[k] = net_income(f"CY{year}")
+            elif k == "capex":  # in tag order, not the largest: ProductiveAssets may add intangibles to PP&E
+                annual[k] = {}
+                for c in concepts:
+                    for cik, f in frame(c, "USD", f"CY{year}").items():
+                        if f["val"] is not None:
+                            annual[k].setdefault(cik, f["val"])
+            else:
+                annual[k] = best(concepts, f"CY{year}")
         prior["net_income"] = net_income(f"CY{year - 1}")
         prior_operating = best(ANNUAL["operating_income"], f"CY{year - 1}")
         nxt["operating_income"] = best(ANNUAL["operating_income"], f"CY{year + 1}")

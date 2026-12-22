@@ -317,6 +317,40 @@ def test_build_uses_attributable_net_income(tmp_path):
     assert row["net_income"] == 200.0 and row["pe"] == pytest.approx(20)
 
 
+def test_build_reads_capex_under_either_tag_and_never_calls_ocf_fcf(tmp_path):
+    """B-262: PNW tags capex as PaymentsToAcquireProductiveAssets, which the screener didn't read, so its FCF
+    was its operating cash flow (15% FCF yield on negative FCF). Capex now comes from the statements' tags,
+    and without capex there is no FCF."""
+    def sec(capex: dict):
+        class Sec(_FakeSec):
+            def frame(self, concept, unit, period):
+                if period == "CY2025" and concept == "NetCashProvidedByUsedInOperatingActivities":
+                    return {1: {"val": 1805.0, "end": "2025-12-31"}}
+                if period == "CY2025" and concept in capex:
+                    return {1: {"val": capex[concept], "end": "2025-12-31"}}
+                return super().frame(concept, unit, period)
+        return Sec()
+
+    def row(capex):
+        svc = sc.ScreenerService(tmp_path, sec(capex), _FakeYahoo())
+        svc.build(today=date(2026, 11, 17))
+        return svc.load()["rows"][0]
+
+    pnw = row({"PaymentsToAcquireProductiveAssets": 2624.0})
+    assert pnw["fcf"] == pytest.approx(-819.0)
+    assert pnw["fcf_margin_pct"] == pytest.approx(-81.9) and pnw["fcf_yield_pct"] == pytest.approx(-819 / 4000 * 100)
+    both = row({"PaymentsToAcquirePropertyPlantAndEquipment": 2000.0, "PaymentsToAcquireProductiveAssets": 2624.0})
+    assert both["fcf"] == pytest.approx(-195.0)  # the PP&E tag first, as before
+    none = row({})
+    assert none["fcf"] is None and none["fcf_margin_pct"] is None and none["fcf_yield_pct"] is None
+
+
+def test_build_rows_leaves_fcf_blank_without_capex():
+    rows = sc.add_prices(sc.build_rows(TICKERS[:1], ANNUAL | {"capex": {}}, PRIOR, INSTANT),
+                         {"AAA": {"price": 50.0, "market_cap": 4000.0, "quote_type": "EQUITY"}})
+    assert rows[0]["fcf"] is None and rows[0]["fcf_margin_pct"] is None and rows[0]["fcf_yield_pct"] is None
+
+
 def test_build_keeps_consolidated_income_when_diluted_eps_does(tmp_path):
     from datetime import date
 
