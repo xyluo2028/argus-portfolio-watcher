@@ -215,7 +215,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-026 Risk, events and the brief take 11–15 s on first load after a trade
 - kind: perf · severity: medium
-- reported by: income r001, still present r002 (cold `/risk` 17.7 s), income r003, macro r003, income r005, macro r006, income r008, income r009, multibagger r009, macro r010, income r010, multibagger r010, multibagger r012, macro r013, income r013, multibagger r013, income r014, multibagger r014, macro r015, income r015, multibagger r015, macro r016, multibagger r016, income r016, trader r017, trader r018, trader r043
+- reported by: income r001, still present r002 (cold `/risk` 17.7 s), income r003, macro r003, income r005, macro r006, income r008, income r009, multibagger r009, macro r010, income r010, multibagger r010, multibagger r012, macro r013, income r013, multibagger r013, income r014, multibagger r014, macro r015, income r015, multibagger r015, macro r016, multibagger r016, income r016, trader r017, trader r018, trader r043, trader r044
 - r003: worse — cold `/risk` 33.4 s (income), 18.6 s (macro); brief 6.1 s
 - r004: cold `/risk` 24.1 s (macro), 21.5 s (income); cold portfolio fundamentals 26.8 s then all 17 "pending" (income r004 #7)
 - r005: cold `/risk` 15.5 s; portfolio fundamentals now 2.2 s (was 26.8 s) (income r005 #8)
@@ -232,6 +232,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r017: on a 5-holding portfolio the first risk load took 3.4 s
 - r018: first brief load of the round 5.65 s, later 0.08 s; risk 0.90 s (trader r018 #6)
 - r043: first brief call after restart 8.3 s, cached 0.7 s (trader r043 #7)
+- r044: brief 9.85 s at 02:12 UTC and 10.17 s at 02:25, so not only the first call; a Finnhub `/news` read timeout is in the log near the second (suspected cause) (rounds/044/trader.md #6)
 - status: open
 
 ### B-027 Screener universe isn't built until someone runs a screen (breadth unavailable meanwhile)
@@ -378,6 +379,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r005: next dates now agree between `/api/earnings` and `/api/events`; remaining: events and the dashboard show no report timing for HRMY, PODD, LOAR while `/api/earnings` says before the open (multibagger r005 #4)
 - r007: /t/IA Events says next report Dec 16, Reported financials says Dec 17 before open (multibagger r007 #7)
 - r010: ABBV next report Feb 3 on the stock page, Feb 2 in the portfolio (income r010 #4)
+- r044: since B-259 the stock page and the lists take `next` from the same calendar; whether that date is the right one isn't checked (TMUS moved from Yahoo's 01-28 to Finnhub's 02-09)
 - status: open
 
 ### B-047 Screener P/E still 1000x when the company has no revenue figure (BANR 12,784)
@@ -540,9 +542,10 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-069 PEP has no fiscal-Q4 rows (16-week quarter not derived); capex not read for HD, NEE, PEP, O
 - kind: bug · severity: medium
-- reported by: income r004, multibagger r005
+- reported by: income r004, multibagger r005, trader r044
 - evidence: PEP Q4 2025 should be revenue 29.34B, EPS 1.85; HD/NEE/PEP/O FCF still Yahoo (NEE −17.8B) (rounds/004/investor-income.md #3, #6)
 - r005: FCF silently falls back to Yahoo for LOAR, TOST, ESE and HRMY because SEC capex is null (multibagger r005 #1)
+- r044: after B-262, 129 of 736 companies ≥ $10B have no screener FCF (some are banks and insurers, where that's reasonable). Capex isn't read for LLY, VZ, COP, ADP, ABNB, VLO, APP, EOG, GLW, NEE; operating cash flow isn't read for DLTR, JCI, so an FCF filter silently drops them (rounds/044/trader.md #4)
 - status: open
 
 ### B-070 Payout ratio on free cash flow
@@ -1202,7 +1205,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-168 Argus has no cash balance: value, weights, exposure and risk leave cash out
 - kind: feature · severity: high
-- reported by: trader r017, trader r018, trader r035, trader r038, trader r039, trader r040, trader r041, trader r043
+- reported by: trader r017, trader r018, trader r035, trader r038, trader r039, trader r040, trader r041, trader r043, trader r044
 - evidence: bot0-sim holds $2,100 cash (21%) of a $10,033 account; the Dashboard shows total value $7,933 and SPY at 44.2% when it is 35% of the account, so the 25%/50% house-rule caps can't be checked in Argus (rounds/017/trader.md #1). Related: B-024
 - note: a fix probably needs a per-portfolio starting-cash/deposit concept; setting it on bot0-sim would be a change to the trader's account outside `scripts/sim.py`, so a human should decide how the loop applies it
 - r018: still open; Dashboard total $8,733 against a $9,933 account (trader r018)
@@ -1214,6 +1217,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r040: Dashboard excess −0.16% vs SPY while the account with cash is ~0.43 pp ahead (rounds/040/trader.md #3)
 - r041: Dashboard performance said −0.26% vs SPY (TWR −4.71% vs −4.45%) while the account is ~0.53 pp behind under the sim rule (−5.15% vs −4.62%); 29% cash isn't counted (rounds/041/trader.md #5)
 - r043: Dashboard excess +0.60% vs SPY while the account with 28% cash is ~0.3 pp behind (−3.38% vs ≈−3.04%); the brief gives SPY 33.8% vs 24.2% of the account (rounds/043/trader.md #6)
+- r044: Dashboard excess +0.69% vs SPY while the account with 28% cash is ~0.2 pp behind; the brief gives SPY 33.8% vs 24.2% of the account (rounds/044/trader.md #5)
 - status: open
 
 ### B-169 SPY's quote day low (Finnhub 745.20) disagrees with Argus's own daily bar (Yahoo 747.88)
@@ -1616,11 +1620,12 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-217 Calendar's "days missing" note looks like a source failure; the last session's releases drop out of the key view
 - kind: ux · severity: low
-- reported by: trader r028, trader r030, trader r036, trader r038
+- reported by: trader r028, trader r030, trader r036, trader r038, trader r044
 - evidence: "Nasdaq calendar: no rows for Fri 12-11, Mon 12-14" shown in the red error box; Monday 11-30's Chicago PMI (57.4 vs 54.2) only under "all releases" while the key view jumps 11-27 → 12-01 (rounds/028/trader.md #5)
 - r030: the key view has no rows for 12-02, the session that just closed; ADP (76K vs 80K) only under all releases (rounds/030/trader.md #3)
 - r036: "Nasdaq calendar: no rows for Thu 12-31" still in the red error box; key view ends 12-23, nothing listed 12-24 → 12-31 (rounds/036/trader.md #4)
 - r038: "no rows for Thu 12-31" again (17 days ahead); near-term calendar complete; the trader judges it the source's publishing horizon and asks to warn only within the next week (rounds/038/trader.md #8)
+- r044: "no rows for Tue 12-22, Wed 12-23, Thu 12-24, Thu 12-31" at 02:12 UTC was a real, short gap in the feed (recovered by 02:25); see B-266 for what the brief made of it
 - status: open
 
 ### B-218 Big watchlist moves come with no reason (analyst actions, 8-Ks, sector move)
@@ -1925,12 +1930,14 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - status: done (r042, 415801c)
 
 ### B-259 An "awaiting" earnings date keeps the passed date for days while the company's report moved (PAYX)
-- kind: ux · severity: medium
-- reported by: trader r042, trader r043
+- kind: bug · severity: high
+- reported by: trader r042, trader r043, trader r044
 - evidence: `/api/earnings/PAYX` `next` = 2026-12-17 `awaiting` on 12-21 while Argus's own PAYX news says it reports Christmas week (rounds/042/trader.md #4)
 - suggestion: while awaiting, refetch the date from a second calendar; show "moved to …" (B-176) or "date unknown" instead of the passed date
 - r043: still awaiting 12-17 on 12-21 while Argus's own PAYX news says "ahead of Dec 22 report"; the brief's `watchlist_earnings` is empty, so the next-session report shows nowhere (rounds/043/trader.md #4)
-- status: open
+- r044 (raised to high, now a bug: a made-up reaction): PAYX reported 12-22, but `/api/earnings/PAYX` `reports[0]` has `report_date` 2026-12-17, actuals null and `reaction` +2.50% (12-16 → 12-18); the stock page says "reported Dec 17". The real move was +1.9% on 12-22. `next` is 2027-03-23 there and 12-17 "awaiting" in the watchlist's earnings. `/api/financials/PAYX` already lists the 8-K item 2.02 and 10-Q filed 2026-12-22 (rounds/044/trader.md #3)
+- acceptance (r044): an unconfirmed provider date (no actuals) never gets a "reported" label or a price reaction by itself; when an 8-K with item 2.02 was filed near that date (after it, or before it), its filing date is the report date and the reaction is measured around it, in `/api/earnings`, the stock page, the watchlist earnings and events; every view gives the same `next` for the same symbol; dates with actuals or already confirmed don't change; tests cover a passed date with a later 8-K 2.02, a passed date with none (awaiting, no reaction) and a confirmed report; live, PAYX shows 12-22 and ≈ +1.9% in every view, and the five stock holdings' report dates and reactions are unchanged
+- status: done (r044, 568b676)
 
 ### B-260 SPY's quote `as_of` is the request time, not the session close (ex-dividend day)
 - kind: bug · severity: low
@@ -1965,6 +1972,26 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - evidence: r042 `/api/fundamentals/META` `eps_forward` 33.71 (source estimates, pe_forward 21.14); r043 35.558 (source yahoo, pe_forward 20.32) while `/api/research/META` `estimates.trend["+1y"].current` is 33.709; LNG 23.01 vs 24.95, TMUS 14.37 vs 13.98; INTU, NVDA match (rounds/043/trader.md #3)
 - acceptance: `eps_forward` (and `pe_forward` from it) in single and batch fundamentals and Compare is the +1y consensus from the estimate trend whenever that exists, so it equals Research → Estimates +1y; Yahoo's `forwardEps` is only a fallback with its source named; the result doesn't depend on whether the Yahoo session succeeded first; test covers both orders
 - status: done (r043, 4150885)
+
+### B-265 Revenue leaves out part of the total when a company tags both `Revenues` and contract revenue (LNG, PAYX)
+- kind: bug · severity: high
+- reported by: trader r044
+- evidence: LNG Q3 2026 6,097M on the stock page vs 6,173M SEC `Revenues` (growth +42.0% vs +39.0%), Q1 6,587M vs 5,868M, TTM 23,736M (stock page) vs 23,942M (screener) vs 23,223M (SEC); PAYX FY2026 6,301.1M vs 6,512.0M, quarter to 11-30 1,576.1M vs 1,626.0M. `REVENUE_TAGS` in `sec_edgar.py` puts the contract tag first; the screener takes the largest tag per period (rounds/044/trader.md #1)
+- acceptance: when a filer reports both total `Revenues` and a contract-revenue tag for the same period, statements and the screener both use the total, including when it is the smaller (LNG Q1); derived quarters and TTM never mix the two tags within one subtraction when one tag covers all the periods needed; filers that use only one tag, or switched tags over time, keep their full history; before shipping, compare old and new revenue for at least 15 varied large companies that tag both (banks, insurers, REITs, utilities included) and keep the old choice where `Revenues` is clearly a partial line; tests cover an LNG-like and a PAYX-like fixture, a tag switch and the screener; live, LNG TTM is 23,223M and Q3 growth +39.0% on both surfaces, PAYX FY2026 6,512.0M
+- status: done (r044, 43cba21)
+
+### B-266 "No major releases through Thu 12-24" when the calendar has no data for those days (eve of core PCE and GDP)
+- kind: bug · severity: high
+- reported by: trader r044 (related: B-242, B-217)
+- evidence: at 02:12 UTC on 12-23 `/api/brief/bot0-sim`, `/api/events` and the Dashboard said "No major releases through Thu 12-24" while `/api/market-context` said "Nasdaq calendar: no rows for Tue 12-22, Wed 12-23, Thu 12-24, Thu 12-31"; by 02:25 the feed had recovered with core PCE, GDP, durable goods and claims for 12-23. `macro_brief` only checks that the calendar's latest row is past the window (rounds/044/trader.md #2)
+- acceptance: the "No major releases through …" line appears only when every trading day in the window has data in the calendar as fetched (before curation, so a quiet day with only minor releases still counts as covered); otherwise the line names the days without data, e.g. "Calendar has no data for Wed 12-23, Thu 12-24", also when other days in the window do have upcoming releases; the brief, `/api/events` and the Dashboard agree; a calendar answer with missing near-term days isn't kept for the full cache time; tests cover rows only outside the window, one of two days missing, and a covered quiet window
+- status: done (r044, a29c98e)
+
+### B-267 Revenue gaps left after B-265: NI and NTRS TTM differ between stock page and screener; some restated years are blank
+- kind: bug · severity: medium
+- reported by: programmer r044
+- evidence: NI TTM 11,434M on the stock page vs 6,798M in the screener (its 10-K tags the full year as Q4); NTRS 5,371M vs 9,321M (quarters are contract revenue only); STZ and BF-B include excise tax in the screener but not in statements; annual revenue is now blank for DLTR FY2023, CCI FY2023, MDU FY2021–22, DVN FY2016, CNP FY2018 and MUR FY2017, where a figure showed before (the check that drops a year smaller than its own nine months; confirmed for CCI only)
+- status: open
 
 ## Done
 ### B-134 When Yahoo's daily bar for the last completed session is missing, performance and earnings reactions use the previous close
