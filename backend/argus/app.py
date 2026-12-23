@@ -130,7 +130,7 @@ def _event_happened(e: dict, now: datetime, last_session: str | None = None) -> 
         return True
     if e["kind"] != "earnings":
         return False
-    if e.get("epsActual") is not None or e.get("revenueActual") is not None:
+    if EventsService.happened(e):
         return True
     hm = (now.hour, now.minute)
     return (e.get("hour") == "bmo" and hm >= (9, 30)) or (e.get("hour") == "amc" and hm >= (16, 0))
@@ -139,12 +139,12 @@ def _event_happened(e: dict, now: datetime, last_session: str | None = None) -> 
 def _split_events(rows: list[dict], now: datetime, last_session: str) -> tuple[list[dict], list[dict]]:
     """(upcoming, recent) calendar rows. An earnings report whose time has passed with no actual yet is
     not a report that happened: it stays upcoming with `status` "awaiting" (the result is late, or the
-    provider's date was wrong) until an actual arrives (B-254)."""
+    provider's date was wrong) until an actual arrives (B-254) or an 8-K shows when it came out (B-259)."""
     upcoming, recent = [], []
     for r in rows:
         if not _event_happened(r, now, last_session):
             upcoming.append(r)
-        elif r["kind"] == "earnings" and r.get("epsActual") is None and r.get("revenueActual") is None:
+        elif r["kind"] == "earnings" and not EventsService.happened(r):
             upcoming.append(r | {"status": "awaiting", "note": events_mod.AWAITING_NOTE})
         else:
             recent.append(r)
@@ -176,7 +176,7 @@ class Argus:
         self.portfolios = PortfolioService(self.engine, on_new_symbols=self.describe_instruments)
         self.watchlists = WatchlistService(self.engine, resolve=lambda syms: self.market.get_quotes(syms)[1])
         self.market = (market_factory or self._default_market)(self.engine, self.settings)
-        self.events = EventsService(self.engine, self.market.directory, self.market.profile_provider)
+        self.events = EventsService(self.engine, self.market.directory, self.market.profile_provider, self.market.sec)
         self.alerts = AlertService(self.engine, sma_state=self.close_vs_sma, closes=self.session_closes)
         self.notes = NoteService(self.engine)
         self.snapshots = SnapshotService(self.engine)
@@ -1759,8 +1759,17 @@ class Argus:
         if close is not None:
             bars[last_session] = (q.open or close, close)
         built = earnings_mod.build(periods, yahoo, calendar, results, bars, today, quotes.get(sym), status["session"])
+        # The next report is the one every list shows, from the calendar; Yahoo's only when that has none.
         nx = built["next"]
-        if nx and (nx.get("status") == "awaiting" or _event_happened(
+        if cal := self._last_and_next(self.events.with_results([dict(r) for r in calendar])).get(sym, {}).get("next"):
+            d = date.fromisoformat(cal["date"])
+            near = nx if nx and abs((date.fromisoformat(nx["date"]) - d).days) <= 2 else {}
+            eps_est = cal.get("epsEstimate")
+            built["next"] = {"date": cal["date"], "timing": earnings_mod.timing(None, cal.get("hour")) or near.get("timing"),
+                             "eps_estimate": eps_est if eps_est is not None else near.get("eps_estimate"),
+                             "revenue_estimate": cal.get("revenueEstimate")} | {
+                                 k: cal[k] for k in ("status", "note") if k in cal}
+        elif nx and (nx.get("status") == "awaiting" or _event_happened(
                 {"kind": "earnings", "date": nx["date"], "hour": nx["timing"]}, datetime.now(NY), status["last_session"])):
             nx |= {"status": "awaiting", "note": events_mod.AWAITING_NOTE}  # its time passed, no result yet (B-254)
         return {"symbol": sym, "as_of": today.isoformat(), **built, "reports": built["reports"][:limit],
@@ -1771,26 +1780,35 @@ class Argus:
         p = self.portfolios.view(ref)
         return {"portfolio": p.name, **self.earnings_for(self.open_symbols(ref))}
 
-    def earnings_for(self, syms: list[str]) -> dict:
-        failed = self.events.refresh(syms)["failed"]
-        today = datetime.now(NY).date()
-        rows = self.events.between(syms, today - timedelta(days=120), today + timedelta(days=120), ["earnings"])
-        out: dict[str, dict] = {s: {"symbol": s, "last": None, "next": None} for s in syms}
-        late: dict[str, dict] = {}  # a report date since the last result that passed with none (B-254)
+    @staticmethod
+    def _last_and_next(rows: list[dict]) -> dict[str, dict]:
+        """Per symbol, its last report that's out and the next one, from calendar rows ordered by date. A
+        date since the last report that passed without a result is still `next`, flagged awaiting (B-254)."""
+        now = datetime.now(NY)
+        today = now.date()
+        out: dict[str, dict] = {}
+        late: dict[str, dict] = {}
         late_from = (today - timedelta(days=earnings_mod.LATE_DAYS)).isoformat()
-        for e in self.events.with_results(rows):  # ordered by date
-            o = out[e["symbol"]]
-            if e["date"] <= today.isoformat() and (e.get("epsActual") is not None or e.get("revenueActual") is not None):
+        for e in rows:
+            o = out.setdefault(e["symbol"], {"last": None, "next": None})
+            if e["date"] <= today.isoformat() and EventsService.happened(e):
                 o["last"] = e
                 late.pop(e["symbol"], None)
             elif late_from < e["date"] < today.isoformat():
                 late.setdefault(e["symbol"], e)
             elif e["date"] >= today.isoformat() and o["next"] is None:
                 o["next"] = e
-        now = datetime.now(NY)
         for sym, o in out.items():
-            if (e := late.get(sym) or o["next"]) and e.get("epsActual") is None and _event_happened(e, now):
+            if (e := late.get(sym) or o["next"]) and not EventsService.happened(e) and _event_happened(e, now):
                 o["next"] = e | {"status": "awaiting", "note": events_mod.AWAITING_NOTE}
+        return out
+
+    def earnings_for(self, syms: list[str]) -> dict:
+        failed = self.events.refresh(syms)["failed"]
+        today = datetime.now(NY).date()
+        rows = self.events.between(syms, today - timedelta(days=120), today + timedelta(days=120), ["earnings"])
+        found = self._last_and_next(self.events.with_results(rows))
+        out: dict[str, dict] = {s: {"symbol": s, **found.get(s, {"last": None, "next": None})} for s in syms}
         # The free calendar only reaches a few weeks back; fill older last reports from EPS history.
         with session_scope(self.engine) as s:
             funds = {i.symbol for i in s.scalars(select(Instrument).where(Instrument.symbol.in_(syms)))

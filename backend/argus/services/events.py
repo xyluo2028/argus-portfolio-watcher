@@ -18,6 +18,8 @@ from argus.db import session_scope
 from argus.market_calendar import NY, session_before
 from argus.models import Event, RefreshLog
 from argus.providers.base import ProviderError
+from argus.services.earnings import (CONFIRM_AFTER_DAYS, CONFIRM_BEFORE_DAYS, LATE_DAYS, confirm_dates, has_result,
+                                     timing)
 
 log = logging.getLogger("argus.events")
 
@@ -254,10 +256,11 @@ def market_items(raw: list[dict]) -> list[dict]:
 
 
 class EventsService:
-    def __init__(self, engine: Engine, finnhub=None, yahoo=None):
+    def __init__(self, engine: Engine, finnhub=None, yahoo=None, sec=None):
         self.engine = engine
         self.finnhub = finnhub
         self.yahoo = yahoo
+        self.sec = sec
         self._news: dict[tuple, tuple[datetime, list[dict]]] = {}  # (symbol, days, session) -> (time, items)
         self._market_news: tuple[datetime, list[dict]] | None = None
 
@@ -297,7 +300,53 @@ class EventsService:
                 _store(s, sym, rows, today, "epsActual", select(Event).where(
                     Event.symbol == sym, Event.kind.in_(CALENDAR_KINDS), Event.d >= start, Event.d <= end))
                 s.merge(RefreshLog(key=f"{REFRESH_KEY}:{sym}", at=datetime.now(UTC)))
+        self._refresh_filings(symbols, today)
         return {"refreshed": [x for x in todo if x not in failed], "failed": failed}
+
+    def _refresh_filings(self, symbols: list[str], today: date) -> None:
+        """Store when results came out by SEC's 8-Ks (`results_8k` events) for the symbols that need it: those
+        with a report date that passed without a result. Reads then need no request. Asked at most every
+        couple of hours per symbol, failures included; the submissions index may be cached already."""
+        if self.sec is None:
+            return
+        now = datetime.now(UTC)
+        with session_scope(self.engine) as s:
+            waiting = {e.symbol for e in s.scalars(select(Event).where(
+                Event.symbol.in_(symbols), Event.kind.in_(REPORTS),
+                Event.d >= today - timedelta(days=LATE_DAYS), Event.d <= today)) if not has_result(e.data or {})}
+            asked = {r.key.split(":", 1)[1] for r in s.scalars(select(RefreshLog).where(
+                RefreshLog.key.in_([f"results8k:{x}" for x in waiting]))) if now - r.at < AWAITING_REFRESH}
+        for sym in sorted(waiting - asked):
+            try:
+                filed = self.sec.results_filings(sym, int(AWAITING_REFRESH.total_seconds()))
+            except ProviderError as e:
+                log.warning("results filings %s: %s", sym, e)
+                filed = None
+            with session_scope(self.engine) as s:
+                if filed is not None:
+                    s.execute(delete(Event).where(Event.symbol == sym, Event.kind == "results_8k"))
+                    for f in filed:  # newest first: of two on one day the earlier stays
+                        s.merge(Event(symbol=sym, kind="results_8k", d=date.fromisoformat(f["date"]), hour=f["hour"],
+                                      data={"filed": f["filed"]}, source="sec"))
+                s.merge(RefreshLog(key=f"results8k:{sym}", at=now))
+
+    def _confirm(self, rows: list[dict]) -> list[dict]:
+        """Report rows (dicts with symbol, date, hour) with the dates that passed without a result moved to
+        when the results came out: Yahoo's report that has its EPS, else an 8-K with item 2.02 (confirm_dates)."""
+        today = datetime.now(NY).date()
+        need = {r["symbol"] for r in rows if r["date"] <= today.isoformat() and not has_result(r)}
+        if not need:
+            return rows
+        known: dict[str, list[dict]] = {sym: [] for sym in need}
+        with session_scope(self.engine) as s:
+            for e in s.scalars(select(Event).where(Event.symbol.in_(need), Event.kind.in_(("eps_report", "results_8k")))):
+                source = "sec_8k" if e.kind == "results_8k" else "yahoo"
+                if source == "sec_8k" or has_result(e.data or {}):
+                    known[e.symbol].append({"date": e.d.isoformat(), "hour": e.hour, "source": source})
+        out = [r for r in rows if r["symbol"] not in need]
+        for sym, confirmed in known.items():
+            out += confirm_dates([r for r in rows if r["symbol"] == sym], confirmed, today)
+        return sorted(out, key=lambda r: (r["date"], r["symbol"]))
 
     def _earnings(self, sym: str, start: date, end: date) -> list[Event]:
         out: dict[date, Event] = {}
@@ -389,7 +438,6 @@ class EventsService:
                 log.warning("earnings dates %s: %s", symbol, e)
                 rows = None
             if rows is not None:
-                from argus.services.earnings import timing
                 events = [Event(symbol=symbol, kind="eps_report", d=r["at"].astimezone(NY).date(),
                                 hour=timing(r["at"], None), source="yahoo",
                                 data={"eps_estimate": r.get("eps_estimate"), "eps_actual": r.get("eps_actual"),
@@ -399,22 +447,31 @@ class EventsService:
                            select(Event).where(Event.symbol == symbol, Event.kind == "eps_report"))
                     s.merge(RefreshLog(key=key, at=now))
         with session_scope(self.engine) as s:
-            return [{"date": e.d.isoformat(), "hour": e.hour, **(e.data or {})}
+            rows = [{"symbol": symbol, "date": e.d.isoformat(), "hour": e.hour, **(e.data or {})}
                     for e in s.scalars(select(Event).where(Event.symbol == symbol, Event.kind == "eps_report")
                                        .order_by(Event.d))]
+        return self._confirm(rows)
 
     def between(self, symbols: list[str], start: date, end: date, kinds: list[str] | None = None) -> list[dict]:
+        """Stored events by date. An earnings row is dated when the results came out, once that's known,
+        rather than by the provider's passed date (_confirm), and is in the window by that date."""
         with session_scope(self.engine) as s:
-            q = select(Event).where(Event.symbol.in_(symbols), Event.d >= start, Event.d <= end)
+            q = select(Event).where(Event.symbol.in_(symbols), Event.d >= start - timedelta(days=CONFIRM_AFTER_DAYS),
+                                    Event.d <= end + timedelta(days=CONFIRM_BEFORE_DAYS))
             if kinds:
                 q = q.where(Event.kind.in_(kinds))
-            return [{"symbol": e.symbol, "kind": e.kind, "date": e.d.isoformat(), "hour": e.hour,
+            rows = [{"symbol": e.symbol, "kind": e.kind, "date": e.d.isoformat(), "hour": e.hour,
                      **{k: v for k, v in (e.data or {}).items() if v is not None}, "source": e.source}
                     for e in s.scalars(q.order_by(Event.d, Event.symbol))]
+        earnings = self._confirm([r for r in rows if r["kind"] == "earnings"])
+        rows = sorted([r for r in rows if r["kind"] != "earnings"] + earnings,
+                      key=lambda r: (r["date"], r["symbol"], r["kind"]))
+        return [r for r in rows if start.isoformat() <= r["date"] <= end.isoformat()]
 
     def with_results(self, rows: list[dict]) -> list[dict]:
         """`between` rows, with Yahoo's stored EPS (estimate, actual, surprise) on an earnings row whose
-        calendar entry has no actual but Yahoo's report within 2 days does: the report happened."""
+        calendar entry has no actual but Yahoo's report within 2 days does, else Finnhub's EPS history for
+        the same fiscal quarter: the report happened."""
         need = [r for r in rows if r["kind"] == "earnings" and r.get("epsActual") is None
                 and r.get("revenueActual") is None]
         if not need:
@@ -423,12 +480,21 @@ class EventsService:
             yahoo = [(e.symbol, e.d, e.data or {}) for e in s.scalars(select(Event).where(
                 Event.symbol.in_({r["symbol"] for r in need}), Event.kind == "eps_report"))
                 if (e.data or {}).get("eps_actual") is not None]
+            results = {(e.symbol, e.data.get("quarter"), e.data.get("year")): e.data for e in s.scalars(select(Event).where(
+                Event.symbol.in_({r["symbol"] for r in need}), Event.kind == "eps_result")) if e.data}
         for r in need:
             d = date.fromisoformat(r["date"])
             if hit := next((x for sym, yd, x in yahoo if sym == r["symbol"] and abs((yd - d).days) <= 2), None):
                 r.update({"epsActual": hit["eps_actual"], "epsEstimate": hit.get("eps_estimate"),
                           "epsSurprisePct": hit.get("surprise_pct"), "eps_source": "yahoo"})
+            elif r.get("quarter") and (hit := results.get((r["symbol"], r["quarter"], r.get("year")))):
+                r.update({k: hit.get(k) for k in ("epsActual", "epsEstimate", "epsSurprisePct")})
         return rows
+
+    @staticmethod
+    def happened(row: dict) -> bool:
+        """Whether an earnings row's results are out: it has an actual, or a source that dates the release."""
+        return has_result(row) or bool(row.get("confirmed"))
 
     def next_earnings(self, symbols: list[str], today: date) -> dict[str, date]:
         out: dict[str, date] = {}

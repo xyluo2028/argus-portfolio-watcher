@@ -18,13 +18,15 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from datetime import time as dtime
 from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
 
 import httpx
 
+from argus.market_calendar import NY, session_before
 from argus.providers.base import ProviderError
 
 log = logging.getLogger("argus.sec")
@@ -359,6 +361,15 @@ class SecEdgarProvider:
                                 SUBMISSIONS_MAX_AGE_S)
         return {"status": filing_status(subs, today), "recent": recent_filings(subs, cik, today)}
 
+    def results_filings(self, symbol: str, max_age_s: int = SUBMISSIONS_MAX_AGE_S) -> list[dict]:
+        """When the company's results came out, from its 8-Ks with item 2.02 (see results_from_submissions),
+        out of the submissions index `filings` reads. Empty without a CIK (ETFs)."""
+        cik = self.cik_for(symbol)
+        if cik is None:
+            return []
+        return results_from_submissions(self._fetch_json(
+            SUBMISSIONS_URL.format(cik=cik), f"submissions/CIK{cik:010d}.json", max_age_s))
+
     def get_financials(self, symbol: str, period: str = "quarterly", limit: int = 8) -> dict:
         cik = self.cik_for(symbol)
         if cik is None:
@@ -635,6 +646,36 @@ def recent_filings(submissions: dict, cik: int, today: date | None = None, limit
         })
     return {"filings": listed, "form4_count": form4, "form4_window_days": INSIDER_WINDOW_DAYS,
             "last_form4": last_form4}
+
+
+def results_from_submissions(submissions: dict) -> list[dict]:
+    """Each 8-K with item 2.02 (results of operations; not its amendments), newest first, as {"date",
+    "hour", "filed"}: the day the results came out and bmo, dmh, amc or None (unknown).
+
+    That's the filing date and the time SEC accepted it, except around the night:
+    - accepted before the open with the session before as its event date: results out after that close (NXPI);
+    - submitted after 17:30, so dated the next business day: sent ahead of that morning's release (PEP),
+      unless its event date is the evening it was sent.
+    Otherwise the event date is ignored: companies often give the quarter's board meeting or similar."""
+    recent = submissions.get("filings", {}).get("recent", {})
+    out = []
+    for form, filed, accepted, event, items in zip(*(recent.get(k) or [] for k in (
+            "form", "filingDate", "acceptanceDateTime", "reportDate", "items"))):
+        if form != "8-K" or not filed or "2.02" not in [x.strip() for x in (items or "").split(",")]:
+            continue
+        day, hour = date.fromisoformat(filed), None
+        at = datetime.fromisoformat(accepted).astimezone(NY) if accepted else None
+        if at is not None and at.date() < day:
+            if event == at.date().isoformat():
+                day = at.date()
+            else:
+                hour = "bmo"
+        elif at is not None:
+            hour = "bmo" if at.time() < dtime(9, 30) else "amc" if at.time() >= dtime(16) else "dmh"
+            if hour == "bmo" and event == session_before(day).isoformat():
+                day, hour = session_before(day), "amc"
+        out.append({"date": day.isoformat(), "hour": hour, "filed": filed})
+    return sorted(out, key=lambda r: r["filed"], reverse=True)
 
 
 def with_filing_status(financials: dict, status: dict | None) -> dict:

@@ -404,6 +404,7 @@ export interface CalEvent {
   entitled?: boolean | null;  // dividends: shares were held going into the ex-date (`held` = a position now); null: ex-date unknown
   estimated?: boolean;  // ex_dividend projected from the payment rhythm
   status?: "awaiting"; note?: string;  // earnings: the date passed with no result yet (late, or the date was wrong)
+  confirmed?: boolean; provider_date?: string;  // earnings: dated by the release (an 8-K, or Yahoo's report), not the calendar's date
   per_share?: number; amount?: number;  // dividends: expected cash per share, and for the shares held into the ex-date
 }
 

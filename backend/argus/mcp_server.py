@@ -317,7 +317,8 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
     def get_events(days_ahead: int = EVENTS_DAYS_AHEAD, days_back: int = 7, symbols: list[str] | None = None,
                    portfolio: str | None = None) -> dict:
         """Earnings (with hour, EPS/revenue estimates, and actuals once reported) and ex-dividend /
-        payment dates for `symbols`, else one `portfolio`'s holdings, else all held + watchlist
+        payment dates (an earnings row `confirmed` true is dated by the release itself, an 8-K item 2.02 or
+        Yahoo's report, where the calendar had `provider_date`) for `symbols`, else one `portfolio`'s holdings, else all held + watchlist
         symbols. `held` marks current holdings; dividend rows add `entitled` (shares were held going into
         the ex-date, so the cash is owed; `amount` counts those shares): a stock bought after its ex-date
         is `held` but not `entitled`, one sold after it is `entitled` but not `held`. Without `symbols`,

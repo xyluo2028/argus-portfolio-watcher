@@ -280,3 +280,149 @@ def test_a_symbol_awaiting_a_result_is_refreshed_sooner(make_argus):
         for sym in ("LATE", "DONE"):
             s.add(RefreshLog(key=f"{REFRESH_KEY}:{sym}", at=three_hours_ago))
     assert EventsService(a.engine)._stale(["LATE", "DONE"], False, today) == ["LATE"]
+
+
+# -- B-259: a date alone is not a report; an 8-K with item 2.02 dates it ---------------------------
+def _subs(*rows):
+    cols = ("form", "filingDate", "acceptanceDateTime", "reportDate", "items")
+    return {"filings": {"recent": {c: [r[i] for r in rows] for i, c in enumerate(cols)}}}
+
+
+def test_results_filings_are_dated_when_the_results_came_out():
+    from argus.providers.sec_edgar import results_from_submissions
+    got = results_from_submissions(_subs(
+        ("8-K", "2026-12-22", "2026-12-22T13:35:41.000Z", "2026-12-22", "2.02,9.01"),   # PAYX: before the open
+        ("8-K", "2026-10-21", "2026-10-21T20:03:00.000Z", "2026-10-19", "2.02,9.01"),   # META: event date is no guide
+        ("8-K", "2026-10-08", "2026-10-07T21:57:00.000Z", "2026-10-08", "2.02,9.01"),   # PEP: sent the evening before
+        ("8-K", "2026-02-03", "2026-02-03T11:05:00.000Z", "2026-02-02", "2.02,9.01"),   # NXPI: filed the morning after
+        ("8-K", "2025-05-03", "2025-05-02T22:32:00.000Z", "2025-05-02", "2.02"),        # sent that evening: time unknown
+        ("8-K", "2025-04-01", "2025-04-01T17:00:00.000Z", "2025-04-01", "2.02"),        # during the session
+        ("8-K/A", "2026-12-23", "2026-12-23T13:35:41.000Z", "2026-12-22", "2.02"),      # an amendment
+        ("8-K", "2026-11-01", "2026-11-01T13:35:41.000Z", "2026-11-01", "5.02,9.01")))
+    assert [(r["date"], r["hour"]) for r in got] == [
+        ("2026-12-22", "bmo"), ("2026-10-21", "amc"), ("2026-10-08", "bmo"), ("2026-02-02", "amc"),
+        ("2025-05-02", None), ("2025-04-01", "dmh")]
+
+
+def test_confirm_dates_takes_the_nearest_release_in_the_window():
+    from argus.services.earnings import confirm_dates
+    today = date(2026, 12, 31)
+
+    def moved(day, *filed, hour=None, today=today, **data):
+        row = {"date": day, "hour": hour, **data}
+        out = confirm_dates([row], [{"date": f, "hour": h, "source": "sec_8k"} for f, h in filed], today)
+        return [(r["date"], r["hour"], bool(r.get("confirmed"))) for r in out]
+
+    assert moved("2026-12-17", ("2026-12-22", "bmo")) == [("2026-12-22", "bmo", True)]
+    assert moved("2026-12-17", ("2026-12-15", "amc")) == [("2026-12-15", "amc", True)]  # out before the date
+    # Preliminary results two weeks ahead, or another filing long after, aren't the report.
+    assert moved("2026-12-17", ("2026-12-11", "bmo")) == [("2026-12-17", None, False)]
+    assert moved("2026-12-10", ("2026-12-25", "bmo")) == [("2026-12-10", None, False)]
+    assert moved("2026-12-17", ("2026-12-14", "bmo"), ("2026-12-18", "bmo"), ("2026-12-29", "bmo")) == \
+        [("2026-12-18", "bmo", True)]
+    # An actual keeps its date, a future date waits, and today's only counts a filing of today.
+    assert moved("2026-12-17", ("2026-12-22", "bmo"), epsActual=1.3) == [("2026-12-17", None, False)]
+    assert moved("2026-12-24", ("2026-12-22", "bmo"), today=date(2026, 12, 23)) == [("2026-12-24", None, False)]
+    assert moved("2026-12-23", ("2026-12-22", "bmo"), today=date(2026, 12, 23)) == [("2026-12-23", None, False)]
+    assert moved("2026-12-23", ("2026-12-23", "bmo"), today=date(2026, 12, 23)) == [("2026-12-23", "bmo", True)]
+    # Filed before the open settles the time; filed after the close, a before-open release stays one.
+    assert moved("2026-12-17", ("2026-12-17", "bmo"), hour="amc") == [("2026-12-17", "bmo", True)]
+    assert moved("2026-12-17", ("2026-12-17", "amc"), hour="bmo") == [("2026-12-17", "bmo", True)]
+    # Two provider dates for one release leave one row.
+    rows = [{"date": "2026-12-17", "hour": None}, {"date": "2026-12-21", "hour": None}]
+    out = confirm_dates(rows, [{"date": "2026-12-22", "hour": "bmo", "source": "sec_8k"}], today)
+    assert [r["date"] for r in out] == ["2026-12-22"]
+
+
+PAYX_BARS = {date(2026, 12, 16): (107, 107.13), date(2026, 12, 17): (107, 108), date(2026, 12, 18): (108.5, 109.81),
+             date(2026, 12, 21): (109, 107.46), date(2026, 12, 22): (108, 109.50)}
+
+
+def test_a_passed_date_alone_gets_no_report_and_no_reaction():
+    yahoo = [{"date": "2026-09-23", "hour": "bmo", "eps_estimate": 1.3, "eps_actual": 1.34}]
+    late = {"date": "2026-12-17", "epsEstimate": 1.2986, "quarter": 2, "year": 2027}
+    periods, today = ["2026-11-30", "2026-08-31"], date(2026, 12, 23)
+    out = build(periods, yahoo, [late], [], PAYX_BARS, today)
+    assert [r["report_date"] for r in out["reports"]] == ["2026-09-23"]
+    assert (out["next"]["date"], out["next"]["status"]) == ("2026-12-17", "awaiting")
+    # Finnhub's result for the quarter before isn't this one's.
+    prior = {"period": "2026-09-30", "epsActual": 1.34, "epsEstimate": 1.3465, "quarter": 1, "year": 2027}
+    assert build(periods, [], [late], [prior], PAYX_BARS, today)["reports"] == []
+    # Yahoo's report with its EPS a few days after the calendar's date is the report.
+    done = {"date": "2026-12-22", "hour": "bmo", "eps_estimate": 1.28, "eps_actual": 1.3}
+    r = build(periods, yahoo + [done], [late], [], PAYX_BARS, today)["reports"][0]
+    assert (r["report_date"], r["eps_actual"]) == ("2026-12-22", 1.3)
+    # An 8-K dates it before any figure is in.
+    filed = late | {"date": "2026-12-22", "hour": "bmo", "confirmed": True}
+    r = build(periods, yahoo, [filed], [], PAYX_BARS, today)["reports"][0]
+    assert (r["report_date"], r["timing"], r["eps_actual"]) == ("2026-12-22", "bmo", None)
+    assert (r["reaction"]["base_date"], r["reaction"]["close_pct"]) == ("2026-12-21", pytest.approx(1.898, abs=0.01))
+
+
+class _Filings:
+    def __init__(self, *days, fail=False):
+        self.rows = [{"date": d, "hour": h, "filed": d} for d, h in days]
+        self.fail, self.asked = fail, []
+
+    def results_filings(self, symbol, max_age_s=0):
+        from argus.providers.base import ProviderError
+        self.asked.append(symbol)
+        if self.fail:
+            raise ProviderError("sec down")
+        return self.rows
+
+
+def _payx_calendar(monkeypatch, make_argus, freeze_today, sec):
+    freeze_today(date(2026, 12, 23))
+    a = make_argus()
+    a.events.sec = sec
+    a.events.finnhub = _Calendar([{"date": "2026-12-17", "epsEstimate": 1.2986, "quarter": 2, "year": 2027},
+                                  {"date": "2027-03-23", "epsEstimate": 1.9, "quarter": 3, "year": 2027}])
+    a.events.finnhub.earnings_surprises = lambda sym: []
+    monkeypatch.setattr(a.market, "get_financials", lambda *_a, **_k: {
+        "periods": [{"period_end": "2026-11-30"}, {"period_end": "2026-08-31"}]})
+    monkeypatch.setattr(a.market, "get_history", lambda *_a, **_k: [
+        type("B", (), {"ts": datetime(d.year, d.month, d.day, 12, tzinfo=NY), "o": o, "c": c})
+        for d, (o, c) in PAYX_BARS.items()])
+    monkeypatch.setattr(a.market, "get_quotes", lambda *_a, **_k: ({}, {}))
+    a.watchlists.add(["PAYX"], name="candidates")
+    return a
+
+
+def test_every_view_dates_the_report_by_its_8k(monkeypatch, make_argus, freeze_today):
+    sec = _Filings(("2026-12-22", "bmo"), ("2026-09-23", "bmo"))
+    a = _payx_calendar(monkeypatch, make_argus, freeze_today, sec)
+    h = a.earnings_history("PAYX")
+    assert [(r["period_end"], r["report_date"]) for r in h["reports"]] == [("2026-11-30", "2026-12-22")]
+    assert h["reports"][0]["reaction"]["close_pct"] == pytest.approx(1.898, abs=0.01)
+    row = a.watchlist_earnings("candidates")["rows"][0]
+    assert (row["last"]["date"], row["last"]["hour"], row["last"]["provider_date"]) == ("2026-12-22", "bmo", "2026-12-17")
+    assert row["next"]["date"] == h["next"]["date"] == "2027-03-23" and "status" not in row["next"]
+    # Three days back from today misses the calendar's date but not the report's.
+    ev = a.upcoming_events(symbols=["PAYX"], days_back=3)
+    assert ev["upcoming"] == [] and [(e["date"], e["confirmed"]) for e in ev["recent"]] == [("2026-12-22", True)]
+    assert [e["date"] for e in a._brief_watchlists(set(), None)["watchlist_earnings"]["recent"]] == ["2026-12-22"]
+    assert sec.asked == ["PAYX"]  # once: reads use what's stored
+
+
+@pytest.mark.parametrize("sec", [_Filings(("2026-09-23", "bmo")), _Filings(fail=True)], ids=["none", "sec down"])
+def test_a_passed_date_without_an_8k_is_awaiting_in_every_view(monkeypatch, make_argus, freeze_today, sec):
+    a = _payx_calendar(monkeypatch, make_argus, freeze_today, sec)
+    h = a.earnings_history("PAYX")
+    row = a.watchlist_earnings("candidates")["rows"][0]
+    ev = a.upcoming_events(symbols=["PAYX"])
+    assert h["reports"] == [] and ev["recent"] == []
+    for nxt in (h["next"], row["next"], ev["upcoming"][0]):
+        assert (nxt["date"], nxt["status"]) == ("2026-12-17", "awaiting")
+    assert sec.asked == ["PAYX"]  # a failure isn't retried on every read either
+
+
+def test_every_view_takes_next_from_the_calendar(monkeypatch, make_argus, freeze_today):
+    from argus.db import session_scope
+    from argus.models import Event
+    a = _payx_calendar(monkeypatch, make_argus, freeze_today, None)
+    a.events.finnhub.rows = [{"date": "2027-02-09", "hour": "amc", "epsEstimate": 2.79}]
+    with session_scope(a.engine) as s:  # TMUS: Yahoo's date is 12 days earlier
+        s.add(Event(symbol="PAYX", kind="eps_report", d=date(2027, 1, 28), hour="amc", data={}, source="yahoo"))
+    assert a.earnings_history("PAYX")["next"]["date"] == "2027-02-09"
+    assert a.watchlist_earnings("candidates")["rows"][0]["next"]["date"] == "2027-02-09"

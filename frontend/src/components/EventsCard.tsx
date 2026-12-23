@@ -33,7 +33,7 @@ export function EventsCard({ symbol, portfolio }: { symbol?: string; portfolio?:
 
   if (failed) return null;
   const upcoming = data?.upcoming ?? [];
-  const recent = (data?.recent ?? []).filter((e) => e.kind === "earnings" && e.epsActual != null);
+  const recent = (data?.recent ?? []).filter((e) => e.kind === "earnings" && (e.epsActual != null || e.confirmed));
   const macro = data?.macro?.lines ?? [];
 
   return (
@@ -75,7 +75,8 @@ export function EventsCard({ symbol, portfolio }: { symbol?: string; portfolio?:
                   <td style={{ textAlign: "left" }}>{symbol ? "" : <Link to={`/t/${e.symbol}`} className="sym">{e.symbol}</Link>}</td>
                   <td style={{ textAlign: "left" }}>Reported</td>
                   <td className="small wrap">
-                    <span>EPS {e.epsActual!.toFixed(2)} vs {e.epsEstimate?.toFixed(2) ?? "–"}</span>
+                    {e.epsActual != null ? <span>EPS {e.epsActual.toFixed(2)} vs {e.epsEstimate?.toFixed(2) ?? "–"}</span>
+                      : <span className="muted">result not in yet</span>}
                     {e.epsSurprisePct != null && (
                       <> <span className={e.epsSurprisePct >= 0 ? "up" : "down"}>({e.epsSurprisePct >= 0 ? "beat" : "miss"} {pct(e.epsSurprisePct, 1)})</span></>
                     )}

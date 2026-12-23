@@ -5,6 +5,8 @@ Sources, best first for each field:
 - Finnhub earnings calendar (`earnings` events): EPS and revenue estimate/actual, adjusted basis.
   The free calendar only reaches back a few weeks, but stored rows accumulate from then on.
 - Finnhub EPS history (`eps_result`, last 4 quarters): adjusted EPS actual vs estimate.
+- SEC 8-Ks with item 2.02 (`results_8k`): the day and time the results came out, no figures. They
+  date a report whose provider date passed without a result (see confirm_dates).
 - Yahoo earnings dates (`eps_report`): report time and EPS for many years; its reported EPS is
   sometimes GAAP (e.g. a one-time tax charge), so it is flagged `eps_basis: "reported"`.
 
@@ -23,6 +25,10 @@ from argus.providers.base import Quote
 
 MATCH_DAYS = 100  # a quarter's report comes within ~100 days of its period end
 LATE_DAYS = 45  # a report date this recent that passed without a result is still `next`, flagged awaiting
+# How far from a provider's unconfirmed date the company's results may have come out. Provider dates are off
+# by days (PAYX: 12-17, reported 12-22). A quarter's other item 2.02 filings are mostly preliminary
+# results 10-36 days ahead of the report, so the reach back is short.
+CONFIRM_BEFORE_DAYS, CONFIRM_AFTER_DAYS = 5, 14
 IN_LINE = 0.005  # |actual - estimate| below this (per share) counts as in line
 
 
@@ -88,11 +94,53 @@ def reaction(report: date, when: str | None, bars: dict[date, tuple[float, float
                   "label": label}
 
 
-def _pair_results(reports: list[date], results: dict[date, dict]) -> dict[date, dict]:
+def confirm_dates(rows: list[dict], confirmed: list[dict], today: date) -> list[dict]:
+    """One symbol's provider report dates, checked against `confirmed` ([{"date", "hour", "source"}]: when its
+    results are known to have come out). A row whose date has come without a result (no actual) moves to
+    the confirmed date nearest it, from CONFIRM_BEFORE_DAYS before to CONFIRM_AFTER_DAYS after (the later
+    of two as near; Yahoo's report with its EPS ahead of a filing), and is marked `confirmed` with its `date_source`, and `provider_date` if that differs.
+    While the date is today only a confirmation dated today counts. Without a match the row stays as it is:
+    awaiting. A moved row that lands within 2 days of another report repeats it and is dropped."""
+    out: list[dict] = []
+    moved: list[dict] = []
+    for r in rows:
+        d = date.fromisoformat(r["date"])
+        near = [] if d > today or has_result(r) else [
+            (c["source"] != "yahoo", abs(off), -off, c) for c in confirmed if c["date"] <= today.isoformat()
+            for off in [(date.fromisoformat(c["date"]) - d).days]
+            if (off == 0 if d == today else -CONFIRM_BEFORE_DAYS <= off <= CONFIRM_AFTER_DAYS)]
+        if not near:
+            out.append(r)
+            continue
+        c = min(near, key=lambda x: x[:3])[3]
+        # The provider's hour is a guess, but the acceptance time is only the latest the results came out:
+        # a filing before the open settles it, one later in the day allows for a release before the open.
+        hour = c["hour"] if c["hour"] == "bmo" or (c["hour"] == "dmh" and r.get("hour") != "bmo") \
+            else r.get("hour") or c["hour"]
+        moved.append(r | {"date": c["date"], "hour": hour, "confirmed": True, "date_source": c["source"]}
+                     | ({"provider_date": r["date"]} if c["date"] != r["date"] else {}))
+    for r in moved:
+        d = date.fromisoformat(r["date"])
+        if all(abs((date.fromisoformat(o["date"]) - d).days) > 2 for o in out):
+            out.append(r)
+    return sorted(out, key=lambda r: r["date"])
+
+
+def has_result(row: dict) -> bool:
+    """Whether a provider's report row (calendar or Yahoo field names) carries an actual figure."""
+    return any(row.get(k) is not None for k in ("epsActual", "revenueActual", "eps_actual"))
+
+
+def _pair_results(reports: dict[date, dict], results: dict[date, dict]) -> dict[date, dict]:
     """Finnhub EPS results by report date. A result's `period` is a quarter end near its report but
     not reliably the fiscal one (NVDA's quarter ended Jul 26 is filed as Sep 30), so pair each with
-    a report from 100 days before to 45 days after it, closest pairs first, each used once."""
-    pairs = sorted((abs((p - r).days), r, p) for r in reports for p in results if -100 <= (p - r).days <= 45)
+    a report from 100 days before to 45 days after it, closest pairs first, each used once. Not with
+    a calendar row Finnhub labels as another quarter: that report's result isn't in yet."""
+    def other_quarter(r: date, p: date) -> bool:
+        a, b = reports[r].get("calendar") or {}, results[p]
+        return any(a.get(k) and b.get(k) and a[k] != b[k] for k in ("quarter", "year"))
+    pairs = sorted((abs((p - r).days), r, p) for r in reports for p in results
+                   if -100 <= (p - r).days <= 45 and not other_quarter(r, p))
     out: dict[date, dict] = {}
     taken: set[date] = set()
     for _, r, p in pairs:
@@ -120,18 +168,26 @@ def build(periods: list[str], yahoo: list[dict], calendar: list[dict], results: 
         same = next((k for k in reports if abs((k - d).days) <= 2), None)
         if same is None:
             reports[d] = {"date": d, "hour": e.get("hour"), "calendar": e}
+        elif e.get("confirmed") and not _confirmed(reports[same]):  # Yahoo's date is the provider's guess
+            rep = reports.pop(same)
+            reports[d] = rep | {"date": d, "hour": e.get("hour") or rep["hour"], "calendar": e}
         else:
             reports[same]["calendar"] = e
             reports[same]["hour"] = e.get("hour") or reports[same]["hour"]
     by_period = {date.fromisoformat(r["period"]): r for r in results if r.get("period")}
-    paired = _pair_results([d for d in reports if d <= today], by_period)
+    paired = _pair_results({d: r for d, r in reports.items() if d <= today}, by_period)
 
     out = []
     for p in sorted(_quarters({date.fromisoformat(x) for x in periods}, reports, paired, today), reverse=True):
         due = sorted(d for d in reports if p < d <= p + timedelta(days=MATCH_DAYS) and d <= today)
         if not due:
             continue
-        rep = reports[due[0]]
+        # A date alone isn't a report (B-259): without a result or a filing, it's the one confirmed soon after, if any.
+        d = next((d for d in due if (_confirmed(reports[d]) or d in paired)
+                  and (d - due[0]).days <= CONFIRM_AFTER_DAYS), None)
+        if d is None:
+            continue
+        rep = reports[d]
         cal, yh = rep.get("calendar") or {}, rep.get("yahoo") or {}
         fin = paired.get(rep["date"], {})
         if cal.get("epsActual") is not None:
@@ -157,10 +213,10 @@ def build(periods: list[str], yahoo: list[dict], calendar: list[dict], results: 
 
     # A report date that passed without a result (none in the calendar, Yahoo or Finnhub's history) after
     # the last one that has one is still the next report: late, or the date was wrong (B-254).
-    done = [d for d in reports if d <= today and (_reported(reports[d]) or d in paired)]
+    done = [d for d in reports if d <= today and (_confirmed(reports[d]) or d in paired)]
     late = sorted(d for d in reports if today - timedelta(days=LATE_DAYS) < d < today and d not in done
                   and all(d > x for x in done))
-    upcoming = late + sorted(d for d in reports if d >= today and not (d == today and _reported(reports[d])))
+    upcoming = late + sorted(d for d in reports if d >= today and not (d == today and _confirmed(reports[d])))
     nxt = None
     if upcoming:
         rep = reports[upcoming[0]]
@@ -199,7 +255,7 @@ def _quarters(periods: set[date], reports: dict[date, dict], paired: dict[date, 
     if taken is None:
         return out
     p = last
-    for d in sorted(d for d in reports if taken < d <= today and (_reported(reports[d]) or d in paired)):
+    for d in sorted(d for d in reports if taken < d <= today and (_confirmed(reports[d]) or d in paired)):
         nxt = _next_quarter(p)
         if d <= nxt:  # not a later quarter's report
             continue
@@ -210,6 +266,6 @@ def _quarters(periods: set[date], reports: dict[date, dict], paired: dict[date, 
     return out
 
 
-def _reported(rep: dict) -> bool:
-    return (rep.get("calendar") or {}).get("epsActual") is not None or \
-        (rep.get("yahoo") or {}).get("eps_actual") is not None
+def _confirmed(rep: dict) -> bool:
+    """Whether a report is known to have happened: a source has its actual, or a filing dates it."""
+    return any(has_result(r) or r.get("confirmed") for r in (rep.get("calendar") or {}, rep.get("yahoo") or {}))
