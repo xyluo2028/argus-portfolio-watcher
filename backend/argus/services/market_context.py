@@ -470,7 +470,8 @@ def macro_brief(events: list[dict] | None, now: datetime) -> dict:
     actual against consensus and an in line / above / below word (B-242); `upcoming`, those still
     without an actual on the next MACRO_SESSIONS_AHEAD trading days with their ET time and consensus
     (today counts until its 4 pm close, so the evening brief looks at tomorrow); and `lines`, what every
-    surface shows. No rows give an empty section."""
+    surface shows. "No major releases through ..." needs rows, of any kind, on every one of those trading days:
+    Nasdaq lists something on each, so a day without any is a gap in the feed, and `lines` names it (B-266)."""
     now = now.astimezone(NY)
     today = now.date()
     rows = [_label(e) for e in events or [] if not _noise(e.get("event") or "")]
@@ -519,8 +520,13 @@ def macro_brief(events: list[dict] | None, now: datetime) -> dict:
             cons = " · ".join(e["consensus"] for e in es if e["consensus"])
             parts.append(f"{name} {day} {t or ''}".rstrip() + (f", consensus {cons}" if cons else ""))
         lines.append("Next: " + "; ".join(parts))
-    elif days and rows and max(e["date"] for e in rows) >= days[-1].isoformat():
-        # The calendar reaches past the window and has nothing major in it: say so, not silence.
+    # Before curation: a day with only rows it drops is a quiet day, not a missing one.
+    covered = {e["date"] for e in events or []}
+    missing = [d for d in days if d.isoformat() not in covered]
+    if missing:
+        lines.append("Calendar has no data for " + ", ".join(d.strftime("%a %m-%d") for d in missing))
+    elif days and not upcoming:
+        # Every day is there and has nothing major left: say so, not silence.
         lines.append(f"No major releases through {days[-1].strftime('%a %m-%d')}")
     return {"fed_decision": fed, "released": released, "upcoming": upcoming, "days": sorted(wanted), "lines": lines}
 

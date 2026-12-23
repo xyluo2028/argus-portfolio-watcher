@@ -983,17 +983,21 @@ def test_macro_brief_names_a_recent_rate_decision_and_the_next_two_sessions():
 
 
 def test_macro_brief_without_a_recent_decision_or_any_rows():
-    # Eight days on, the decision is out of the window; a hold reads as such; no rows give an empty section.
+    # Eight days on, the decision is out of the window; a hold reads as such; days without rows are named (B-266).
     later = mc.macro_brief(FOMC_WEEK, datetime(2026, 12, 18, 12, tzinfo=mc.NY))
-    assert later["fed_decision"] is None and later["upcoming"] == [] and later["lines"] == []
+    assert later["fed_decision"] is None and later["upcoming"] == []
+    assert later["lines"] == ["Calendar has no data for Fri 12-18, Mon 12-21"]
     hold = [_econ("2026-12-09", "14:00", "Fed Interest Rate Decision", "4.00%", "4.00%", "4.00%")]
-    assert mc.macro_brief(hold, datetime(2026, 12, 12, 12, tzinfo=mc.NY))["lines"] == ["Fed holds at 4.00% (12-09)"]
+    assert mc.macro_brief(hold, datetime(2026, 12, 12, 12, tzinfo=mc.NY))["lines"] == [
+        "Fed holds at 4.00% (12-09)", "Calendar has no data for Mon 12-14, Tue 12-15"]
     # Before the 14:00 statement there's no actual yet: no decision, the meeting is listed as upcoming.
     pending = [_econ("2026-12-09", "14:00", "Fed Interest Rate Decision", None, "4.25%", "4.00%")]
     m = mc.macro_brief(pending, datetime(2026, 12, 9, 10, tzinfo=mc.NY))
-    assert m["fed_decision"] is None and m["lines"] == ["Next: Fed Interest Rate Decision Wed 12-09 14:00, consensus 4.25%"]
+    assert m["fed_decision"] is None and m["lines"] == [
+        "Next: Fed Interest Rate Decision Wed 12-09 14:00, consensus 4.25%", "Calendar has no data for Thu 12-10"]
     assert mc.macro_brief(None, datetime(2026, 12, 10, 12, tzinfo=mc.NY)) == {
-        "fed_decision": None, "released": [], "upcoming": [], "days": ["2026-12-10", "2026-12-11"], "lines": []}
+        "fed_decision": None, "released": [], "upcoming": [], "days": ["2026-12-10", "2026-12-11"],
+        "lines": ["Calendar has no data for Thu 12-10, Fri 12-11"]}
 
 
 CPI_DAY = [
@@ -1004,6 +1008,8 @@ CPI_DAY = [
     _econ("2026-12-10", "08:30", "CPI", "-0.1%", "-0.1%", "0.4%"),
     _econ("2026-12-10", "08:30", "CPI", "3.7%", "3.7%", "3.7%"),
     _econ("2026-12-10", "08:30", "Initial Jobless Claims", "193K", "192K", "181K"),
+    _econ("2026-12-11", "11:30", "4-Week Bill Auction"),  # nothing major, but the day has data
+    _econ("2026-12-14", "11:30", "3-Month Bill Auction"),
     _econ("2026-12-15", "08:30", "PPI", None, None, "0.3%"),
 ]
 
@@ -1024,7 +1030,7 @@ def test_macro_brief_lists_the_sessions_prints_and_says_when_nothing_major_is_ne
     later = mc.macro_brief(CPI_DAY, datetime(2026, 12, 14, 9, tzinfo=mc.NY))
     assert later["released"] == [] and later["lines"][-1] == "Next: PPI Tue 12-15 08:30"
     # A calendar that ends before the window can't vouch for it: no "no major releases" line.
-    assert mc.macro_brief(CPI_DAY[:-1], datetime(2026, 12, 10, 21, tzinfo=mc.NY))["lines"][-1].startswith("Core CPI")
+    assert mc.macro_brief(CPI_DAY[:-2], datetime(2026, 12, 10, 21, tzinfo=mc.NY))["lines"][-1] == "Calendar has no data for Mon 12-14"
     # Mixed and below, and figures that can't be compared.
     assert mc.surprise("0.3%", "0.2%") == "above" and mc.surprise("51.0", "53.0") == "below"
     assert mc.surprise("193K", "0.2%") is None and mc.surprise(None, "1%") is None
@@ -1058,11 +1064,73 @@ def test_brief_and_coming_up_carry_the_macro_section(make_argus, monkeypatch, fr
     assert time.monotonic() - t0 < 3 and m["fed_decision"]["change_bp"] == 25 and m["upcoming"]
     release.set()
 
-    # Nothing anywhere: an empty section, not an error.
+    # Nothing anywhere: no releases and the days named as missing (B-266), not an error.
     monkeypatch.setattr(a, "_econ_rows", None)
     monkeypatch.setattr(a.macro, "economic_calendar", lambda *_a: ([], None))
     monkeypatch.setattr(a.macro, "kept_releases", lambda since: [])
-    assert a.daily_brief("growth", news=False)["macro"]["lines"] == []
+    assert a.daily_brief("growth", news=False)["macro"]["lines"] == [
+        "Calendar has no data for Thu 12-10, Fri 12-11"]
+
+
+def test_macro_brief_names_days_the_calendar_has_no_data_for():
+    """B-266: on the eve of core PCE and GDP Nasdaq had dropped 12-23 and 12-24, and rows after them made the
+    brief say "No major releases through Thu 12-24"."""
+    eve = datetime(2026, 12, 22, 21, 12, tzinfo=mc.NY)
+    outside = [_econ("2026-12-21", "11:30", "3-Month Bill Auction"), _econ("2026-12-28", "11:30", "6-Month Bill Auction")]
+    pce = _econ("2026-12-23", "08:30", "Core PCE Price Index", None, "0.2%")
+    noise, redbook = _econ("2026-12-24", "11:00", "Cleveland CPI MoM"), _econ("2026-12-23", "08:55", "Redbook")
+
+    def lines(rows, now=eve):
+        return mc.macro_brief(rows, now)["lines"]
+    assert lines(outside) == ["Calendar has no data for Wed 12-23, Thu 12-24"]
+    assert lines([*outside, redbook]) == ["Calendar has no data for Thu 12-24"]
+    # One day with a release, the other missing: both are said.
+    assert lines([*outside, pce]) == ["Next: Core PCE Price Index Wed 12-23 08:30, consensus 0.2%", "Calendar has no data for Thu 12-24"]
+    # A quiet window is covered by any row, one the curation drops included.
+    assert mc._noise(noise["event"])
+    assert lines([*outside, redbook, noise]) == ["No major releases through Thu 12-24"]
+    # From the 12-24 half day the window skips Christmas and the weekend; on 12-25 neither counts as missing.
+    monday = _econ("2026-12-28", "11:30", "3-Month Bill Auction")
+    assert lines([noise, monday], datetime(2026, 12, 24, 14, tzinfo=mc.NY)) == ["No major releases through Mon 12-28"]
+    tuesday = _econ("2026-12-29", "11:30", "2-Year Note Auction")
+    assert lines([monday, tuesday], datetime(2026, 12, 25, 12, tzinfo=mc.NY)) == ["No major releases through Tue 12-29"]
+
+
+def test_economic_calendar_retries_soon_when_the_next_sessions_are_missing(monkeypatch, tmp_path):
+    # Tuesday 12-22, 21:12 EST (B-266): today is there, Wednesday isn't; a query answers with the day before it.
+    row = lambda name: [{"gmt": "08:30", "country": US, "eventName": name}]  # noqa: E731
+    full = {f"2026-12-{d}": row(n) for d, n in ((22, "Monday"), (23, "Tuesday"), (24, "Core PCE Price Index"), (25, "Thursday"),
+                                                (29, "Next Monday"), (30, "Next Tuesday"))}
+    now, asked = [datetime(2026, 12, 23, 2, 12, tzinfo=UTC)], []
+    _at(monkeypatch, now)
+    answers = full | {"2026-12-24": []}
+    p = MacroProvider(client=_nasdaq_client(answers, asked), cache_dir=tmp_path)
+
+    def fetched_after(minutes):
+        asked.clear()
+        now[0] += timedelta(minutes=minutes)
+        return p.economic_calendar(7)[1], bool(asked)
+    assert p.economic_calendar(7)[1] == "Nasdaq calendar: no rows for Wed 12-23"
+    assert fetched_after(9)[1] is False
+    answers["2026-12-24"] = full["2026-12-24"]
+    assert fetched_after(2) == (None, True)
+    # Complete, though the 12-25 holiday and the weekend have no rows: held as usual.
+    assert fetched_after(60)[1] is False
+
+    # A gap past the next two sessions, or one saved rows stand in for, keeps the hourly pace.
+    answers["2026-12-24"] = answers["2026-12-30"] = []
+    p._cache.clear()
+    assert p.economic_calendar(7)[1] == "Nasdaq calendar: Wed 12-23, Tue 12-29 missing from the latest answer, showing rows saved earlier"
+    assert fetched_after(59)[1] is False and fetched_after(2)[1] is True
+
+    # On the holiday itself an answer without rows for today is whole: no ten-minute retries.
+    answers.update(full)
+    now[0] = datetime(2026, 12, 25, 15, 0, tzinfo=UTC)
+    assert p.economic_calendar(4)[1] is None
+    asked.clear()
+    now[0] += timedelta(minutes=70)
+    p.economic_calendar(4)
+    assert not asked
 
 
 def _half_hours(prices: dict[str, float]) -> list[tuple[datetime, float]]:

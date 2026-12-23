@@ -53,12 +53,14 @@ NASDAQ_ANCHORS = {"Initial Jobless Claims": "08:30", "Continuing Jobless Claims"
 NY = ZoneInfo("America/New_York")
 # Nasdaq's per-date answers shift within minutes, so a fetch can drop or misdate a whole day (B-034):
 # rows seen since the last session are kept and merged into later fetches, and an answer with no rows
-# for a weekday today is retried soon rather than held for the usual 6 h.
+# for a trading day today is retried soon rather than held for the usual 6 h.
 ECON_TTL_S = 6 * 3600
 ECON_RETRY_S = 10 * 60
 # Nasdaq also answers some dates with no rows at all, for hours, future days included (B-135): a fetch
-# missing a trading day is held for an hour rather than 6 h.
+# missing a trading day is held for an hour rather than 6 h. One that leaves today or the next two sessions
+# (the days the brief speaks for) with nothing to show at all is retried as soon as a missing today (B-266).
 ECON_GAP_S = 3600
+ECON_NEAR_SESSIONS = 2
 ECON_KEEP_DAYS = 7
 # Bumped when the way rows are dated changes, so rows kept under the old dating are dropped, not doubled.
 ECON_STORE_VERSION = 2
@@ -292,6 +294,8 @@ class MacroProvider:
         start = session_before(today)
         complete = [False]
         gap = [False]
+        trading_today = bool(sessions_between(today, today))
+        near = {today, *sessions_between(today + timedelta(days=1), today + timedelta(days=10))[:ECON_NEAR_SESSIONS]}
         end = today + timedelta(days=days)
 
         def fetch():
@@ -318,8 +322,8 @@ class MacroProvider:
                     out.append({"date": when.isoformat(), "time_et": time_et, "event": x["eventName"],
                                 "actual": x["actual"], "consensus": x["consensus"], "previous": x["previous"]})
             fetched_today = any(e["date"] == today.isoformat() for e in out)
-            complete[0] = not failed and (fetched_today or today.weekday() >= 5)
-            if not fetched_today and today.weekday() < 5:
+            complete[0] = not failed and (fetched_today or not trading_today)
+            if not fetched_today and trading_today:
                 log.warning("economic calendar: no rows for %s; per-query answers %s", today, [
                     (q.isoformat(), rows if isinstance(rows, str) else len(rows), rows[0]["eventName"] if rows and not isinstance(rows, str) else None)
                     for q, rows in zip(queries, got)])
@@ -335,6 +339,8 @@ class MacroProvider:
             fetched, shown = {e["date"] for e in out}, {e["date"] for e in rows}
             missing = [d for d in sessions_between(start, end) if d.isoformat() not in fetched]
             gap[0] = bool(missing)
+            if any(d in near and d.isoformat() not in shown for d in missing):
+                complete[0] = False
             if len(failed) == len(queries):
                 missing = []  # every day is missing: the note above says so
             if missing:
@@ -350,8 +356,8 @@ class MacroProvider:
                 log.warning("economic calendar: %s", note)
             return rows, note
 
-        # A fetch with a failed day, or with no rows for a weekday today, is retried soon; one missing
-        # another trading day within the hour.
+        # A fetch with a failed day, no rows for a trading day today, or nothing to show for one of the next
+        # two sessions is retried soon; one missing another trading day within the hour.
         ttl = lambda _: ECON_RETRY_S if not complete[0] else ECON_GAP_S if gap[0] else ECON_TTL_S  # noqa: E731
         return self._memo(f"econ:{days}:{today.isoformat()}", ttl, fetch)
 
