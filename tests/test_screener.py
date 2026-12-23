@@ -627,7 +627,7 @@ def test_startup_builds_the_universe_in_the_job_a_screen_reuses(make_argus, monk
         gate.wait(5)
         now = time.time()
         a.screener._mem = {"rows": _rows(), "fundamentals_at": "x", "prices_at": "x", "fiscal_year": 2025,
-                           "fundamentals_ts": now, "prices_ts": now}
+                           "version": sc.UNIVERSE_VERSION, "fundamentals_ts": now, "prices_ts": now}
     monkeypatch.setattr(a.screener, "build", build)
     monkeypatch.setattr(a, "warm_caches", lambda: {})
     monkeypatch.setattr(live_mod, "WARM_START_DELAY_S", 3600)
@@ -659,7 +659,8 @@ def test_a_fresh_cached_universe_is_loaded_without_a_build(make_argus, monkeypat
     now = time.time()
     a.screener.path.parent.mkdir(parents=True, exist_ok=True)
     a.screener.path.write_text(json.dumps({"rows": _rows(), "fundamentals_at": "x", "prices_at": "x",
-                                           "fiscal_year": 2025, "fundamentals_ts": now, "prices_ts": now}))
+                                           "fiscal_year": 2025, "version": sc.UNIVERSE_VERSION,
+                                           "fundamentals_ts": now, "prices_ts": now}))
     monkeypatch.setattr(a.screener, "build", lambda *_: pytest.fail("rebuilt a fresh universe"))
     a.warm_screener()
     assert not a.job_running("screener") and a.screener_status()["built"]
@@ -814,6 +815,72 @@ def test_sec_requests_keep_under_ten_a_second(monkeypatch):
     assert len(calls) == 3 and waits == [0.15, 0.15]  # one process-wide pace, below SEC's 10 a second
 
 
+CONTRACT = "RevenueFromContractWithCustomerExcludingAssessedTax"
+TOTAL_Q = {"CY2025": 19976.0, "CY2025Q1": 5444.0, "CY2025Q2": 4641.0, "CY2025Q3": 4441.0,
+           "CY2026Q1": 5868.0, "CY2026Q2": 5732.0, "CY2026Q3": 6173.0}
+CONTRACT_Q = {"CY2025": 19464.0, "CY2025Q1": 5306.0, "CY2025Q2": 4506.0, "CY2025Q3": 4294.0,
+              "CY2026Q1": 6587.0, "CY2026Q2": 5694.0, "CY2026Q3": 6097.0}
+
+
+def _revenue_row(tmp_path, tags):
+    """The built row of a calendar-year company with these {tag: {period: value}} frames."""
+    def fact(p, v):
+        y, q = int(p[2:6]), int(p[7:] or 0)
+        start, end = (f"{y}-01-01", f"{y}-12-31") if not q else (f"{y}-{3 * q - 2:02d}-01", sc._quarter_end(p))
+        return {1: {"val": v, "start": start, "end": end, "accn": p}}
+
+    class Sec(_FakeSec):
+        def frame(self, concept, unit, period):
+            v = tags.get(concept, {}).get(period)
+            return fact(period, v) if v is not None else {}
+
+    svc = sc.ScreenerService(tmp_path, Sec(), _FakeYahoo())
+    svc.build(today=date(2026, 11, 17))
+    return svc.load()["rows"][0]
+
+
+def test_total_revenue_over_contract_revenue_as_on_the_statements(tmp_path):
+    """B-265: the larger tag per period took LNG's contract revenue for Q1 2026 alone (TTM 23,942)."""
+    r = _revenue_row(tmp_path, {"Revenues": TOTAL_Q, CONTRACT: CONTRACT_Q})
+    assert (r["revenue"], r["revenue_ttm"], r["revenue_q"]) == (19976.0, 23223.0, 6173.0)
+    assert r["revenue_growth_q_yoy_pct"] == pytest.approx(39.0, abs=0.01)
+
+
+def test_ttm_revenue_stays_on_the_tag_that_covers_it(tmp_path):
+    # SRE: no Revenues for the first quarters. The year is the total, TTM contract revenue throughout.
+    gaps = {p: v for p, v in TOTAL_Q.items() if not p.endswith("Q1")}
+    r = _revenue_row(tmp_path, {"Revenues": gaps, CONTRACT: CONTRACT_Q})
+    assert r["revenue"] == 19976.0 and r["revenue_ttm"] == 19464 - (5306 + 4506 + 4294) + 6587 + 5694 + 6097
+    # The other way round, a gap in contract revenue doesn't matter
+    r = _revenue_row(tmp_path, {"Revenues": TOTAL_Q, CONTRACT: {p: v for p, v in CONTRACT_Q.items() if not p.endswith("Q1")}})
+    assert r["revenue_ttm"] == 23223.0
+
+
+def test_a_revenue_tag_switch_or_a_partial_line(tmp_path):
+    # Switched to contract revenue in 2026: both tags' periods count.
+    old = {p: v for p, v in TOTAL_Q.items() if p < "CY2026"}
+    new = {p: v for p, v in CONTRACT_Q.items() if p > "CY2026"}
+    r = _revenue_row(tmp_path, {"Revenues": old, CONTRACT: new})
+    assert r["revenue"] == 19976.0 and r["revenue_q"] == 6097.0 and r["revenue_ttm"] == 19976 - 14526 + 18378
+    # HAS: Revenues above contract revenue, but costs + operating income say that is the total.
+    gross = {p: v * 1.2 for p, v in CONTRACT_Q.items()}
+    r = _revenue_row(tmp_path, {"Revenues": gross, CONTRACT: CONTRACT_Q, "CostsAndExpenses": {"CY2025": 15464.0},
+                                "OperatingIncomeLoss": {"CY2025": 4000.0}})
+    assert (r["revenue"], r["revenue_q"]) == (19464.0, 6097.0)
+
+
+def test_a_universe_from_another_version_is_stale(tmp_path):
+    import json
+    import time
+
+    svc = sc.ScreenerService(tmp_path, _FakeSec(), _FakeYahoo())
+    now = time.time()
+    svc.path.write_text(json.dumps({"rows": [], "fundamentals_at": "x", "fiscal_year": 2025, "fundamentals_ts": now, "prices_ts": now}))
+    assert svc.status()["stale"]  # saved before versions
+    svc.build(today=date(2026, 11, 17))
+    assert not svc.status()["stale"]
+
+
 def test_a_failing_frame_is_skipped_and_the_build_completes(tmp_path):
     from argus.providers.base import ProviderError
 
@@ -870,7 +937,7 @@ def test_a_failed_build_is_reported_not_hidden_as_not_built(make_argus, monkeypa
     def ok(progress=lambda _: None):  # the next build succeeding clears it
         now = time.time()
         a.screener._mem = {"rows": _rows(), "fundamentals_at": "x", "prices_at": "x", "fiscal_year": 2025,
-                           "fundamentals_ts": now, "prices_ts": now}
+                           "version": sc.UNIVERSE_VERSION, "fundamentals_ts": now, "prices_ts": now}
     monkeypatch.setattr(a.screener, "build", ok)
     a.rebuild_screener()
     _wait(lambda: not a.job_running("screener"))

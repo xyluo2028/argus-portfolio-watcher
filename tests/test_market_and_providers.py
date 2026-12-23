@@ -7,7 +7,7 @@ import pytest
 
 from argus.providers.base import Bar, SymbolInfo
 from argus.providers.finnhub import FinnhubProvider
-from argus.providers.sec_edgar import build_financials
+from argus.providers.sec_edgar import build_financials, ttm_figures
 from tests.conftest import FakeHistory, FakeQuotes
 
 
@@ -1104,13 +1104,91 @@ def test_sec_revenue_including_assessed_tax_only_fills_gaps():
     assert q == {"2025-06-30": 110, "2025-03-31": 101}
 
 
+CONTRACT = "RevenueFromContractWithCustomerExcludingAssessedTax"
+LNG_QUARTERS = [("01-01", "03-31"), ("04-01", "06-30"), ("07-01", "09-30")]
+
+
+def _year(year, quarters, total, filed="2026-11-01"):
+    """A calendar year's facts as 10-Qs and the 10-K tag them: three quarters, the 9 months and the year."""
+    rows = [_fact(f"{year}-{a}", f"{year}-{b}", v, filed=filed) for (a, b), v in zip(LNG_QUARTERS, quarters)]
+    rows.append(_fact(f"{year}-01-01", f"{year}-09-30", sum(quarters), filed=filed))
+    return rows + ([_fact(f"{year}-01-01", f"{year}-12-31", total, form="10-K", filed=filed)] if total else [])
+
+
+def _gaap(**tags):
+    return {"facts": {"us-gaap": {tag: {"units": {"USD": rows}} for tag, rows in tags.items()}}}
+
+
+def _revenues(facts, period="quarterly", **kw):
+    return {p["period_end"]: p["revenue"] for p in build_financials(facts, period, **kw)["periods"] if "revenue" in p}
+
+
+def test_total_revenue_wins_over_contract_revenue_even_when_smaller():
+    """B-265: LNG's hedging losses took its Q1 2026 total below contract revenue. Every quarter, the derived
+    Q4 included, is the total's, so TTM is 19,976 - 14,526 + 17,773."""
+    total = _year(2025, (5444, 4641, 4441), 19976) + _year(2026, (5868, 5732, 6173), None)
+    contract = _year(2025, (5306, 4506, 4294), 19464) + _year(2026, (6587, 5694, 6097), None)
+    facts = _gaap(Revenues=total, **{CONTRACT: contract})
+    q = build_financials(facts)
+    got = {p["period_end"]: p["revenue"] for p in q["periods"]}
+    assert got["2026-03-31"] == 5868 and got["2025-12-31"] == 19976 - 14526
+    ttm = ttm_figures(q)
+    assert ttm["revenue_ttm"] == 23223 and ttm["revenue_growth_q_yoy_pct"] == pytest.approx(39.0, abs=0.01)
+    assert _revenues(facts, "annual") == {"2025-12-31": 19976}
+
+
+def test_total_revenue_includes_what_contract_revenue_leaves_out():
+    # PAYX: interest on funds held for clients is in Revenues only.
+    facts = _gaap(Revenues=[_fact("2025-06-01", "2026-05-31", 6512.0, "10-K"), _fact("2026-09-01", "2026-11-30", 1626.0)],
+                  **{CONTRACT: [_fact("2025-06-01", "2026-05-31", 6301.1, "10-K"), _fact("2026-09-01", "2026-11-30", 1576.1)]})
+    assert _revenues(facts, "annual") == {"2026-05-31": 6512.0} and _revenues(facts) == {"2026-11-30": 1626.0}
+
+
+def test_revenue_tag_switch_keeps_the_full_history():
+    old = _year(2017, (10, 20, 30), 100) + _year(2018, (11, 21, 31), 110)
+    new = _year(2018, (11, 21, 31), 110) + _year(2019, (12, 22, 32), 120)
+    for facts in (_gaap(Revenues=old, **{CONTRACT: new}), _gaap(Revenues=new, **{CONTRACT: old})):
+        got = _revenues(facts, limit=20)
+        assert len(got) == 12 and (got["2017-12-31"], got["2018-12-31"], got["2019-12-31"]) == (40, 47, 54)
+        assert _revenues(facts, "annual") == {"2019-12-31": 120, "2018-12-31": 110, "2017-12-31": 100}
+    assert len(_revenues(_gaap(Revenues=old), limit=20)) == 8  # one tag only
+
+
+def test_partial_revenues_line_does_not_replace_contract_revenue():
+    contract = _year(2025, (100, 110, 120), 450)
+    # NTAP: Revenues is one segment's. Always below contract revenue, with or without costs + profit to check.
+    part = _year(2025, (90, 99, 108), 405)
+    want = {"2025-03-31": 100, "2025-06-30": 110, "2025-09-30": 120, "2025-12-31": 120}
+    assert _revenues(_gaap(Revenues=part, **{CONTRACT: contract})) == want
+    # HAS: Revenues is above net revenue, but costs + operating income add up to contract revenue.
+    gross = _year(2025, (115, 126, 138), 517)
+    costs, profit = _year(2025, (80, 90, 100), 370), _year(2025, (20, 20, 20), 80)
+    ident = {"CostsAndExpenses": costs, "OperatingIncomeLoss": profit}
+    assert _revenues(_gaap(Revenues=gross, **{CONTRACT: contract}, **ident)) == want
+    # WMB: below contract revenue in every period, yet costs + operating income add up to it: the total.
+    assert _revenues(_gaap(Revenues=contract, **{CONTRACT: gross}, **ident)) == want
+    # DDS: gross profit worked out on product sales doesn't make contract revenue the total.
+    sales = {"CostOfRevenue": costs, "GrossProfit": profit}
+    assert _revenues(_gaap(Revenues=gross, **{CONTRACT: contract}, **sales))["2025-03-31"] == 115
+
+
+def test_revenue_quarters_stay_on_the_tag_that_covers_them():
+    # SRE: Revenues lacks the first quarters, so the quarters are contract revenue's; the year is the total.
+    contract = _year(2025, (100, 110, 120), 450) + _year(2026, (105, 115, 125), None)
+    total = [r for r in _year(2025, (109, 120, 131), 490) + _year(2026, (114, 125, 136), None) if not r["end"].endswith("03-31")]
+    facts = _gaap(Revenues=total, **{CONTRACT: contract})
+    q = build_financials(facts)
+    assert ttm_figures(q)["revenue_ttm"] == 120 + 105 + 115 + 125
+    assert _revenues(facts, "annual") == {"2025-12-31": 490}
+
+
 def test_screener_revenue_covers_statement_tags():
     from argus.providers.sec_edgar import CONCEPTS
-    from argus.services.screener import REVENUE
+    from argus.services.screener import CONTRACT_REVENUE, OTHER_REVENUE, REVENUE_FALLBACK_TAGS, TOTAL_REVENUE
 
     revenue = next(c for c in CONCEPTS if c.field == "revenue")
     us_gaap = [t for t in (*revenue.tags, *revenue.fallback) if t != "Revenue"]  # ifrs-full has no frames
-    assert set(us_gaap) <= set(REVENUE)
+    assert set(us_gaap) <= {TOTAL_REVENUE, CONTRACT_REVENUE, *REVENUE_FALLBACK_TAGS, *OTHER_REVENUE}
 
 
 class _Fund:

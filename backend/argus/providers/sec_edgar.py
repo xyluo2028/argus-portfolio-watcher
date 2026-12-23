@@ -125,6 +125,13 @@ class Concept:
 # tax, so it only counts when a company tags nothing else for the period, as Rambus and BioCryst do.
 REVENUE_TAGS = ("RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet")
 REVENUE_FALLBACK_TAGS = ("RevenueFromContractWithCustomerIncludingAssessedTax",)
+# A filer tagging both usually means the total by the second and one line of it by the first (B-265: LNG,
+# PAYX; AMT's contract revenue is a tenth of its total). See revenue_is_partial and total_first.
+CONTRACT_REVENUE, TOTAL_REVENUE = REVENUE_TAGS[:2]
+# Pairs that add up to total revenue: (costs, profit). OperatingExpenses is all costs at utilities (ED);
+# where it leaves out the cost of sales, the sum matches neither tag.
+REVENUE_IDENTITIES = (("CostsAndExpenses", "OperatingIncomeLoss"), ("OperatingExpenses", "OperatingIncomeLoss"),
+                      ("CostOfRevenue", "GrossProfit"), ("CostOfGoodsAndServicesSold", "GrossProfit"))
 # The us-gaap capex tags, shared with the screener (B-262: PNW and other utilities tag only the second).
 CAPEX_TAGS = ("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets")
 
@@ -379,6 +386,83 @@ def _pick_series(facts: dict, concept: Concept) -> tuple[list[dict], str | None]
     return (best[1], best[2]) if best else ([], None)
 
 
+def revenue_is_partial(pairs: list[tuple[float, float, bool, list[tuple[str, float]]]]) -> bool:
+    """Whether a filer's `Revenues` is not its total but one line of it (B-265), shared with the screener.
+    `pairs`: for each period tagged both ways, `Revenues`, contract revenue, whether one filing reports
+    both, and the sums of costs and profit (REVENUE_IDENTITIES) as (profit tag, sum). Size alone can't tell: hedging losses take
+    a true total below contract revenue (LNG, OXY, and WMB in every period). So the filer's own costs plus
+    profit decide where they match one tag and not the other (NTAP's and LE's `Revenues` is a segment's;
+    HAS's is above its net revenue); gross profit doesn't vouch for contract revenue below `Revenues`, as
+    it is often worked out on product sales alone (DDS leaves out service charges). Without that, hedges swing both ways, so a `Revenues` below contract
+    revenue in three quarters of the periods is a part (ARES), judged within filings: across them a
+    restatement for a sold business looks the same (KN)."""
+    differ = [(t, c, same, sums) for t, c, same, sums in pairs if abs(t - c) > 5e-4 * abs(c)]
+    votes = 0
+    for t, c, _, sums in differ:
+        tol = min(abs(t - c) / 5, 1e-3 * max(abs(t), abs(c)))
+        votes += (any(abs(s - c) <= tol and (profit != "GrossProfit" or c > t) for profit, s in sums)
+                  - any(abs(s - t) <= tol for _, s in sums))
+    if votes:
+        return votes > 0
+    below = [t < c for t, c, same, _ in differ if same]
+    return bool(below) and sum(below) >= 0.75 * len(below)
+
+
+def total_first(total: set, contract: set) -> bool:
+    """Which of the two tags a run of periods takes its revenue from, given the needed periods each covers:
+    `Revenues`, unless only contract revenue covers them all (SRE leaves `Revenues` out of some quarters),
+    so growth and TTM don't mix the two. The other tag then only fills periods the first leaves empty."""
+    return contract <= total or not total <= contract
+
+
+def _both_revenues(facts: dict, picked: list[dict], period: str) -> tuple[dict[date, float], set[date]] | None:
+    """Revenue per period end for a filer that tags both `Revenues` and contract revenue, each tag's
+    quarters derived from its own facts only, and the ends withheld (series_for). None where `picked`
+    (_pick_series' choice, the tag with the newest data) stands: a filer with one of the two tags, one whose
+    newest revenue is under a third, or a partial `Revenues` that outlived contract revenue."""
+    total_rows, unit = _pick_series(facts, Concept("revenue", (TOTAL_REVENUE,)))
+    contract_rows, contract_unit = _pick_series(facts, Concept("revenue", (CONTRACT_REVENUE,)))
+    if not total_rows or not contract_rows or unit != contract_unit or not (picked is total_rows or picked is contract_rows):
+        return None
+    # A proxy's pay table tags any measure as `Revenues` (QNST's).
+    total_rows = [r for r in total_rows if "start" in r and (r.get("form", "") in REPORT_FORMS or not r.get("form"))]
+    since = max(date.fromisoformat(r["end"]) for r in picked) - timedelta(days=3 * 366)
+
+    def recent(rows: list[dict]) -> dict[tuple[date, date], float]:
+        return {k: v for k, (v, _) in _duration_rows(rows).items() if k[1] > since}
+
+    sums: dict[tuple[date, date], list[tuple[str, float]]] = {}
+    for pair in REVENUE_IDENTITIES:
+        costs, profit = (recent(_pick_series(facts, Concept(tag, (tag,)))[0]) for tag in pair)
+        for k in costs.keys() & profit.keys():
+            sums.setdefault(k, []).append((pair[1], costs[k] + profit[k]))
+
+    def reported(rows: list[dict]) -> dict[tuple[str | None, str, float], set[str]]:
+        out: dict[tuple[str | None, str, float], set[str]] = {}
+        for r in rows:
+            out.setdefault((r.get("start"), r["end"], float(r["val"])), set()).add(_filing(r))
+        return out
+
+    a, b, a_filings, b_filings = recent(total_rows), recent(contract_rows), reported(total_rows), reported(contract_rows)
+    pairs = []
+    for k in a.keys() & b.keys():
+        s, e = k[0].isoformat(), k[1].isoformat()
+        pairs.append((a[k], b[k], bool(a_filings[s, e, a[k]] & b_filings[s, e, b[k]]), sums.get(k, [])))
+    contract_withheld: set[date] = set()
+    contract = series_for(contract_rows, period, True, True, contract_withheld)
+    if revenue_is_partial(pairs):
+        return (contract, contract_withheld) if picked is contract_rows else None
+    total_withheld: set[date] = set()
+    total = series_for(total_rows, period, True, True, total_withheld)
+    # The periods growth and TTM read: two years, or eight quarters.
+    needed = set(sorted(total.keys() | contract.keys(), reverse=True)[:8 if period == "quarterly" else 2])
+    if total_first(total.keys() & needed, contract.keys() & needed):
+        first, other, gone = total, contract, total_withheld
+    else:
+        first, other, gone = contract, total, contract_withheld
+    return {end: v for end, v in other.items() if end not in gone} | first, gone
+
+
 def _duration_rows(rows: list[dict]) -> dict[tuple[date, date], tuple[float, str]]:
     """Dedupe by (start, end): financial reports over other filings, a full year from an annual report
     over a 10-Q's copy, then the latest (restatements win). A 10-Q has no full-year column, so a year it
@@ -577,6 +661,8 @@ def build_financials(facts: dict, period: str = "quarterly", limit: int = 8, tod
             rows = [r for r in rows if r.get("form", "") in REPORT_FORMS or not r.get("form")]
         values = series_for(rows, period, concept.additive, concept.positive,
                             withheld.setdefault(concept.field, set()), concept.trust_annual)
+        if concept.field == "revenue" and (both := _both_revenues(facts, rows, period)):
+            values, withheld["revenue"] = both
         if concept.fallback:
             spare, spare_unit = _pick_series(facts, Concept(concept.field, concept.fallback, concept.additive))
             if concept.less:

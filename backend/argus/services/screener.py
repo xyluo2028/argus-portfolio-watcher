@@ -27,17 +27,22 @@ from pathlib import Path
 from argus.providers.base import ProviderError
 from argus.providers.sec_edgar import (
     CAPEX_TAGS,
+    CONTRACT_REVENUE,
     REVENUE_FALLBACK_TAGS,
+    REVENUE_IDENTITIES,
     REVENUE_TAGS,
     SPLIT_MIN_RATIO,
     STALE_QUARTER_DAYS,
+    TOTAL_REVENUE,
+    revenue_is_partial,
+    total_first,
 )
 
 log = logging.getLogger("argus.screener")
 
-# The statements' revenue tags plus ones that may be a component; safe here since a screen takes the largest.
-REVENUE = (*REVENUE_TAGS, *REVENUE_FALLBACK_TAGS,
-           "OperatingLeasesIncomeStatementLeaseRevenue", "RevenuesNetOfInterestExpense")
+# Beside the statements' choice between total and contract revenue (pick_revenue): tags that may be a
+# component; safe here since a screen takes the largest.
+OTHER_REVENUE = (*REVENUE_TAGS[2:], "OperatingLeasesIncomeStatementLeaseRevenue", "RevenuesNetOfInterestExpense")
 # Banks rarely tag total revenue: it is net interest income plus noninterest income.
 BANK_REVENUE = ("InterestIncomeExpenseNet", "NoninterestIncome")
 # Net income attributable to the parent, which the statements show. Frames serve each company's latest-filed
@@ -57,6 +62,7 @@ QUARTERLY = ("revenue", "operating_income", "net_income", "eps_diluted")
 FUNDAMENTALS_MAX_AGE_S = 7 * 24 * 3600
 MAX_SKIPPED_FRAMES = 0.2  # share of a build's frames SEC may fail on before the build counts as failed
 PRICES_MAX_AGE_S = 4 * 3600
+UNIVERSE_VERSION = 1  # bump when a build's figures change, so a saved universe is rebuilt (B-265)
 
 # Fields a screen can filter or sort on, with a label and unit for the UI.
 FIELDS = {
@@ -344,6 +350,70 @@ def derive_fiscal_q4(frames: dict[str, dict[str, dict[int, float]]], annual: dic
     return derived
 
 
+def pick_revenue(total: dict[str, dict[int, dict]], contract: dict[str, dict[int, dict]], sums: dict[str, dict[int, list[tuple[str, float]]]],
+                 years: list[str], quarters: list[str], needed: list[str],
+                 ) -> tuple[dict[str, dict[int, dict]], dict[str, dict[int, dict]], dict[str, dict[int, str]]]:
+    """Revenue facts per period from the `Revenues` and contract revenue frames ({period: {cik: fact}}), by
+    the statements' rules (revenue_is_partial, total_first), so both surfaces show one figure (B-265: the
+    larger of the two took LNG's contract revenue for one quarter of its TTM). `years` and `quarters` name
+    the periods (years oldest first; the last may not have closed); `needed` are the quarters growth and
+    TTM may use; `sums`: {period: {cik: [(profit tag, costs + profit)]}}.
+    Returns the facts; the years' facts on the quarters' tag for the companies whose years come from the
+    other one (SRE), as TTM adds quarters to a year; and the fiscal fourth quarters derived within one tag,
+    as derive_fiscal_q4 returns them."""
+    both = set().union(*(f.keys() for f in total.values())) & set().union(*(f.keys() for f in contract.values()))
+    # Each tag's fiscal fourth quarters first, from its own facts, so a tag isn't found lacking one.
+    tags, derived = [], []
+    for by_period in (total, contract):
+        facts = {p: {cik: f for cik, f in by_period.get(p, {}).items() if f["val"] is not None} for p in (*years, *quarters)}
+        mine = {p: {cik: f for cik, f in facts[p].items() if cik in both} for p in facts}
+        vals = {p: {cik: f["val"] for cik, f in mine[p].items()} for p in mine}
+        spans = {int(y[2:]): {cik: (f.get("start"), f.get("end")) for cik, f in mine[y].items()} for y in years}
+        q4 = derive_fiscal_q4({"revenue": (q := {p: vals[p] for p in quarters})}, {int(y[2:]): {"revenue": vals[y]} for y in years},
+                              spans, set(needed), {p: {cik: f["end"] for cik, f in mine[p].items() if f.get("end")} for p in quarters})
+        for p, by_cik in q4.items():
+            for cik, end in by_cik.items():
+                facts[p][cik] = {"val": q[p][cik], "end": end, "start": None, "accn": None}
+        tags.append(facts)
+        derived.append(q4)
+    total, contract = tags
+    partial, contract_years, contract_quarters = set(), set(), set()
+
+    def reads(cik: int) -> list[str]:
+        """The latest quarter, the quarters since the newest closed year and the same a year before, and
+        that year: what growth and TTM take from (as latest_quarters)."""
+        has = lambda p: total[p].get(cik) or contract[p].get(cik)  # noqa: E731
+        latest = next((_quarter_index(p) for p in sorted(needed, key=_quarter_index, reverse=True) if has(p)), None)
+        fy = next((y for y in reversed(years) if has(y)), None)
+        if latest is None or fy is None:
+            return [p for p in (*needed, fy) if p]
+        y, q = _closing_quarter(has(fy).get("end"), int(fy[2:]))
+        since = {latest, *range(y * 4 + q, latest + 1)}
+        return [fy, *(p for i in since for p in (_period(i), _period(i - 4)) if p in total)]
+
+    for cik in both:
+        pairs = [(a["val"], b["val"], a.get("accn") is not None and a.get("accn") == b.get("accn"), sums.get(p, {}).get(cik, []))
+                 for p in (*years, *quarters) if (a := total[p].get(cik)) and (b := contract[p].get(cik))]
+        if revenue_is_partial(pairs):
+            partial.add(cik)
+            continue
+        for periods, into in ((years[:2], contract_years), (reads(cik), contract_quarters)):
+            if not total_first({p for p in periods if cik in total[p]}, {p for p in periods if cik in contract[p]}):
+                into.add(cik)
+    whole = {p: {cik: f for cik, f in total[p].items() if cik not in partial} for p in total}
+
+    def merged(p: str, contract_first: set[int]) -> dict[int, dict]:
+        return contract[p] | whole[p] | {cik: contract[p][cik] for cik in contract_first & contract[p].keys()}
+
+    out = {y: merged(y, contract_years) for y in years} | {p: merged(p, contract_quarters) for p in quarters}
+    as_quarters = {y: {cik: f for cik, f in merged(y, contract_quarters).items() if cik in both and f is not out[y][cik]} for y in years}
+    q4_ends: dict[str, dict[int, str]] = {}
+    for facts, q4 in zip(tags, derived, strict=True):
+        for p, by_cik in q4.items():
+            q4_ends.setdefault(p, {}).update({cik: end for cik, end in by_cik.items() if out[p].get(cik) is facts[p][cik]})
+    return out, as_quarters, q4_ends
+
+
 def latest_quarters(frames: dict[str, dict[str, dict[int, float]]], periods: list[str], fiscal_year: int,
                     fy_end: dict[int, str] | None = None, ends: dict[str, dict[int, str]] | None = None,
                     next_year: dict[str, dict[int, float]] | None = None, next_fy_end: dict[int, str] | None = None,
@@ -441,6 +511,8 @@ def build_rows(tickers: list[dict], annual: dict[str, dict[int, float]], prior: 
         if odd:
             a = a | {"revenue": None, "gross_profit": None, "operating_income": None}
         base = lq.get("ttm_base", a)  # the newest closed fiscal year
+        if base is a and not odd and "ttm_base_revenue" in lq:  # on the quarters' revenue tag (pick_revenue)
+            base = a | {"revenue": lq["ttm_base_revenue"]}
         ttm = {k: base[k] + lq[f"{k}_delta"] if base.get(k) is not None and f"{k}_delta" in lq else None for k in QUARTERLY}
         if ttm["eps_diluted"] is not None and "eps_diluted_then" in lq:  # the year's other quarters weighted by shares
             rest, _ = rest_of_year_eps(base["eps_diluted"], base.get("diluted_shares"), lq["eps_diluted_then"])
@@ -591,12 +663,12 @@ class ScreenerService:
             return {"built": False}
         return {"built": True, "fundamentals_at": u["fundamentals_at"], "prices_at": u.get("prices_at"),
                 "fiscal_year": u["fiscal_year"], "companies": len(u["rows"]),
-                "stale": time.time() - u["fundamentals_ts"] > FUNDAMENTALS_MAX_AGE_S,
+                "stale": u.get("version") != UNIVERSE_VERSION or time.time() - u["fundamentals_ts"] > FUNDAMENTALS_MAX_AGE_S,
                 "prices_stale": time.time() - u.get("prices_ts", 0) > PRICES_MAX_AGE_S,
                 "skipped_frames": u.get("skipped_frames", [])}
 
     def build(self, progress: Callable[[str], None] = lambda _: None, today: date | None = None) -> dict:
-        """Fetch frames (about 230 SEC requests, each cached a week) and prices; save the universe."""
+        """Fetch frames (about 240 SEC requests, each cached a week) and prices; save the universe."""
         today = today or datetime.now(UTC).date()
         year = today.year - 1  # the latest calendar year most companies have reported in full
         progress("SEC ticker map")
@@ -620,33 +692,33 @@ class ScreenerService:
 
         spans: dict[int, dict[int, tuple[str, str]]] = {}  # {FY: {cik: its revenue fact's (start, end)}}
 
-        def best(concepts: tuple[str, ...], period: str, ends: dict[int, str] | None = None,
-                 span: dict[int, tuple[str, str]] | None = None) -> dict[int, float]:
-            """The largest value across alternative tags: companies often tag a revenue *component*
-            (e.g. contract revenue at a REIT) besides the total, and the total is never smaller."""
+        def best(concepts: tuple[str, ...], period: str) -> dict[int, float]:
+            """The largest value across alternative tags."""
             out: dict[int, float] = {}
             for c in concepts:
                 for cik, f in frame(c, "USD", period).items():
                     if f["val"] is not None and (cik not in out or f["val"] > out[cik]):
                         out[cik] = f["val"]
-                        if ends is not None and f.get("end"):
-                            ends[cik] = f["end"]
-                        if span is not None:
-                            span[cik] = (f.get("start"), f.get("end"))
             return out
 
-        def revenue(period: str, ends: dict[int, str] | None = None, span: dict[int, tuple[str, str]] | None = None) -> dict[int, float]:
-            out = best(REVENUE, period, ends, span)
+        def revenue(period: str, picked: dict[str, dict[int, dict]], ends: dict[int, str] | None = None,
+                    span: dict[int, tuple[str, str]] | None = None) -> dict[int, float]:
+            """Revenue from pick_revenue's facts, or a larger value under the tags that can hold a total it
+            misses: companies often tag a revenue *component* besides it, which is never larger."""
+            facts = dict(picked[period])
+            others = [frame(c, "USD", period) for c in OTHER_REVENUE]
             nii, fees = (frame(c, "USD", period) for c in BANK_REVENUE)
-            for cik in nii.keys() & fees.keys():
-                bank = (nii[cik]["val"] or 0) + (fees[cik]["val"] or 0)
-                if bank > out.get(cik, 0):
-                    out[cik] = bank
-                    if ends is not None and nii[cik].get("end"):
-                        ends[cik] = nii[cik]["end"]
-                    if span is not None:
-                        span[cik] = (nii[cik].get("start"), nii[cik].get("end"))
-            return out
+            others.append({cik: nii[cik] | {"val": (nii[cik]["val"] or 0) + (fees[cik]["val"] or 0)} for cik in nii.keys() & fees.keys()})
+            for by_cik in others:
+                for cik, f in by_cik.items():
+                    if f["val"] is not None and (cik not in facts or f["val"] > facts[cik]["val"]):
+                        facts[cik] = f
+            for cik, f in facts.items():
+                if ends is not None and f.get("end"):
+                    ends[cik] = f["end"]
+                if span is not None:
+                    span[cik] = (f.get("start"), f.get("end"))
+            return {cik: f["val"] for cik, f in facts.items()}
 
         recent = []  # the three most recent calendar quarters, newest first ("CY2026Q3")
         y, q = today.year, (today.month - 1) // 3  # the quarter before the current one
@@ -707,9 +779,27 @@ class ScreenerService:
 
         annual, prior, nxt = {}, {}, {}  # nxt: the fiscal years after `year` that have already closed
         progress(f"annual figures, calendar {year}")
-        annual["revenue"] = revenue(f"CY{year}", fy_end, spans.setdefault(year, {}))
-        prior["revenue"] = revenue(f"CY{year - 1}", span=spans.setdefault(year - 1, {}))
-        nxt["revenue"] = revenue(f"CY{year + 1}", span=spans.setdefault(year + 1, {}))
+        rev_years, rev_quarters = [f"CY{y_}" for y_ in (year - 1, year, year + 1)], [*periods, *support]
+        by_tag = {c: {p: frame(c, "USD", p) for p in (*rev_years, *rev_quarters)} for c in (TOTAL_REVENUE, CONTRACT_REVENUE, *REVENUE_FALLBACK_TAGS)}
+        contract = by_tag[CONTRACT_REVENUE]
+        for c in REVENUE_FALLBACK_TAGS:  # the larger: some move between the two (RRX), or slip a unit in one (PLXS)
+            for p, f in by_tag[c].items():
+                contract[p] = contract[p] | {cik: x for cik, x in f.items() if x["val"] is not None
+                                             and ((contract[p].get(cik) or {}).get("val") is None or x["val"] > contract[p][cik]["val"])}
+        sums: dict[str, dict[int, list[tuple[str, float]]]] = {p: {} for p in rev_years[:2]}  # two years tell a total from a part
+        for pair in REVENUE_IDENTITIES:
+            for p in sums:
+                costs, profit = (frame(c, "USD", p) for c in pair)
+                for cik in costs.keys() & profit.keys():
+                    if costs[cik]["val"] is not None and profit[cik]["val"] is not None:
+                        sums[p].setdefault(cik, []).append((pair[1], costs[cik]["val"] + profit[cik]["val"]))
+        picked, as_quarters, q4_ends = pick_revenue(by_tag[TOTAL_REVENUE], contract, sums, rev_years, rev_quarters, periods)
+        annual["revenue"] = revenue(f"CY{year}", picked, fy_end, spans.setdefault(year, {}))
+        prior["revenue"] = revenue(f"CY{year - 1}", picked, span=spans.setdefault(year - 1, {}))
+        nxt["revenue"] = revenue(f"CY{year + 1}", picked, span=spans.setdefault(year + 1, {}))
+        # The years as TTM and the derived quarters need them: on the tag the quarters are on
+        ttm_years = {y_: d["revenue"] | {cik: v for cik, v in revenue(f"CY{y_}", as_quarters).items() if cik in as_quarters[f"CY{y_}"]}
+                     for d, y_ in ((annual, year), (prior, year - 1), (nxt, year + 1))}
         for k, concepts in ANNUAL.items():
             if k == "net_income":
                 annual[k] = net_income(f"CY{year}")
@@ -731,18 +821,23 @@ class ScreenerService:
             d["diluted_shares"] = shares(f"CY{y_}")
 
         progress("latest quarters")
-        flows = {"revenue": lambda p: revenue(p, q_ends.setdefault(p, {})), "operating_income": lambda p: best(ANNUAL["operating_income"], p),
+        flows = {"revenue": lambda p: revenue(p, picked, q_ends.setdefault(p, {})), "operating_income": lambda p: best(ANNUAL["operating_income"], p),
                  "net_income": net_income, "eps_diluted": eps}
         frames = {k: {p: fetch(p) for p in [*periods, *support]} for k, fetch in flows.items()}
         q_shares = {p: shares(p) for p in [*periods, *support]}
-        years = {year - 1: {"revenue": prior["revenue"], "operating_income": prior_operating, "net_income": prior["net_income"],
+        years = {year - 1: {"revenue": ttm_years[year - 1], "operating_income": prior_operating, "net_income": prior["net_income"],
                             "eps_diluted": prior["eps_diluted"], "diluted_shares": prior["diluted_shares"]},
-                 year: annual, year + 1: nxt}
+                 year: annual | {"revenue": ttm_years[year]}, year + 1: nxt | {"revenue": ttm_years[year + 1]}}
         derived = derive_fiscal_q4(frames, years, spans, set(periods), q_ends, q_shares)
-        for p, by_cik in derived.items():
-            q_ends.setdefault(p, {}).update(by_cik)
+        for found in (derived, q4_ends):
+            for p, by_cik in found.items():
+                q_ends.setdefault(p, {}).update(by_cik)
+        for p, by_cik in q4_ends.items():
+            derived.setdefault(p, {}).update(by_cik)
         next_fy_end = {cik: end for cik, (start, end) in spans[year + 1].items() if full_year(start, end)}
-        latest = latest_quarters(frames, recent, year, fy_end, q_ends, nxt, next_fy_end, derived, q_shares)
+        latest = latest_quarters(frames, recent, year, fy_end, q_ends, years[year + 1], next_fy_end, derived, q_shares)
+        for cik in as_quarters[f"CY{year}"].keys() & latest.keys():
+            latest[cik]["ttm_base_revenue"] = ttm_years[year][cik]
 
         progress("latest balance sheets")
         quarters = [f"{p}I" for p in recent]  # their quarter-end instants
@@ -758,7 +853,7 @@ class ScreenerService:
         if len(skipped) > fetched[0] * MAX_SKIPPED_FRAMES:
             raise ProviderError(f"SEC failed on {len(skipped)} of {fetched[0]} frames, the last {skipped[-1]}")
         rows = build_rows(tickers, annual, prior, instant, latest, year, fy_end)
-        universe = {"fiscal_year": year, "fundamentals_at": datetime.now(UTC).isoformat(),
+        universe = {"version": UNIVERSE_VERSION, "fiscal_year": year, "fundamentals_at": datetime.now(UTC).isoformat(),
                     "fundamentals_ts": time.time(), "rows": rows, "skipped_frames": skipped}
         self._save(universe)
         return self.refresh_prices(progress)
