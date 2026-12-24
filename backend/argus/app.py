@@ -1742,7 +1742,8 @@ class Argus:
             periods = []
         today = datetime.now(NY).date()
         yahoo = self.events.report_history(sym)
-        if not periods:  # no SEC data (foreign filer, not configured): use Yahoo's report dates
+        estimated = not periods
+        if estimated:  # no SEC data (foreign filer, not configured): use Yahoo's report dates
             past = [date.fromisoformat(r["date"]) for r in yahoo if r["date"] <= today.isoformat()][-limit:]
             periods = [(d - timedelta(days=30)).isoformat() for d in past]
         self.events.refresh([sym])
@@ -1758,7 +1759,8 @@ class Argus:
         close = session_close_from_quote(max(bars, default=None), q, last_session)
         if close is not None:
             bars[last_session] = (q.open or close, close)
-        built = earnings_mod.build(periods, yahoo, calendar, results, bars, today, quotes.get(sym), status["session"])
+        built = earnings_mod.build(periods, yahoo, calendar, results, bars, today, quotes.get(sym), status["session"],
+                                   estimated)
         # The next report is the one every list shows, from the calendar; Yahoo's only when that has none.
         nx = built["next"]
         if cal := self._last_and_next(self.events.with_results([dict(r) for r in calendar])).get(sym, {}).get("next"):

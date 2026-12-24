@@ -29,6 +29,7 @@ LATE_DAYS = 45  # a report date this recent that passed without a result is stil
 # by days (PAYX: 12-17, reported 12-22). A quarter's other item 2.02 filings are mostly preliminary
 # results 10-36 days ahead of the report, so the reach back is short.
 CONFIRM_BEFORE_DAYS, CONFIRM_AFTER_DAYS = 5, 14
+PERIOD_SLACK_DAYS = 10  # a 52/53-week quarter may end this long after the calendar quarter it stands for
 IN_LINE = 0.005  # |actual - estimate| below this (per share) counts as in line
 
 
@@ -131,29 +132,49 @@ def has_result(row: dict) -> bool:
     return any(row.get(k) is not None for k in ("epsActual", "revenueActual", "eps_actual"))
 
 
-def _pair_results(reports: dict[date, dict], results: dict[date, dict]) -> dict[date, dict]:
-    """Finnhub EPS results by report date. A result's `period` is a quarter end near its report but
-    not reliably the fiscal one (NVDA's quarter ended Jul 26 is filed as Sep 30), so pair each with
-    a report from 100 days before to 45 days after it, closest pairs first, each used once. Not with
-    a calendar row Finnhub labels as another quarter: that report's result isn't in yet."""
+def _pair_results(reports: dict[date, dict], results: dict[date, dict],
+                  periods: set[date] | None = None) -> dict[date, dict]:
+    """Finnhub EPS results by report date, each used once. A result's `period` is the end of the calendar
+    quarter its fiscal quarter ends in, so distance alone can't place it: 03-31 is NVDA's quarter ended
+    Jan 25, reported Feb 25, but not LNG's, whose Feb 26 report is for Dec 31 (B-268). With the fiscal quarter
+    ends (`periods`) a result goes to the first report within MATCH_DAYS after its own, one known to have
+    happened first. Without them the closest pairs go first, from 100 days before a report to 45 after it.
+    Never to a calendar row Finnhub labels as another quarter: that report's result isn't in yet."""
     def other_quarter(r: date, p: date) -> bool:
         a, b = reports[r].get("calendar") or {}, results[p]
         return any(a.get(k) and b.get(k) and a[k] != b[k] for k in ("quarter", "year"))
-    pairs = sorted((abs((p - r).days), r, p) for r in reports for p in results
-                   if -100 <= (p - r).days <= 45 and not other_quarter(r, p))
+    if periods:
+        ends = {p: _fiscal_end(p, periods) for p in results}
+        pairs = sorted((not _confirmed(reports[r]), (r - q).days, r, p) for r in reports for p, q in ends.items()
+                       if q and q < r <= q + timedelta(days=MATCH_DAYS) and not other_quarter(r, p))
+    else:
+        pairs = sorted((False, abs((p - r).days), r, p) for r in reports for p in results
+                       if -100 <= (p - r).days <= 45 and not other_quarter(r, p))
     out: dict[date, dict] = {}
     taken: set[date] = set()
-    for _, r, p in pairs:
+    for *_, r, p in pairs:
         if r not in out and p not in taken:
             out[r] = results[p]
             taken.add(p)
     return out
 
 
+def _fiscal_end(period: date, periods: set[date]) -> date | None:
+    """The fiscal quarter end behind a Finnhub `period`: the last one up to it, or a few days past it for
+    52/53-week years (Jan 3). Carried on from the last filed one before it when that quarter isn't filed
+    yet; None when it is older than all of them."""
+    limit = period + timedelta(days=PERIOD_SLACK_DAYS)
+    q = max((p for p in periods if p <= limit), default=None)
+    while q and (after := _next_quarter(q)) <= limit:
+        q = after
+    return q
+
+
 def build(periods: list[str], yahoo: list[dict], calendar: list[dict], results: list[dict],
           bars: dict[date, tuple[float, float]], today: date, quote: Quote | None = None,
-          session: str = "closed") -> dict:
-    """Match reports to quarter ends (`periods`, ISO dates) and describe each.
+          session: str = "closed", estimated: bool = False) -> dict:
+    """Match reports to quarter ends (`periods`, ISO dates; `estimated` when guessed from the report
+    dates, not filed) and describe each.
 
     yahoo: [{"date", "hour", "eps_estimate", "eps_actual"}]; calendar: earnings events (Finnhub field
     names); results: Finnhub EPS history ({"period", "epsActual", "epsEstimate"}). Returns
@@ -175,10 +196,11 @@ def build(periods: list[str], yahoo: list[dict], calendar: list[dict], results: 
             reports[same]["calendar"] = e
             reports[same]["hour"] = e.get("hour") or reports[same]["hour"]
     by_period = {date.fromisoformat(r["period"]): r for r in results if r.get("period")}
-    paired = _pair_results({d: r for d, r in reports.items() if d <= today}, by_period)
+    ends = {date.fromisoformat(x) for x in periods}
+    paired = _pair_results({d: r for d, r in reports.items() if d <= today}, by_period, None if estimated else ends)
 
     out = []
-    for p in sorted(_quarters({date.fromisoformat(x) for x in periods}, reports, paired, today), reverse=True):
+    for p in sorted(_quarters(ends, reports, paired, today), reverse=True):
         due = sorted(d for d in reports if p < d <= p + timedelta(days=MATCH_DAYS) and d <= today)
         if not due:
             continue

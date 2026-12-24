@@ -104,6 +104,54 @@ def test_finnhub_results_pair_with_the_nearest_report_even_when_mislabeled():
         [("2026-07-26", 2.14, "adjusted"), ("2026-04-26", 1.79, "adjusted")]
 
 
+def _eps_actuals(periods, reports, results, today, calendar=()):
+    """{quarter end: (EPS actual, basis)} from (date, Yahoo EPS) reports and (period, quarter, year, EPS) results."""
+    out = build(periods, [{"date": d, "hour": "amc", "eps_estimate": 1.0, "eps_actual": a} for d, a in reports],
+                list(calendar), [{"period": p, "quarter": q, "year": y, "epsActual": a, "epsEstimate": 1.0}
+                                 for p, q, y, a in results], {}, today)
+    return {r["period_end"]: (r["eps_actual"], r["eps_basis"]) for r in out["reports"]}
+
+
+def test_a_late_february_report_gets_its_own_quarters_result():
+    # LNG: Q4 reported Feb 26, nearer to Q1's period end (Mar 31) than to its own or than Q1's report is (B-268).
+    reports = [("2025-10-30", 2.65), ("2026-02-26", 2.59), ("2026-05-07", 9.17), ("2026-08-06", 3.02), ("2026-10-29", 3.62)]
+    results = [("2025-12-31", 4, 2025, 10.68), ("2026-03-31", 1, 2026, -16.75), ("2026-06-30", 2, 2026, 14.65),
+               ("2026-09-30", 3, 2026, 5.65)]
+    periods = ["2026-09-30", "2026-06-30", "2026-03-31", "2025-12-31", "2025-09-30"]
+    want = {"2026-09-30": (5.65, "adjusted"), "2026-06-30": (14.65, "adjusted"), "2026-03-31": (-16.75, "adjusted"),
+            "2025-12-31": (10.68, "adjusted"), "2025-09-30": (2.65, "reported")}
+    assert _eps_actuals(periods, reports, results, date(2026, 12, 23)) == want
+    # The same while the newest 10-Qs aren't filed, or a filed quarter is missing.
+    assert _eps_actuals(periods[2:], reports, results, date(2026, 12, 23)) == want
+    assert _eps_actuals([p for p in periods if p != "2025-12-31"], reports, results, date(2026, 12, 23)) == want
+    # Q1's result before Q1's report is known: not the February report's.
+    assert _eps_actuals(periods[3:], reports[:2], results[1:2], date(2026, 5, 8))["2025-12-31"] == (2.59, "reported")
+
+
+@pytest.mark.parametrize("periods, reports", [
+    # NVDA, INTU: fiscal quarters end one month into the calendar quarter Finnhub files them under.
+    (["2026-10-25", "2026-07-26", "2026-04-26", "2026-01-25"], ["2026-11-17", "2026-08-26", "2026-05-20", "2026-02-25"]),
+    (["2026-10-31", "2026-07-31", "2026-04-30", "2026-01-31"], ["2026-11-19", "2026-08-25", "2026-05-20", "2026-02-26"]),
+    # A 52/53-week year whose quarters end just past the calendar ones.
+    (["2026-10-03", "2026-07-04", "2026-04-04", "2026-01-03"], ["2026-10-29", "2026-07-30", "2026-04-30", "2026-02-26"]),
+])
+def test_results_follow_the_fiscal_quarter_not_the_calendar_one(periods, reports):
+    # Finnhub files Jan 25 and Jan 31 under Mar 31, but Jan 3 under Dec 31.
+    ends = ["2026-12-31", "2026-09-30", "2026-06-30", "2026-03-31"] if periods[-1] > "2026-01-10" else \
+        ["2026-09-30", "2026-06-30", "2026-03-31", "2025-12-31"]
+    results = [(p, None, None, eps) for p, eps in zip(ends, (4.0, 3.0, 2.0, 1.0), strict=True)]
+    want = dict(zip(periods, [(x, "adjusted") for x in (4.0, 3.0, 2.0, 1.0)], strict=True))
+    for known in (periods, periods[2:]):  # all filed, or the last two not yet
+        assert _eps_actuals(known, [(d, 9.0) for d in reports], results, date(2026, 12, 23)) == want
+
+
+def test_a_result_goes_to_the_report_that_happened_not_a_passed_date():
+    late = {"date": "2026-12-17", "epsEstimate": 1.2986, "quarter": 2, "year": 2027}
+    results = [("2026-12-31", 2, 2027, 1.31)]
+    assert _eps_actuals(["2026-11-30"], [("2026-12-22", 1.3)], results, date(2026, 12, 23), [late]) == \
+        {"2026-11-30": (1.31, "adjusted")}
+
+
 class _Calendar:
     """Finnhub's earnings calendar, answering whatever `rows` holds at the time."""
 
