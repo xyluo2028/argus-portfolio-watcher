@@ -351,6 +351,10 @@ class SecEdgarProvider:
             cache.write_text(json.dumps(got))
         return got
 
+    def filed_ttm_for(self, cik: int) -> dict | None:
+        """filed_ttm from the company's facts (one request, cached for a day and shared with its statements)."""
+        return filed_ttm(self._fetch_json(FACTS_URL.format(cik=cik), f"CIK{cik:010d}.json", FACTS_MAX_AGE_S))
+
     def filings(self, symbol: str, today: date | None = None) -> dict | None:
         """From one read of EDGAR's submissions index (cached for a few hours): `status`, when the next
         10-Q/10-K is due and whether it's overdue (see filing_status), and `recent`, the filings that
@@ -1051,6 +1055,98 @@ def ttm_figures(financials: dict) -> dict[str, float | None]:
             prior = next((p for p in periods[1:] if _is_year((newest - date.fromisoformat(p["period_end"])).days)), None)
             if prior and prior.get("eps_diluted") is not None:
                 out["eps_growth_q_yoy_pct"] = eps_growth_pct(periods[0]["eps_diluted"], prior["eps_diluted"])
+    return out
+
+
+TTM_RESTATED = 0.01  # a year-ago year to date restated by more than this is on another basis than its year
+
+
+def _ttm_window(rows: list[dict], restated_ok: bool = False) -> tuple[tuple[date, date], ...] | None:
+    """The periods (year, year to date, the same year to date a year before) that give a TTM to the newest
+    period `rows` report, as the year + the second - the third; the year alone when nothing is newer. The
+    window runs from the day after the third to the end of the second, so no week is missing or counted
+    twice whatever the quarters' lengths (12, 16 or 17 weeks, a 53-week year). None when a period isn't
+    filed, the year isn't the one just before the year to date, or the filings disagree on the third one's
+    figure (discontinued operations taken out of the comparatives, but not of the year)."""
+    durations = _duration_rows(rows)
+    years = [k for k, (_, form) in durations.items() if _is_year((k[1] - k[0]).days) and form in ANNUAL_FORMS]
+    if not years:
+        return None
+    year, newest = max(years, key=lambda k: k[1]), max(end for _, end in durations)
+    if newest == year[1]:
+        return (year,)
+    now = (year[1] + timedelta(days=1), newest)
+    then = next((k for k in durations if k[0] == year[0] and k[1] < year[1] and _is_year((newest - k[1]).days)), None)
+    if now not in durations or then is None:
+        return None
+    filed = [float(r["val"]) for r in rows if (r.get("start"), r["end"]) == (then[0].isoformat(), then[1].isoformat())]
+    if not restated_ok and max(filed) - min(filed) > TTM_RESTATED * max(map(abs, filed)):
+        return None
+    return year, now, then
+
+
+def _quarter_to(durations: dict[tuple[date, date], tuple[float, str]], end: date) -> float | None:
+    """The fiscal quarter (12 to 17 weeks) ending on `end`: tagged, or one year to date less the one before."""
+    def ok(days: int) -> bool:
+        return 80 <= days <= 122
+    if tagged := [v for (s, e), (v, _) in durations.items() if e == end and ok((e - s).days)]:
+        return tagged[0]
+    return next((v - before for (s, e), (v, _) in durations.items() if e == end
+                 for (s2, e2), (before, _) in durations.items() if s2 == s and ok((end - e2).days)), None)
+
+
+def filed_ttm(facts: dict) -> dict | None:
+    """TTM revenue, operating income, net income and diluted EPS to the newest quarter in a company's own
+    facts, from its last full year and the years to date (see _ttm_window), for the screener, whose frames
+    hold one fiscal quarter per calendar quarter and no years to date. Lines as on the statements, in USD:
+    {"end", "revenue_q", "revenue_q_prev", "revenue", "operating_income", "net_income", "eps_diluted"}, a
+    line left None where its window isn't filed or ends elsewhere. None without a TTM revenue."""
+    concepts = {c.field: c for c in CONCEPTS}
+
+    def reports(concept: Concept, unit: str = "USD") -> list[dict]:
+        rows, got = _pick_series(facts, concept)
+        return [r for r in rows if "start" in r and r.get("form") in REPORT_FORMS] if got == unit else []
+
+    def total(durations: dict[tuple[date, date], tuple[float, str]], window: tuple[tuple[date, date], ...]) -> float:
+        year, *ytd = (durations[k][0] for k in window)
+        return year + (ytd[0] - ytd[1] if ytd else 0)
+
+    # On the statements' choice of revenue tag: the one whose year (and quarter) is the figure they show.
+    shown = {period: {p["period_end"]: p.get("revenue") for p in build_financials(facts, period)["periods"]}
+             for period in ("annual", "quarterly")}
+    best: tuple[date, dict[tuple[date, date], tuple[float, str]], tuple[tuple[date, date], ...]] | None = None
+    for tag in (TOTAL_REVENUE, CONTRACT_REVENUE, *REVENUE_TAGS[2:], *REVENUE_FALLBACK_TAGS):
+        rows = reports(Concept("revenue", (tag,)))
+        if not (window := _ttm_window(rows)):
+            continue
+        durations, end = _duration_rows(rows), window[1 if len(window) > 1 else 0][1]
+        quarter = shown["quarterly"].get(end.isoformat())
+        if shown["annual"].get(window[0][1].isoformat()) == durations[window[0]][0] \
+                and quarter in (None, _quarter_to(durations, end)) and (best is None or end > best[0]):
+            best = end, durations, window
+    if best is None or best[0].isoformat() < max(shown["quarterly"], default=""):
+        return None
+    end, revenue, window = best
+    prior = next((e for _, e in revenue if _is_year((end - e).days)), None)
+    out = {"end": end.isoformat(), "revenue": total(revenue, window), "revenue_q": _quarter_to(revenue, end),
+           "revenue_q_prev": _quarter_to(revenue, prior) if prior else None,
+           "operating_income": None, "net_income": None, "eps_diluted": None}
+    income = concepts["net_income"]
+    parts = _less(reports(Concept("net_income", income.fallback)), "USD", reports(Concept("net_income", income.less)), "USD")
+    for field, rows in (("operating_income", reports(concepts["operating_income"])),
+                        ("net_income", reports(income)), ("net_income", parts)):
+        if out[field] is None and _ttm_window(rows) == window:
+            out[field] = total(_duration_rows(rows), window)
+    basis = share_basis(facts)
+    eps = _rebase(reports(concepts["eps_diluted"], "USD/shares"), basis, per_share=True)
+    counts = _duration_rows(_rebase(reports(Concept("diluted_shares", DILUTED_SHARES_TAGS, additive=False), "shares"), basis, per_share=False))
+    if _ttm_window(eps, restated_ok=True) == window and all(k in counts for k in window):
+        # Each period's EPS by its share count, over the window's mean count: the count can move a lot within it.
+        per_share, signs = _duration_rows(eps), (1, 1, -1)
+        weights = [sign * ((k[1] - k[0]).days + 1) for k, sign in zip(window, signs, strict=False)]
+        shares = sum(w * counts[k][0] for k, w in zip(window, weights, strict=True)) / sum(weights)
+        if shares > 0:
+            out["eps_diluted"] = sum(sign * per_share[k][0] * counts[k][0] for k, sign in zip(window, signs, strict=False)) / shares
     return out
 
 

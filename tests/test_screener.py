@@ -942,3 +942,128 @@ def test_a_failed_build_is_reported_not_hidden_as_not_built(make_argus, monkeypa
     a.rebuild_screener()
     _wait(lambda: not a.job_running("screener"))
     assert a.screener_status()["built"] and a.screener_status()["last_error"] is None
+
+
+# B-270: 12-week quarters with one of 16 weeks. SEC frames hold one fact per company and calendar quarter,
+# so two fiscal quarters nearest the same one leave a hole beside it. Real figures in $M; (start, end, value, form, filed).
+CONTRACT = "RevenueFromContractWithCustomerExcludingAssessedTax"
+KROGER = [("2025-02-02", "2025-05-24", 45118, "10-Q", "2025-06-27"), ("2025-05-25", "2025-08-16", 33940, "10-Q", "2025-09-19"),
+          ("2025-08-17", "2025-11-08", 33859, "10-Q", "2025-12-12"), ("2025-02-02", "2025-08-16", 79058, "10-Q", "2025-09-19"),
+          ("2025-02-02", "2025-11-08", 112917, "10-Q", "2025-12-12"), ("2025-02-02", "2026-01-31", 147642, "10-K", "2026-03-31"),
+          ("2026-02-01", "2026-05-23", 46121, "10-Q", "2026-06-26"), ("2026-05-24", "2026-08-15", 34621, "10-Q", "2026-09-18"),
+          ("2026-02-01", "2026-08-15", 80742, "10-Q", "2026-09-18"), ("2026-08-16", "2026-11-07", 34874, "10-Q", "2026-12-11"),
+          ("2026-02-01", "2026-11-07", 115616, "10-Q", "2026-12-11"), ("2025-02-02", "2025-11-08", 112917, "10-Q", "2026-12-11")]
+KROGER_FRAMES = {"CY2025": 5, "CY2025Q2": 0, "CY2025Q3": 2, "CY2026Q2": 6, "CY2026Q3": 9}
+COSTCO = [("2024-09-02", "2024-11-24", 62151, "10-Q", "2024-12-18"), ("2024-11-25", "2025-02-16", 63723, "10-Q", "2025-03-13"),
+          ("2025-02-17", "2025-05-11", 63205, "10-Q", "2025-06-05"), ("2024-09-02", "2025-05-11", 189079, "10-Q", "2025-06-05"),
+          ("2024-09-02", "2025-08-31", 275235, "10-K", "2025-10-08"), ("2025-09-01", "2025-11-23", 67307, "10-Q", "2025-12-17"),
+          ("2025-11-24", "2026-02-15", 69597, "10-Q", "2026-03-11"), ("2026-02-16", "2026-05-10", 70527, "10-Q", "2026-06-03"),
+          ("2025-09-01", "2026-05-10", 207431, "10-Q", "2026-06-03"), ("2025-09-01", "2026-08-30", 303154, "10-K", "2026-10-07"),
+          ("2026-08-31", "2026-11-22", 75767, "10-Q", "2026-12-16")]
+COSTCO_FRAMES = {"CY2024Q4": 0, "CY2025": 4, "CY2025Q1": 2, "CY2025Q4": 5, "CY2026": 9, "CY2026Q1": 7}
+
+
+def _facts(rows, tag=CONTRACT, unit="USD"):
+    return {"facts": {"us-gaap": {tag: {"units": {unit: [
+        {"start": s, "end": e, "val": v, "form": form, "filed": filed, "accn": filed} for s, e, v, form, filed in rows]}}}}}
+
+
+def _facts_build(tmp_path, rows, frames, facts=None, today=date(2026, 12, 24)):
+    from argus.providers.base import ProviderError
+    from argus.providers.sec_edgar import filed_ttm
+
+    class Sec:
+        looked = 0
+
+        def company_tickers(self):
+            return TICKERS[:1]
+
+        def frame(self, concept, unit, period):
+            if concept != CONTRACT or period not in frames:
+                return {}
+            s, e, v, _, filed = rows[frames[period]]
+            return {1: {"val": v, "start": s, "end": e, "accn": filed}}
+
+        def filed_ttm_for(self, cik):
+            self.looked += 1
+            if facts == "down":
+                raise ProviderError("sec: HTTP 503")
+            return filed_ttm(facts or _facts(rows))
+
+    sec = Sec()
+    svc = sc.ScreenerService(tmp_path, sec, _FakeYahoo())
+    svc.build(today=today)
+    return svc.load()["rows"][0], sec.looked
+
+
+def test_kroger_ttm_when_a_16_week_quarter_crowds_out_the_next(tmp_path):
+    row, _ = _facts_build(tmp_path, KROGER, KROGER_FRAMES)
+    assert row["revenue_ttm"] == 147642 + 115616 - 112917 == 150341
+    assert (row["quarter_end"], row["revenue_q"], row["revenue_q_prev"]) == ("2026-11-07", 34874, 33859)
+    assert row["ttm_through"] == "Q3 2026"
+    down, _ = _facts_build(tmp_path, KROGER, KROGER_FRAMES, facts="down")  # the build stands, the TTM stays empty
+    assert down["revenue_ttm"] is None and down["revenue_q"] == 34874
+
+
+def test_costco_moves_on_to_the_quarter_the_frames_lack(tmp_path):
+    """Its frames stop at the quarter to 10 May, so the row read as stale beside current statements."""
+    row, _ = _facts_build(tmp_path, COSTCO, COSTCO_FRAMES)
+    assert row["revenue_ttm"] == 303154 + 75767 - 67307 == 311614
+    assert (row["quarter_end"], row["latest_quarter"], row["ttm_through"]) == ("2026-11-22", "Q4 2026", "Q4 2026")
+    assert (row["revenue_q"], row["revenue_q_prev"]) == (75767, 67307)
+    assert not sc.with_staleness(row, date(2026, 12, 24))["quarter_stale"]
+    # Right after the 10-K the TTM is the year itself, and its 16-week quarter the year less 36 weeks
+    oct_, _ = _facts_build(tmp_path, COSTCO[:-1], COSTCO_FRAMES, today=date(2026, 10, 20))
+    assert (oct_["revenue_ttm"], oct_["quarter_end"]) == (303154, "2026-08-30")
+    assert (oct_["revenue_q"], oct_["revenue_q_prev"]) == (303154 - 207431, 275235 - 189079)
+
+
+def test_companies_with_a_ttm_from_frames_are_not_looked_up(tmp_path):
+    quarters = [("2025-01-01", "2025-03-31"), ("2025-04-01", "2025-06-30"), ("2025-07-01", "2025-09-30"),
+                ("2026-01-01", "2026-03-31"), ("2026-04-01", "2026-06-30"), ("2026-07-01", "2026-09-30")]
+    rows = [(s, e, 100 + i, "10-Q", e) for i, (s, e) in enumerate(quarters)] + [("2025-01-01", "2025-12-31", 420, "10-K", "2026-02-01")]
+    frames = {"CY2025Q1": 0, "CY2025Q2": 1, "CY2025Q3": 2, "CY2026Q1": 3, "CY2026Q2": 4, "CY2026Q3": 5, "CY2025": 6}
+    row, looked = _facts_build(tmp_path, rows, frames)
+    assert row["revenue_ttm"] == 420 + 9 and looked == 0
+    # One 10-Q missing from SEC's data: the next one's nine months cover it
+    ytd = [("2025-01-01", "2025-09-30", 303, "10-Q", "2025-10-30"), ("2026-01-01", "2026-09-30", 312, "10-Q", "2026-10-30")]
+    del frames["CY2026Q2"]
+    row, looked = _facts_build(tmp_path, rows, frames, _facts([*rows[:4], *rows[5:], *ytd]))
+    assert row["revenue_ttm"] == 420 + 312 - 303 and looked == 1
+
+
+def test_filed_ttm_is_empty_rather_than_approximate():
+    from argus.providers.sec_edgar import filed_ttm
+
+    def ttm(rows):
+        got = filed_ttm(_facts(rows))
+        return got and got["revenue"]
+
+    assert ttm(KROGER) == 150341
+    gone = [r for r in KROGER if r[:2] != ("2026-02-01", "2026-11-07")]
+    assert ttm(gone) is None  # no year to date to the newest quarter: weeks would be missing
+    assert ttm([r for r in KROGER if r[:2] != ("2025-02-02", "2025-11-08")]) is None  # nor the year-ago one
+    assert ttm([r for r in KROGER if r[3] != "10-K"]) is None  # nor the year (a 10-Q's isn't one)
+    # Comparatives restated since (a business sold): the year still includes it
+    assert ttm([*KROGER[:-1], ("2025-02-02", "2025-11-08", 100000, "10-Q", "2026-12-11")]) is None
+    # A 53-week year: 371 days in the window, still end to end
+    long_year = [("2025-02-02", "2025-05-24", 160, "10-Q", "2025-06-27"), ("2025-02-02", "2026-02-07", 530, "10-K", "2026-04-01"),
+                 ("2026-02-08", "2026-05-30", 165, "10-Q", "2026-07-01")]
+    assert ttm(long_year) == 530 + 165 - 160
+
+
+def test_filed_ttm_weights_eps_and_takes_the_parents_income():
+    from argus.providers.sec_edgar import filed_ttm
+    periods = [("2025-02-02", "2025-11-08", "10-Q", "2025-12-12"), ("2025-02-02", "2026-01-31", "10-K", "2026-03-31"),
+               ("2026-02-01", "2026-11-07", "10-Q", "2026-12-11")]
+
+    def line(tag, vals, unit="USD"):
+        return _facts([(s, e, v, form, filed) for (s, e, form, filed), v in zip(periods, vals, strict=True)], tag, unit)["facts"]["us-gaap"]
+
+    facts = _facts(KROGER)
+    facts["facts"]["us-gaap"] |= line("ProfitLoss", (80, 110, 100)) | line("NetIncomeLossAttributableToNoncontrollingInterest", (8, 10, 9)) \
+        | line("OperatingIncomeLoss", (90, 130, 120)) | line("EarningsPerShareDiluted", (0.72, 1.0, 0.91), "USD/shares") \
+        | line("WeightedAverageNumberOfDilutedSharesOutstanding", (100, 100, 100), "shares")
+    got = filed_ttm(facts)
+    assert (got["net_income"], got["operating_income"]) == (100 + 91 - 72, 130 + 120 - 90)
+    assert got["eps_diluted"] == pytest.approx(1.0 + 0.91 - 0.72)

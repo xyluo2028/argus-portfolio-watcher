@@ -10,7 +10,9 @@ this year's quarters minus the same quarters a year earlier. Net income is the p
 the statements (attributable_income). TTM is anchored on each company's newest
 closed fiscal year (the year after the calendar year when that has ended, as at Apple or Microsoft), and
 a fiscal fourth quarter, which SEC frames lack whenever it was only filed inside the 10-K's full year, is
-derived as the year less its first three quarters (derive_fiscal_q4). The universe is rebuilt weekly in
+derived as the year less its first three quarters (derive_fiscal_q4). Frames hold one fiscal quarter per
+calendar quarter, so 12- and 16-week quarters (Costco, Kroger, AutoZone) push one another out; the few
+companies left without a TTM get it from their own facts (_fill_ttm). The universe is rebuilt weekly in
 the background; prices refresh every few hours.
 """
 
@@ -62,7 +64,9 @@ QUARTERLY = ("revenue", "operating_income", "net_income", "eps_diluted")
 FUNDAMENTALS_MAX_AGE_S = 7 * 24 * 3600
 MAX_SKIPPED_FRAMES = 0.2  # share of a build's frames SEC may fail on before the build counts as failed
 PRICES_MAX_AGE_S = 4 * 3600
-UNIVERSE_VERSION = 1  # bump when a build's figures change, so a saved universe is rebuilt (B-265)
+UNIVERSE_VERSION = 2  # bump when a build's figures change, so a saved universe is rebuilt (B-265, B-270)
+TWELVE_WEEK_DAYS = range(80, 87)  # start to end; a 13-week quarter is 90, a calendar one 89-91
+MAX_FACT_LOOKUPS = 100  # companies per build whose own facts are read for a TTM (about 60 need it)
 
 # Fields a screen can filter or sort on, with a label and unit for the UI.
 FIELDS = {
@@ -471,6 +475,26 @@ def latest_quarters(frames: dict[str, dict[str, dict[int, float]]], periods: lis
     return out
 
 
+def crowded_quarters(spans: dict[str, dict[int, tuple[str | None, str | None]]], revenue: dict[str, dict[int, float]]) -> set[int]:
+    """The companies on 12-week quarters whose frames have a hole between their first and last quarter.
+    SEC files each fact under the calendar quarter it is nearest, one per company, so when two fiscal
+    quarters are nearest the same one, only the later-filed is served and the calendar quarter beside it is
+    empty: Kroger's 16-week Q1 fills CY2026Q2 and its Q3 displaces its Q2 in CY2026Q3. `spans`: {period:
+    {cik: (start, end)}} of the revenue facts; `revenue`: {period: {cik: value}}, derived quarters included."""
+    days: dict[int, list[int]] = {}
+    for by_cik in spans.values():
+        for cik, (start, end) in by_cik.items():
+            if start and end:
+                days.setdefault(cik, []).append((date.fromisoformat(end) - date.fromisoformat(start)).days)
+    out = set()
+    for cik, got in days.items():
+        if 2 * sum(d in TWELVE_WEEK_DAYS for d in got) >= len(got):
+            held = [_quarter_index(p) for p, by_cik in revenue.items() if cik in by_cik]
+            if len(held) <= max(held) - min(held):
+                out.add(cik)
+    return out
+
+
 def build_rows(tickers: list[dict], annual: dict[str, dict[int, float]], prior: dict[str, dict[int, float]],
                instant: dict[str, dict[int, float]], quarters: dict[int, dict] | None = None,
                fiscal_year: int | None = None, fy_end: dict[int, str] | None = None) -> list[dict]:
@@ -517,6 +541,7 @@ def build_rows(tickers: list[dict], annual: dict[str, dict[int, float]], prior: 
         if ttm["eps_diluted"] is not None and "eps_diluted_then" in lq:  # the year's other quarters weighted by shares
             rest, _ = rest_of_year_eps(base["eps_diluted"], base.get("diluted_shares"), lq["eps_diluted_then"])
             ttm["eps_diluted"] = lq["eps_diluted_now"] + rest
+        ttm = lq.get("ttm", ttm)  # from the company's own facts (_fill_ttm)
         ttm["net_income"] = _plausible_income(ttm["net_income"], ttm["revenue"], ttm["eps_diluted"], a.get("diluted_shares"), size)
         # and follows when the year had a profit against a loss per share too (LYV's NCI accretion runs on).
         # TTM EPS alone is too noisy to decide (summed and derived quarters, splits).
@@ -821,7 +846,8 @@ class ScreenerService:
             d["diluted_shares"] = shares(f"CY{y_}")
 
         progress("latest quarters")
-        flows = {"revenue": lambda p: revenue(p, picked, q_ends.setdefault(p, {})), "operating_income": lambda p: best(ANNUAL["operating_income"], p),
+        q_spans: dict[str, dict[int, tuple[str, str]]] = {}  # and their (start, end)
+        flows = {"revenue": lambda p: revenue(p, picked, q_ends.setdefault(p, {}), q_spans.setdefault(p, {})), "operating_income": lambda p: best(ANNUAL["operating_income"], p),
                  "net_income": net_income, "eps_diluted": eps}
         frames = {k: {p: fetch(p) for p in [*periods, *support]} for k, fetch in flows.items()}
         q_shares = {p: shares(p) for p in [*periods, *support]}
@@ -853,6 +879,9 @@ class ScreenerService:
         if len(skipped) > fetched[0] * MAX_SKIPPED_FRAMES:
             raise ProviderError(f"SEC failed on {len(skipped)} of {fetched[0]} frames, the last {skipped[-1]}")
         rows = build_rows(tickers, annual, prior, instant, latest, year, fy_end)
+        progress("trailing twelve months the frames lack")
+        if self._fill_ttm(rows, latest, crowded_quarters(q_spans, frames["revenue"]), today):
+            rows = build_rows(tickers, annual, prior, instant, latest, year, fy_end)
         universe = {"version": UNIVERSE_VERSION, "fiscal_year": year, "fundamentals_at": datetime.now(UTC).isoformat(),
                     "fundamentals_ts": time.time(), "rows": rows, "skipped_frames": skipped}
         self._save(universe)
@@ -890,6 +919,45 @@ class ScreenerService:
             if len(rebased) < 2 or max(rebased) / min(rebased) < max(counts) / min(counts):
                 out[cik] = basis
         return out
+
+    def _fill_ttm(self, rows: list[dict], latest: dict[int, dict], crowded: set[int], today: date) -> int:
+        """TTM figures from the company's own facts (SecEdgarProvider.filed_ttm_for) where frames can't give
+        them: the 12-week filers whose quarters crowd one another out (crowded_quarters), and companies with
+        a full year and a current quarter but no TTM revenue, as when one 10-Q is missing from SEC's data and
+        the next one's year to date covers it. At most MAX_FACT_LOOKUPS of them, in SEC's order (roughly
+        largest first). What frames did give for the same quarter stands; a newer quarter replaces it all.
+        Fills `latest` in place for build_rows; returns how many companies it filled."""
+        def lacks(r: dict) -> bool:
+            return r["revenue"] is not None and r["revenue_ttm"] is None and r["quarter_end"] is not None \
+                and not with_staleness(r, today)["quarter_stale"]
+
+        wanted = [r for r in rows if r["cik"] in crowded] + [r for r in rows if r["cik"] not in crowded and lacks(r)]
+        if len(wanted) > MAX_FACT_LOOKUPS:
+            log.warning("screener: %s companies lack a TTM, reading the facts of %s", len(wanted), MAX_FACT_LOOKUPS)
+        filled = 0
+        for r in wanted[:MAX_FACT_LOOKUPS]:
+            try:
+                got = self.sec.filed_ttm_for(r["cik"])
+            except ProviderError as e:
+                log.warning("screener TTM for %s: %s", r["symbol"], e)
+                continue
+            lq = latest[r["cik"]]
+            if got is None or got["end"] < lq["end"]:
+                continue
+            ttm = {k: got[k] for k in QUARTERLY}
+            if got["end"] == lq["end"]:
+                if r["revenue_ttm"] is not None:
+                    continue
+                ttm |= {k: r[f"{k}_ttm"] for k in ("net_income", "eps_diluted") if r[f"{k}_ttm"] is not None}
+            elif got["revenue_q"] is None:
+                continue
+            else:
+                y, q = _closing_quarter(got["end"], 0)
+                lq |= {"period": f"CY{y}Q{q}", "end": got["end"], "revenue": got["revenue_q"], "revenue_prev": got["revenue_q_prev"],
+                       "revenue_q_max_ttm": got["revenue_q"], "derived": False}
+            lq["ttm"] = ttm
+            filled += 1
+        return filled
 
     def refresh_prices(self, progress: Callable[[str], None] = lambda _: None) -> dict:
         u = self.load()
