@@ -194,7 +194,7 @@ export function FinancialsCard({ symbol }: { symbol: string }) {
                       </td>
                       {show && <>
                         <td>{eps(e?.eps_estimate)}</td>
-                        <td>{eps(e?.eps_actual)}{e?.eps_basis === "reported" ? "†" : ""}</td>
+                        <td title={e?.eps_replaced ? `Yahoo's EPS and estimate: Finnhub's actual (${eps(e.eps_replaced.actual)}) is the GAAP figure, not what analysts estimate` : undefined}>{eps(e?.eps_actual)}{e?.eps_basis === "reported" ? "†" : ""}</td>
                         <td>
                           {e ? <>
                             <Verdict result={e.eps_result} surprise={e.eps_surprise_pct} />
@@ -214,7 +214,7 @@ export function FinancialsCard({ symbol }: { symbol: string }) {
           {show && (
             <p className="small muted" style={{ marginBottom: 0 }}>
               Estimates and adjusted EPS: Finnhub (recent quarters) and Yahoo
-              {reportedBasis ? "; † Yahoo's reported EPS, which can be GAAP, so one-time items may show as a miss" : ""}.
+              {reportedBasis ? "; † reported EPS, which can be GAAP, so one-time items may show as a beat or a miss" : ""}.
               Revenue estimates are kept from each report on, so older quarters have none.
             </p>
           )}

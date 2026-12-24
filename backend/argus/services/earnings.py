@@ -9,6 +9,7 @@ Sources, best first for each field:
   date a report whose provider date passed without a result (see confirm_dates).
 - Yahoo earnings dates (`eps_report`): report time and EPS for many years; its reported EPS is
   sometimes GAAP (e.g. a one-time tax charge), so it is flagged `eps_basis: "reported"`.
+- SEC diluted EPS: tells when Finnhub's actual is the GAAP figure, not what analysts estimated (see _comparable).
 
 Reaction: a report before the open (or during the day) moves that day's close vs the prior close;
 one after the close moves the next session's close vs that day's. Until that session has
@@ -31,6 +32,9 @@ LATE_DAYS = 45  # a report date this recent that passed without a result is stil
 CONFIRM_BEFORE_DAYS, CONFIRM_AFTER_DAYS = 5, 14
 PERIOD_SLACK_DAYS = 10  # a 52/53-week quarter may end this long after the calendar quarter it stands for
 IN_LINE = 0.005  # |actual - estimate| below this (per share) counts as in line
+# Two sources' EPS for a quarter are the same figure within the first (rounding, basic vs diluted: HPQ's 0.72
+# and 0.71), and different ones beyond the second: at least so much a share, or that part of it.
+SAME_EPS, OTHER_EPS = (0.015, 0.01), (0.025, 0.05)
 
 
 def timing(at: datetime | None, hour: str | None) -> str | None:
@@ -132,6 +136,34 @@ def has_result(row: dict) -> bool:
     return any(row.get(k) is not None for k in ("epsActual", "revenueActual", "eps_actual"))
 
 
+def _apart(a: float, b: float, limit: tuple[float, float]) -> bool:
+    return abs(a - b) > max(limit[0], limit[1] * max(abs(a), abs(b))) + 1e-9
+
+
+def differs(a: float | None, b: float | None) -> bool:
+    """Whether two sources' EPS for one quarter are materially different figures."""
+    return a is not None and b is not None and _apart(a, b, OTHER_EPS)
+
+
+def _comparable(estimate: float | None, actual: float, yahoo: dict, gaap: float | None,
+                gaap_estimates: bool) -> tuple[float | None, float, str, bool]:
+    """Finnhub's (estimate, actual) on one basis, as (estimate, actual, basis, whether they're Yahoo's instead).
+
+    Finnhub's actual is at times the GAAP figure beside an estimate that leaves one-time items out (LNG:
+    5.65 with derivative gains vs 4.31, B-269). It is when it equals SEC's `gaap` while Yahoo has a materially
+    different actual, and then Yahoo's estimate and actual are the pair to compare. The other way round
+    (META: Yahoo has the GAAP figure) Finnhub's stands, and so it does without SEC's to tell. With
+    `gaap_estimates` (REITs, whose adjusted measure is FFO) the GAAP figure is the one to compare. A GAAP
+    figure Yahoo doesn't back as the adjusted one too is labelled "reported"."""
+    if gaap is None or _apart(actual, gaap, SAME_EPS):
+        return estimate, actual, "adjusted", False
+    ye, ya = yahoo.get("eps_estimate"), yahoo.get("eps_actual")
+    if not gaap_estimates and ye is not None and differs(ya, actual):
+        return ye, ya, "adjusted", True
+    agreed = not gaap_estimates and ya is not None and not _apart(ya, actual, SAME_EPS)
+    return estimate, actual, "adjusted" if agreed else "reported", False
+
+
 def _pair_results(reports: dict[date, dict], results: dict[date, dict],
                   periods: set[date] | None = None) -> dict[date, dict]:
     """Finnhub EPS results by report date, each used once. A result's `period` is the end of the calendar
@@ -172,12 +204,14 @@ def _fiscal_end(period: date, periods: set[date]) -> date | None:
 
 def build(periods: list[str], yahoo: list[dict], calendar: list[dict], results: list[dict],
           bars: dict[date, tuple[float, float]], today: date, quote: Quote | None = None,
-          session: str = "closed", estimated: bool = False) -> dict:
+          session: str = "closed", estimated: bool = False, gaap: dict[str, float] | None = None,
+          gaap_estimates: bool = False) -> dict:
     """Match reports to quarter ends (`periods`, ISO dates; `estimated` when guessed from the report
     dates, not filed) and describe each.
 
     yahoo: [{"date", "hour", "eps_estimate", "eps_actual"}]; calendar: earnings events (Finnhub field
-    names); results: Finnhub EPS history ({"period", "epsActual", "epsEstimate"}). Returns
+    names); results: Finnhub EPS history ({"period", "epsActual", "epsEstimate"}); gaap: SEC diluted EPS by
+    quarter end, in dollars, and whether analysts estimate that (`gaap_estimates`), see _comparable. Returns
     {"reports": [one per matched period, newest first], "next": the next scheduled report or None}."""
     reports: dict[date, dict] = {}
     for r in yahoo:
@@ -218,8 +252,13 @@ def build(periods: list[str], yahoo: list[dict], calendar: list[dict], results: 
             eps_est, eps_act, basis = fin.get("epsEstimate"), fin["epsActual"], "adjusted"
         else:
             eps_est, eps_act, basis = yh.get("eps_estimate"), yh.get("eps_actual"), "reported"
+        replaced = None
         if eps_act is None:
             basis = None
+        elif basis == "adjusted":
+            finnhub = {"source": "finnhub", "estimate": eps_est, "actual": eps_act}
+            eps_est, eps_act, basis, swapped = _comparable(eps_est, eps_act, yh, (gaap or {}).get(p.isoformat()), gaap_estimates)
+            replaced = finnhub if swapped else None
         rev_est, rev_act = cal.get("revenueEstimate"), cal.get("revenueActual")
         when = timing(None, rep.get("hour"))
         out.append({
@@ -231,7 +270,7 @@ def build(periods: list[str], yahoo: list[dict], calendar: list[dict], results: 
             # Revenue is "in line" within 0.1% of the estimate.
             "revenue_result": verdict(rev_act, rev_est, abs(rev_est) * 0.001 if rev_est else IN_LINE),
             "reaction": reaction(rep["date"], when, bars, today, quote, session),
-        })
+        } | ({"eps_replaced": replaced} if replaced else {}))
 
     # A report date that passed without a result (none in the calendar, Yahoo or Finnhub's history) after
     # the last one that has one is still the next report: late, or the date was wrong (B-254).

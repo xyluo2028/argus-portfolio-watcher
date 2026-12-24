@@ -252,7 +252,8 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
         Form 4s counted as `form4_count` over the last `form4_window_days`, plus `last_form4`.
         Quarterly results also carry `earnings`: per quarter the report date and timing (bmo/amc),
         EPS and revenue estimate vs actual with beat/miss (`eps_basis` "adjusted" from Finnhub or
-        "reported" from Yahoo, which may be GAAP), and the price reaction (close-to-close across the
+        "reported", which may be GAAP; `eps_replaced`: Finnhub's pair where its actual was GAAP and Yahoo's
+        pair is shown), and the price reaction (close-to-close across the
         report; `provisional` until that session closes); plus the next report."""
         out = argus.market.get_financials(normalize_symbol(symbol), period, limit)
         if period == "quarterly":

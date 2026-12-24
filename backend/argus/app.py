@@ -1329,7 +1329,8 @@ class Argus:
                                  "estimated": True, "per_share": x["per_share"], "amount": x["amount"],
                                  "source": "estimate", "held": sym in held, "entitled": x["shares"] > 0})
         rows.sort(key=lambda r: (r["date"], r["symbol"]))
-        upcoming, recent = _split_events(self.events.with_results(rows), now, market_status(now)["last_session"])
+        rows = self._on_estimate_basis(self.events.with_results(rows), refresh)
+        upcoming, recent = _split_events(rows, now, market_status(now)["last_session"])
         return {
             "as_of": today.isoformat(),
             "upcoming": upcoming,
@@ -1567,7 +1568,7 @@ class Argus:
         now = datetime.now(NY)
         rows = self.events.between(syms, now.date() - timedelta(days=3), now.date() + timedelta(days=7), ["earnings"])
         rows = [r | {"lists": watched[r["symbol"]], "held": is_held(r["symbol"])}
-                for r in self.events.with_results(rows)]
+                for r in self._on_estimate_basis(self.events.with_results(rows))]
         upcoming, recent = _split_events(rows, now, market_status(now)["last_session"])
         return {"watchlist_movers": movers, "watchlist_earnings": {"upcoming": upcoming, "recent": recent}}
 
@@ -1731,16 +1732,23 @@ class Argus:
         out = self.portfolios.delete_portfolio(p.id, actor, dry_run)
         return out | ({} if dry_run else {"backup": backup})
 
-    def earnings_history(self, symbol: str, limit: int = 8) -> dict:
-        """Each reported quarter (SEC quarter ends) with its report date and timing, EPS and revenue
-        estimate vs actual, beat/miss, and the price reaction; plus the next scheduled report.
-        Estimates come from Finnhub (adjusted EPS, revenue) or Yahoo (EPS, `eps_basis` "reported")."""
-        sym = normalize_symbol(symbol)
+    def _earnings_sources(self, sym: str, limit: int, today: date) -> tuple[list[str], tuple, dict]:
+        """What earnings.build matches for a symbol: quarter ends, (Yahoo's reports, Finnhub's calendar, its EPS
+        history), and what SEC tells about them (`estimated`, `gaap`, `gaap_estimates`)."""
         try:
-            periods = [p["period_end"] for p in self.market.get_financials(sym, "quarterly", limit, filing_status=False)["periods"]]
+            fin = self.market.get_financials(sym, "quarterly", limit, filing_status=False)
         except ArgusError:
-            periods = []
-        today = datetime.now(NY).date()
+            fin = {"periods": []}
+        periods = [p["period_end"] for p in fin["periods"]]
+        # In another currency (or per ADR) SEC's EPS says nothing about the providers' figures.
+        gaap = {p["period_end"]: p["eps_diluted"] for p in fin["periods"] if p.get("eps_diluted") is not None} \
+            if fin.get("units", {}).get("eps_diluted") == "USD/shares" else {}
+        reit = False
+        if gaap and self.market.sec is not None:
+            try:
+                reit = self.market.sec.is_reit(sym)
+            except ProviderError as e:
+                log.warning("sec industry of %s: %s", sym, e)
         yahoo = self.events.report_history(sym)
         estimated = not periods
         if estimated:  # no SEC data (foreign filer, not configured): use Yahoo's report dates
@@ -1748,7 +1756,32 @@ class Argus:
             periods = [(d - timedelta(days=30)).isoformat() for d in past]
         self.events.refresh([sym])
         calendar = self.events.between([sym], date(2000, 1, 1), today + timedelta(days=120), ["earnings"])
-        results = self.events.results_history(sym)
+        return periods, (yahoo, calendar, self.events.results_history(sym)), {
+            "estimated": estimated, "gaap": gaap, "gaap_estimates": reit}
+
+    def _on_estimate_basis(self, rows: list[dict], refresh: bool = True) -> list[dict]:
+        """Report rows for the lists (brief, calendar, watchlists, holdings), with the EPS estimate and actual
+        the stock page shows where it doesn't take Finnhub's (earnings._comparable), so verdicts agree."""
+        today = datetime.now(NY).date()
+        for sym in self.events.eps_disputed(rows, refresh):
+            periods, sources, facts = self._earnings_sources(sym, 8, today)
+            built = earnings_mod.build(periods, *sources, {}, today, **facts)
+            swapped = {(x["actual"], x["estimate"]): r for r in built["reports"] if (x := r.get("eps_replaced"))}
+            for r in rows:
+                if r["symbol"] == sym and (hit := swapped.get((r.get("epsActual"), r.get("epsEstimate")))):
+                    r.update({"epsActual": hit["eps_actual"], "epsEstimate": hit["eps_estimate"],
+                              "epsSurprisePct": hit["eps_surprise_pct"], "eps_source": "yahoo"})
+        return rows
+
+    def earnings_history(self, symbol: str, limit: int = 8) -> dict:
+        """Each reported quarter (SEC quarter ends) with its report date and timing, EPS and revenue
+        estimate vs actual, beat/miss, and the price reaction; plus the next scheduled report.
+        Estimates come from Finnhub (adjusted EPS, revenue) or Yahoo (EPS, `eps_basis` "reported"). Where
+        Finnhub's actual is the GAAP figure and Yahoo's isn't, EPS is Yahoo's pair and `eps_replaced` Finnhub's."""
+        sym = normalize_symbol(symbol)
+        today = datetime.now(NY).date()
+        periods, sources, facts = self._earnings_sources(sym, limit, today)
+        calendar = sources[1]
         start = (date.fromisoformat(min(periods)) if periods else today) - timedelta(days=10)
         history, err = self._history_part(f"earnings reactions {sym}", lambda: self.market.get_history(sym, "5y"), [])
         bars = {b.ts.astimezone(NY).date(): (b.o, b.c) for b in history if b.ts.astimezone(NY).date() >= start}
@@ -1759,8 +1792,7 @@ class Argus:
         close = session_close_from_quote(max(bars, default=None), q, last_session)
         if close is not None:
             bars[last_session] = (q.open or close, close)
-        built = earnings_mod.build(periods, yahoo, calendar, results, bars, today, quotes.get(sym), status["session"],
-                                   estimated)
+        built = earnings_mod.build(periods, *sources, bars, today, quotes.get(sym), status["session"], **facts)
         # The next report is the one every list shows, from the calendar; Yahoo's only when that has none.
         nx = built["next"]
         if cal := self._last_and_next(self.events.with_results([dict(r) for r in calendar])).get(sym, {}).get("next"):
@@ -1818,6 +1850,7 @@ class Argus:
         missing = [x for x in syms if out[x]["last"] is None and x not in funds]
         for sym, r in self.events.latest_results(missing).items():
             out[sym]["last"] = {"symbol": sym, "kind": "earnings", "date": None, **r, "source": "finnhub"}
+        self._on_estimate_basis([o["last"] for o in out.values() if o["last"]])
         return {"as_of": today.isoformat(), "rows": list(out.values()), "refresh_failed": failed}
 
     def _screener_job(self, prices_only: bool = False) -> bool:

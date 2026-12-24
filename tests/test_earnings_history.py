@@ -152,6 +152,90 @@ def test_a_result_goes_to_the_report_that_happened_not_a_passed_date():
         {"2026-11-30": (1.31, "adjusted")}
 
 
+# -- B-269: Finnhub's actual is the GAAP figure beside an estimate on another basis -----------------
+@pytest.mark.parametrize("finnhub, yahoo, gaap, reit, want", [
+    # (estimate, actual) pairs; want: actual, estimate, basis, result.
+    pytest.param((4.3058, 5.65), (4.73, 3.62), 5.65, False, (3.62, 4.73, "adjusted", "miss"), id="LNG Q3: GAAP gains"),
+    pytest.param((4.231, -16.75), (4.69, 9.17), -16.65, False, (9.17, 4.69, "adjusted", "beat"), id="LNG Q1: GAAP loss"),
+    pytest.param((0.6984, 0.72), (0.69, 0.83), 0.71, False, (0.83, 0.69, "adjusted", "beat"), id="HPQ: basic GAAP"),
+    pytest.param((2.0263, 2.1), (1.98, 2.1), 2.1, False, (2.1, 2.0263, "adjusted", "beat"), id="AAPL: adjusted is GAAP"),
+    pytest.param((2.8039, 3.04), (3.05, 2.96), 3.04, False, (3.04, 2.8039, "reported", "beat"), id="Yahoo differs slightly"),
+    pytest.param((6.8723, 7.4), (5.42, 3.83), 3.83, False, (7.4, 6.8723, "adjusted", "beat"), id="META: Yahoo's is GAAP"),
+    pytest.param((0.2242, 0.212), (0.24, 0.84), None, False, (0.212, 0.2242, "adjusted", "miss"), id="CVNA: no SEC figure"),
+    pytest.param((4.3058, 5.65), None, 5.65, False, (5.65, 4.3058, "reported", "beat"), id="no Yahoo row"),
+    pytest.param((4.3058, 5.65), (None, 3.62), 5.65, False, (5.65, 4.3058, "reported", "beat"), id="no Yahoo estimate"),
+    pytest.param((1.7195, 1.54), (1.62, 1.94), 1.54, True, (1.54, 1.7195, "reported", "miss"), id="SPG: REIT"),
+])
+@pytest.mark.parametrize("source", ["calendar", "history"])
+def test_eps_actual_is_on_the_estimates_basis(finnhub, yahoo, gaap, reit, want, source):
+    eps = {"epsEstimate": finnhub[0], "epsActual": finnhub[1]}
+    reports = [{"date": "2026-10-29", "hour": "bmo", "eps_estimate": yahoo[0], "eps_actual": yahoo[1]}] if yahoo else []
+    calendar = [{"date": "2026-10-29", "confirmed": True} | (eps if source == "calendar" else {})]
+    results = [{"period": "2026-09-30", **eps}] if source == "history" else []
+    r = build(["2026-09-30"], reports, calendar, results, {}, date(2026, 12, 23),
+              gaap={"2026-09-30": gaap} if gaap is not None else {}, gaap_estimates=reit)["reports"][0]
+    assert (r["eps_actual"], r["eps_estimate"], r["eps_basis"], r["eps_result"]) == want
+    assert r["eps_surprise_pct"] == pytest.approx((want[0] / want[1] - 1) * 100)
+    assert r.get("eps_replaced") == (None if want[0] == finnhub[1] else
+                                     {"source": "finnhub", "estimate": finnhub[0], "actual": finnhub[1]})
+
+
+@pytest.mark.parametrize("unit, in_calendar, want", [
+    ("USD/shares", False, (3.62, 4.73)), ("USD/shares", True, (3.62, 4.73)), ("TWD/shares", False, (5.65, 4.3058))])
+def test_every_view_has_the_eps_on_the_estimates_basis(monkeypatch, make_argus, freeze_today, unit, in_calendar, want):
+    freeze_today(date(2026, 10, 30))
+    a = make_argus()
+    # Finnhub's calendar reaches back a few weeks; an older report's EPS is only in its history.
+    a.events.finnhub = _Calendar([{"date": "2026-10-29", "hour": "bmo", "epsEstimate": 4.3058, "epsActual": 5.65}] if in_calendar else [])
+    a.events.finnhub.earnings_surprises = lambda sym: [
+        {"period": "2026-09-30", "quarter": 3, "year": 2026, "actual": 5.65, "estimate": 4.3058, "surprisePercent": 31.2}]
+    asked = []
+
+    class Yahoo:
+        def get_calendar(self, sym):
+            return {}
+
+        def get_earnings_dates(self, sym, limit=24):
+            asked.append(sym)
+            return [{"at": datetime(2026, 10, 29, 8, tzinfo=NY), "eps_estimate": 4.73, "eps_actual": 3.62, "surprise_pct": -23.4}]
+
+    a.events.yahoo = Yahoo()
+    monkeypatch.setattr(a.market, "get_financials", lambda *_a, **_k: {
+        "units": {"eps_diluted": unit}, "periods": [{"period_end": "2026-09-30", "eps_diluted": 5.65}]})
+    monkeypatch.setattr(a.market, "get_history", lambda *_a, **_k: [])
+    monkeypatch.setattr(a.market, "get_quotes", lambda *_a, **_k: ({}, {}))
+    a.watchlists.add(["LNG"], name="candidates")
+    surprise = pytest.approx((want[0] / want[1] - 1) * 100, abs=0.05)  # Finnhub rounds its own
+    # The lists before the stock page is opened, and after.
+    for _ in range(2):
+        rows = [a.watchlist_earnings("candidates")["rows"][0]["last"]]
+        if in_calendar:
+            rows += a.upcoming_events(symbols=["LNG"])["recent"]
+            rows += a._brief_watchlists(set(), None)["watchlist_earnings"]["recent"]
+            assert len(rows) == 3
+        assert {(r["epsActual"], r["epsEstimate"]) for r in rows} == {want}
+        assert all(r["epsSurprisePct"] == surprise for r in rows)
+        r = a.earnings_history("LNG")["reports"][0]
+        assert (r["eps_actual"], r["eps_estimate"]) == want and r["eps_surprise_pct"] == surprise
+    assert asked == ["LNG"]  # Yahoo once a day
+
+
+def test_a_failed_yahoo_fetch_leaves_the_lists_as_they_are_and_is_not_repeated_at_once(make_argus):
+    from argus.providers.base import ProviderError
+    asked = []
+
+    class Down:
+        def get_earnings_dates(self, sym, limit=24):
+            asked.append(sym)
+            raise ProviderError("down")
+    a = make_argus()
+    a.events.yahoo = Down()
+    row = {"symbol": "LNG", "date": None, "period": "2026-09-30", "epsActual": 5.65, "epsEstimate": 4.3058, "source": "finnhub"}
+    assert a._on_estimate_basis([dict(row)]) == a._on_estimate_basis([dict(row)]) == [row]
+    assert asked == ["LNG"]
+    assert a.events.report_history("LNG") == [] and asked == ["LNG", "LNG"]  # the stock page asks again
+
+
 class _Calendar:
     """Finnhub's earnings calendar, answering whatever `rows` holds at the time."""
 

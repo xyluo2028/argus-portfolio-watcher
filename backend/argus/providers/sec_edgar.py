@@ -52,6 +52,7 @@ STALE_YEAR_DAYS = 365 + 100
 STATEMENTS_STALE_DAYS = 120
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
 SUBMISSIONS_MAX_AGE_S = 6 * 3600  # a filing or NT notice can land any day
+SIC_MAX_AGE_S = 90 * 24 * 3600  # a company's industry code hardly ever changes
 # Days after the period end a report is due, by filer status (SEC Forms 10-Q and 10-K, General Instructions).
 DEADLINE_DAYS = {"large accelerated": {"10-Q": 40, "10-K": 60}, "accelerated": {"10-Q": 40, "10-K": 75},
                  "non-accelerated": {"10-Q": 45, "10-K": 90}}
@@ -369,6 +370,14 @@ class SecEdgarProvider:
             return []
         return results_from_submissions(self._fetch_json(
             SUBMISSIONS_URL.format(cik=cik), f"submissions/CIK{cik:010d}.json", max_age_s))
+
+    def is_reit(self, symbol: str) -> bool:
+        """Whether EDGAR files the company under SIC 6798, real estate investment trusts."""
+        cik = self.cik_for(symbol)
+        if cik is None:
+            return False
+        subs = self._fetch_json(SUBMISSIONS_URL.format(cik=cik), f"submissions/CIK{cik:010d}.json", SIC_MAX_AGE_S)
+        return str(subs.get("sic")) == "6798"
 
     def get_financials(self, symbol: str, period: str = "quarterly", limit: int = 8) -> dict:
         cik = self.cik_for(symbol)

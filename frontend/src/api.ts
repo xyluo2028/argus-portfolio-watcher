@@ -195,6 +195,7 @@ export type EarningsResult = "beat" | "miss" | "in_line" | null;
 export interface EarningsReport {
   period_end: string; report_date: string; timing: "bmo" | "amc" | "dmh" | null;
   eps_estimate: number | null; eps_actual: number | null; eps_basis: "adjusted" | "reported" | null;
+  eps_replaced?: { source: "finnhub"; estimate: number | null; actual: number }; // GAAP actual, so Yahoo's pair is shown
   eps_surprise_pct: number | null; eps_result: EarningsResult;
   revenue_estimate: number | null; revenue_actual: number | null; revenue_surprise_pct: number | null;
   revenue_result: EarningsResult;

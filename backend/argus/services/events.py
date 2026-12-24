@@ -9,6 +9,7 @@ from __future__ import annotations
 import html
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Callable
 
@@ -18,8 +19,8 @@ from argus.db import session_scope
 from argus.market_calendar import NY, session_before
 from argus.models import Event, RefreshLog
 from argus.providers.base import ProviderError
-from argus.services.earnings import (CONFIRM_AFTER_DAYS, CONFIRM_BEFORE_DAYS, LATE_DAYS, confirm_dates, has_result,
-                                     timing)
+from argus.services.earnings import (CONFIRM_AFTER_DAYS, CONFIRM_BEFORE_DAYS, LATE_DAYS, MATCH_DAYS, confirm_dates,
+                                     differs, has_result, timing)
 
 log = logging.getLogger("argus.events")
 
@@ -263,6 +264,7 @@ class EventsService:
         self.sec = sec
         self._news: dict[tuple, tuple[datetime, list[dict]]] = {}  # (symbol, days, session) -> (time, items)
         self._market_news: tuple[datetime, list[dict]] | None = None
+        self._reports_failed: dict[str, datetime] = {}  # symbol -> last failed fetch of Yahoo's report dates
 
     # -- refresh --------------------------------------------------------------
     def _stale(self, symbols: list[str], force: bool, today: date) -> list[str]:
@@ -423,29 +425,63 @@ class EventsService:
             return [{"period": e.d.isoformat(), **(e.data or {})}
                     for e in s.scalars(select(Event).where(Event.symbol == symbol, Event.kind == "eps_result"))]
 
+    def _refresh_reports(self, symbols: list[str], retry: timedelta = timedelta(0)) -> None:
+        """Yahoo's report dates and EPS for the symbols due them (~daily); a failed one after `retry`."""
+        now = datetime.now(UTC)
+        with session_scope(self.engine) as s:
+            fresh = {r.key.split(":", 1)[1] for r in s.scalars(select(RefreshLog).where(
+                RefreshLog.key.in_([f"epsdates:{x}" for x in symbols]))) if now - r.at < REFRESH_EVERY}
+        todo = [x for x in symbols if x not in fresh and now - self._reports_failed.get(x, now - retry) >= retry]
+        if not todo or self.yahoo is None or not hasattr(self.yahoo, "get_earnings_dates"):
+            return
+
+        def fetch(sym: str) -> list[dict] | None:
+            try:
+                return self.yahoo.get_earnings_dates(sym, limit=24)
+            except ProviderError as e:
+                log.warning("earnings dates %s: %s", sym, e)
+                return None
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            fetched = dict(zip(todo, pool.map(fetch, todo)))
+        for symbol, rows in fetched.items():
+            if rows is None:
+                self._reports_failed[symbol] = now
+                continue
+            events = [Event(symbol=symbol, kind="eps_report", d=r["at"].astimezone(NY).date(),
+                            hour=timing(r["at"], None), source="yahoo",
+                            data={"eps_estimate": r.get("eps_estimate"), "eps_actual": r.get("eps_actual"),
+                                  "surprise_pct": r.get("surprise_pct")}) for r in rows]
+            with session_scope(self.engine) as s:
+                _store(s, symbol, events, now.astimezone(NY).date(), "eps_actual",
+                       select(Event).where(Event.symbol == symbol, Event.kind == "eps_report"))
+                s.merge(RefreshLog(key=f"epsdates:{symbol}", at=now))
+
+    def eps_disputed(self, rows: list[dict], refresh: bool = True) -> list[str]:
+        """The symbols of `rows` (reports with Finnhub's EPS) for which Yahoo has a materially different actual
+        for what may be the same report: whose figure is on the estimate's basis has to be worked out (B-269)."""
+        mine = [r for r in rows if r.get("epsActual") is not None and r.get("source") == "finnhub"
+                and r.get("eps_source") != "yahoo"]
+        syms = sorted({r["symbol"] for r in mine})
+        if not syms:
+            return []
+        if refresh:
+            self._refresh_reports(syms, AWAITING_REFRESH)
+        yahoo: dict[str, list[tuple[date, float]]] = {}
+        with session_scope(self.engine) as s:
+            for e in s.scalars(select(Event).where(Event.symbol.in_(syms), Event.kind == "eps_report")):
+                yahoo.setdefault(e.symbol, []).append((e.d, (e.data or {}).get("eps_actual")))
+
+        def same_report(r: dict, d: date) -> bool:
+            if r["date"]:
+                return abs((d - date.fromisoformat(r["date"])).days) <= CONFIRM_AFTER_DAYS
+            return -45 <= (d - date.fromisoformat(r["period"])).days <= MATCH_DAYS  # as earnings._pair_results
+        return sorted({r["symbol"] for r in mine
+                       if any(differs(a, r["epsActual"]) and same_report(r, d) for d, a in yahoo.get(r["symbol"], []))})
+
     def report_history(self, symbol: str) -> list[dict]:
         """Yahoo's earnings report dates with timing and EPS estimate/actual (years back, plus the next
         one), refreshed ~daily. Kept as `eps_report` events so they survive provider outages."""
-        now = datetime.now(UTC)
-        key = f"epsdates:{symbol}"
-        with session_scope(self.engine) as s:
-            last = s.get(RefreshLog, key)
-            fresh = last is not None and now - last.at < REFRESH_EVERY
-        if not fresh and self.yahoo is not None and hasattr(self.yahoo, "get_earnings_dates"):
-            try:
-                rows = self.yahoo.get_earnings_dates(symbol, limit=24)
-            except ProviderError as e:
-                log.warning("earnings dates %s: %s", symbol, e)
-                rows = None
-            if rows is not None:
-                events = [Event(symbol=symbol, kind="eps_report", d=r["at"].astimezone(NY).date(),
-                                hour=timing(r["at"], None), source="yahoo",
-                                data={"eps_estimate": r.get("eps_estimate"), "eps_actual": r.get("eps_actual"),
-                                      "surprise_pct": r.get("surprise_pct")}) for r in rows]
-                with session_scope(self.engine) as s:
-                    _store(s, symbol, events, now.astimezone(NY).date(), "eps_actual",
-                           select(Event).where(Event.symbol == symbol, Event.kind == "eps_report"))
-                    s.merge(RefreshLog(key=key, at=now))
+        self._refresh_reports([symbol])
         with session_scope(self.engine) as s:
             rows = [{"symbol": symbol, "date": e.d.isoformat(), "hour": e.hour, **(e.data or {})}
                     for e in s.scalars(select(Event).where(Event.symbol == symbol, Event.kind == "eps_report")
