@@ -215,7 +215,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-026 Risk, events and the brief take 11–15 s on first load after a trade
 - kind: perf · severity: medium
-- reported by: income r001, still present r002 (cold `/risk` 17.7 s), income r003, macro r003, income r005, macro r006, income r008, income r009, multibagger r009, macro r010, income r010, multibagger r010, multibagger r012, macro r013, income r013, multibagger r013, income r014, multibagger r014, macro r015, income r015, multibagger r015, macro r016, multibagger r016, income r016, trader r017, trader r018, trader r043, trader r044
+- reported by: income r001, still present r002 (cold `/risk` 17.7 s), income r003, macro r003, income r005, macro r006, income r008, income r009, multibagger r009, macro r010, income r010, multibagger r010, multibagger r012, macro r013, income r013, multibagger r013, income r014, multibagger r014, macro r015, income r015, multibagger r015, macro r016, multibagger r016, income r016, trader r017, trader r018, trader r043, trader r044, trader r045
 - r003: worse — cold `/risk` 33.4 s (income), 18.6 s (macro); brief 6.1 s
 - r004: cold `/risk` 24.1 s (macro), 21.5 s (income); cold portfolio fundamentals 26.8 s then all 17 "pending" (income r004 #7)
 - r005: cold `/risk` 15.5 s; portfolio fundamentals now 2.2 s (was 26.8 s) (income r005 #8)
@@ -233,6 +233,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r018: first brief load of the round 5.65 s, later 0.08 s; risk 0.90 s (trader r018 #6)
 - r043: first brief call after restart 8.3 s, cached 0.7 s (trader r043 #7)
 - r044: brief 9.85 s at 02:12 UTC and 10.17 s at 02:25, so not only the first call; a Finnhub `/news` read timeout is in the log near the second (suspected cause) (rounds/044/trader.md #6)
+- r045: first brief call 9.67 s at 02:12 UTC, then 0.3 to 0.5 s (rounds/045/trader.md #8)
 - status: open
 
 ### B-027 Screener universe isn't built until someone runs a screen (breadth unavailable meanwhile)
@@ -574,8 +575,9 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-073 Fill quarters missing from SEC companyfacts from the filing's own XBRL
 - kind: feature · severity: medium
-- reported by: developer r004 (follow-up to B-056)
+- reported by: developer r004 (follow-up to B-056), trader r045
 - evidence: KO's 10-Q for 2026-07-03 (filed 07-29, inline XBRL) isn't in companyfacts; NEE and RMBS likewise; parsing each filing's XBRL instance would fill them
+- r045: statements for WMB, PEG and CEG end 2026-06-30 and DUK's 2026-03-31 though DUK's 10-Q for 09-30 is filed; correctly marked stale (rounds/045/trader.md #4)
 - status: open
 ### B-075 Bitcoin 1D covers only the hours since midnight UTC; its history skips the 10-25 bar
 - kind: bug · severity: medium
@@ -683,7 +685,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-091 Economic calendar figures have no unit or period (PCE QoQ annualized read as monthly)
 - kind: ux · severity: medium
-- reported by: macro r006, macro r008, macro r009, macro r013, macro r014, macro r016
+- reported by: macro r006, macro r008, macro r009, macro r013, macro r014, macro r016, trader r045
 - evidence: "Core PCE Prices · Previous 3.30%" on GDP day is QoQ SAAR; same-named Core CPI and Core PPI pairs; footnote says MoM/YoY (rounds/006/investor-macro.md #2; related to the B-002 r002 note)
 - r009: "Core PCE Prices 2.50%" is the GDP report's QoQ annualized figure; the Fed's y/y 3.1% is hidden (see B-116) (macro r009 #2)
 - r011: "Core CPI" and "CPI" each appear twice with no m/m or y/y label (income r011 #6)
@@ -691,6 +693,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r014: CPI rows not labelled MoM vs YoY
 - r016: PPI and Retail Sales pairs still don't say which row is MoM vs YoY
 - r029: CPI, Core CPI, PPI and Retail Sales appear twice each with no MoM/YoY label (trader r029 #8)
+- r045: the 12-23 macro line runs 13 releases together; core PCE "0.2% · 3.4%" has no m/m or y/y label, "PCE Price index" and "PCE price index" differ only in case, and "Core PCE Prices (QoQ ann.): above" sits beside "Core PCE Price Index: in line"; suggests one release per line, core PCE/GDP/jobs first (rounds/045/trader.md #5)
 - status: open
 
 ### B-092 ETF pages request SEC financials (502) and show an empty ownership card
@@ -889,13 +892,15 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-119 Two EPS consensus figures for the same quarter on one stock page (INOD 0.17 vs 0.27)
 - kind: bug · severity: medium
-- reported by: multibagger r009, multibagger r010, multibagger r012, multibagger r013, multibagger r014, trader r035
+- reported by: multibagger r009, multibagger r010, multibagger r012, multibagger r013, multibagger r014, trader r035, trader r045
 - evidence: Events card / "EPS est." (Finnhub `next.eps_estimate`) vs Research → Estimates "This quarter" (Yahoo `trend.0q`): INOD 0.17 vs 0.27, BLLN 0.15 vs 0.30, TOST 0.26 vs 0.37, HRMY 1.17 vs 1.47; likely GAAP vs adjusted, neither labeled (rounds/009/investor-multibagger.md #1)
 - r010: PAYS 0.09 (Finnhub, Events) vs 0.13 (Yahoo, Estimates); KRYS 1.81 vs 1.92 (multibagger r010 #5)
 - r011: TOST (reports 11-03) consensus 0.256 (Finnhub) vs 0.37 (Yahoo); KRYS's surprise +13.5% or +6.9% by source (multibagger r011 #2)
 - r013: Finnhub 'adjusted' EPS is GAAP for INOD (0.29 = SEC 0.29; shows +68% beat vs Zacks +38%) but adjusted for LOAR (0.39 vs SEC 0.20)
 - r014: GRND Yahoo EPS 0.12 footnoted "can be GAAP" while SEC GAAP is −0.04; "EPS growth, latest quarter +19.0%" in a quarter net income fell 121%
 - r035: ADBE FQ4 12-09 shows EPS 6.38 vs 6.4551 "miss −1.2%" and revenue "miss" (Finnhub) while the feed's own headlines say "Q4 Earnings and Revenues Top Estimates"; Yahoo 0q was 6.77 (rounds/035/trader.md #3)
+- r045: same root as B-269: LNG's Finnhub "adjusted" EPS is GAAP (rounds/045/trader.md #2)
+- r045: after B-269, rows where both sources carry the GAAP actual still say "adjusted" and can compare across bases (VST, COIN, INOD) (programmer)
 - status: open
 
 ### B-120 Forward P/E is unlabeled and uses next fiscal year's adjusted consensus (HRMY 5.5 vs trailing GAAP 12.5)
@@ -1205,7 +1210,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-168 Argus has no cash balance: value, weights, exposure and risk leave cash out
 - kind: feature · severity: high
-- reported by: trader r017, trader r018, trader r035, trader r038, trader r039, trader r040, trader r041, trader r043, trader r044
+- reported by: trader r017, trader r018, trader r035, trader r038, trader r039, trader r040, trader r041, trader r043, trader r044, trader r045
 - evidence: bot0-sim holds $2,100 cash (21%) of a $10,033 account; the Dashboard shows total value $7,933 and SPY at 44.2% when it is 35% of the account, so the 25%/50% house-rule caps can't be checked in Argus (rounds/017/trader.md #1). Related: B-024
 - note: a fix probably needs a per-portfolio starting-cash/deposit concept; setting it on bot0-sim would be a change to the trader's account outside `scripts/sim.py`, so a human should decide how the loop applies it
 - r018: still open; Dashboard total $8,733 against a $9,933 account (trader r018)
@@ -1218,6 +1223,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r041: Dashboard performance said −0.26% vs SPY (TWR −4.71% vs −4.45%) while the account is ~0.53 pp behind under the sim rule (−5.15% vs −4.62%); 29% cash isn't counted (rounds/041/trader.md #5)
 - r043: Dashboard excess +0.60% vs SPY while the account with 28% cash is ~0.3 pp behind (−3.38% vs ≈−3.04%); the brief gives SPY 33.8% vs 24.2% of the account (rounds/043/trader.md #6)
 - r044: Dashboard excess +0.69% vs SPY while the account with 28% cash is ~0.2 pp behind; the brief gives SPY 33.8% vs 24.2% of the account (rounds/044/trader.md #5)
+- r045: Dashboard excess +0.31% vs SPY while the account with 28% cash is behind it (rounds/045/trader.md #6)
 - status: open
 
 ### B-169 SPY's quote day low (Finnhub 745.20) disagrees with Argus's own daily bar (Yahoo 747.88)
@@ -1573,7 +1579,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-212 Screener and breadth unavailable ~12 minutes after a restart; the banner says to press Build while a build runs
 - kind: perf · severity: medium
-- reported by: trader r027, trader r028, trader r030, trader r031, trader r032, trader r035, trader r036, trader r037, trader r038, trader r039, trader r041
+- reported by: trader r027, trader r028, trader r030, trader r031, trader r032, trader r035, trader r036, trader r037, trader r038, trader r039, trader r041, trader r045
 - evidence: `/api/screener` polled every minute 02:13–02:24 UTC; market-context breadth error says "Screener page → Build" while the startup build is already running; the trader's SPY decision flipped once breadth loaded (rounds/027/trader.md #4)
 - r028: `built: false, building: true, progress: "share bases"` 02:14–02:24, `built: true` at 02:26; the Markets banner said "needs the screener's universe (Screener page → Build)" the whole time; fear & greed read 16 "Partial" (rounds/028/trader.md #2)
 - acceptance: while the screener universe is building, `/api/market-context`'s breadth error (and the Markets/Screener banners) say it is building, with the current stage and minutes elapsed, and do not tell the user to press Build; "press Build" appears only when no build is running and no universe exists; tests: building state → building message with stage; idle unbuilt → Build hint. Where feasible, shorten the startup build (e.g. reuse cached share bases) without changing results
@@ -1590,6 +1596,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r039: 11.5-minute cold build (02:11:50–02:23:39 UTC); fear & greed 6.0 (5 of 7) → 13 (7 of 7) once breadth loaded (rounds/039/trader.md #6)
 - r040: cold build ~10.7 min (02:12:30 → 02:23:14) (rounds/040/trader.md #5)
 - r041: cold build 02:12 → 02:23 (~11 min); fear & greed 25.5 on 5 of 7 parts until it finished, 30.7 on 7 of 7 after; the banner's wording was clear (rounds/041/trader.md #6)
+- r045: 13.6-minute cold build (02:12:09 to 02:25:49 UTC); see B-272 for the screen that answered 0 matches at its end (rounds/045/trader.md #7)
 - status: done (r028, 35b4572)
 
 ### B-213 A half-day sim trade is stamped 21:00 UTC (4 pm ET), after the 1 pm early close
@@ -1991,6 +1998,38 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - kind: bug · severity: medium
 - reported by: programmer r044
 - evidence: NI TTM 11,434M on the stock page vs 6,798M in the screener (its 10-K tags the full year as Q4); NTRS 5,371M vs 9,321M (quarters are contract revenue only); STZ and BF-B include excise tax in the screener but not in statements; annual revenue is now blank for DLTR FY2023, CCI FY2023, MDU FY2021–22, DVN FY2016, CNP FY2018 and MUR FY2017, where a figure showed before (the check that drops a year smaller than its own nine months; confirmed for CCI only)
+- r045: IDA TTM 1,827M in the screener vs 1,887M on the stock page (contract revenue only), TAP 12,853M vs 11,037M (excise tax suspected, not confirmed); LHX has no TTM because its 10-K tags the year's total as Q4 (programmer, B-270)
+- status: open
+
+### B-271 PAYX's earnings result differs by view, and the brief has none until the stock's earnings are loaded
+- kind: bug · severity: low
+- reported by: trader r045
+- evidence: Events card "beat +1.9%" (Yahoo's percentage) vs Reported financials "Beat +1.6%" (computed) for 1.30 vs 1.28; the brief's PAYX row had no actual until `/api/earnings/PAYX` was opened; `revenue_actual` is null though SEC revenue for the quarter is 1,626.0M against a 1,659M estimate (rounds/045/trader.md #3)
+- r045: related: when Finnhub's calendar row has no actual, lists prefer Yahoo's EPS and the stock page Finnhub's history, so they can still differ (programmer, B-269)
+- status: open
+
+### B-272 The screener answers "0 matches" with `built: true` while prices are still loading after a restart
+- kind: bug · severity: low
+- reported by: trader r045 (related: B-212)
+- evidence: 02:25:49 UTC, five-filter screen: `matches: 0`, `built: true`, `building: true`, `prices_at: null`; seconds later 32 matches (rounds/045/trader.md #7)
+- status: open
+
+### B-273 Earnings results of filers without SEC quarters still go to the wrong report (BABA)
+- kind: bug · severity: medium
+- reported by: programmer r045 (follow-up to B-268)
+- evidence: with no SEC quarter ends, `_pair_results` still pairs by nearest date: BABA's 2026-03-19 report shows 0.62, the result labelled for the next quarter (Yahoo has 7.09), and its 2025-11-25 report shows 7.09
+- status: open
+
+### B-274 The screener never reads the current calendar quarter's frames, so companies with a November quarter end may lag a quarter until January (unconfirmed)
+- kind: bug · severity: medium
+- reported by: programmer r045 (related: B-270)
+- evidence: inferred from the build code; ORCL and NKE named as likely examples, not checked. COST and AZO had this and were fixed by B-270's lookup
+- status: open
+
+### B-275 Finnhub EPS actuals that match neither SEC nor the company give a wrong verdict (COST, WMB)
+- kind: bug · severity: medium
+- reported by: programmer r045 (related: B-269)
+- evidence: COST's latest quarter: Finnhub 4.93, SEC and Yahoo 5.66, shown as a miss that may be wrong. WMB Q1 2026: Finnhub 0.60, company 0.73; Q4 2025: 0.72 vs 0.55
 - status: open
 
 ## Done
@@ -2282,6 +2321,30 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r042: reopened. `/api/market-news` had 10 items, all weekend (12-19/12-20), none from the 12-18 session; the brief picked a Beirut rally and a Ukraine refinery strike over the tariff-refund ruling, CNBC's weekly wrap and the week-ahead preview; grouping itself was fine (rounds/042/trader.md #3)
 - r043: confirmed on a weekday: all 10 `/api/market-news` items from the 12-21 session including the wraps; minor: the brief's fifth pick was a prediction-market bill over the "Stocks close higher" wrap (rounds/043/trader.md)
 - status: done (r041, fcc4838; confirmed r043)
+
+### B-268 Q4 2025 earnings row shows Q1 2026's result for late-February reporters (LNG, UTHR, VST, SRE, EOG, CEG)
+- kind: bug · severity: high
+- reported by: trader r045
+- evidence: `/api/earnings/LNG` row 2025-12-31 shows EPS −16.75 vs 4.23, "miss −495.9%"; the stored Finnhub result labelled Q4 2025 is 10.68 vs 3.94, a beat. Verdict also reversed for UTHR, VST and SRE. `_pair_results` (`backend/argus/services/earnings.py`) pairs by smallest distance and allows a period end up to 45 days after the report: 03-31 is 33 days after 02-26 but 37 before 05-07 (rounds/045/trader.md #1)
+- acceptance: each of the six shows its own Q4 2025 result and its Q1 2026 result on the Q1 2026 row; a period end after the report is used only when no fitting one before it exists or the labels support it; NVDA, INTU and CRM (fiscal years whose Finnhub period falls after the report) keep their correct pairs; tests cover the LNG and NVDA shapes; compare the output before and after for about 30 symbols and explain every changed row
+- note: results are placed by SEC's fiscal quarter end, so a period end after the report is accepted when that supports it (needed for NVDA), not only when no earlier one fits. 7 of 50 symbols changed (the six and SE). Filers without SEC quarters still pair by distance: B-273
+- status: done (r045, 70b6cd5)
+
+### B-269 An earnings beat compares GAAP EPS with an estimate on another basis and calls it "adjusted" (LNG +31.2%, +377.3%)
+- kind: bug · severity: medium
+- reported by: trader r045 (related: B-119, B-131)
+- evidence: `/api/earnings/LNG` Q3 2026: 5.65 vs 4.31, `eps_basis: "adjusted"`, beat; SEC diluted EPS is 5.65, and Yahoo's row for the report is 3.62 vs 4.73 (−23.3%). Q2 2026: 14.65 (SEC 14.65) vs 3.07, "Beat +377.3%"; Yahoo 3.02 vs 3.15. That the estimate excludes the GAAP items is inferred from the gaps. The trader used this beat as a reason to buy (rounds/045/trader.md #2)
+- acceptance: when Finnhub's actual equals the SEC diluted EPS for the quarter and Yahoo has a materially different actual for the same report, the row uses Yahoo's actual and estimate as a pair with a truthful basis label; a company whose adjusted EPS simply equals GAAP keeps its verdict; the verdict agrees on the stock page, brief and watchlist wherever they show it; tests for LNG's shape, the unaffected shape and no Yahoo row; list which of about 30 symbols change
+- note: REITs (SIC 6798) keep the GAAP pair, an addition to the acceptance. In 72 symbols, figures changed for LNG, TRGP, HPQ, TMUS, WMB, TOST and HRMY; Yahoo's numbers were checked against company releases only for HPQ and WMB (TMUS roughly)
+- status: done (r045, cc77e43)
+
+### B-270 Screener has no TTM revenue for companies whose statements are current (COST, KR), so TTM filters drop them
+- kind: bug · severity: medium
+- reported by: trader r045 (related: B-073, B-177, B-180, B-267)
+- evidence: 59 of 500 companies at or above $10B have `revenue_ttm: null`; many are filers SEC's data lacks (B-073), but `/api/financials` has COST to 2026-11-22 and KR to 2026-11-07 (rounds/045/trader.md #4)
+- acceptance: the root cause for COST and KR is found and fixed; their screener TTM revenue matches the stock page's; no company gets a TTM mixing overlapping or missing weeks (12/16/17-week and 53-week years); report how many of the 59 are filled and why the rest aren't; no other company's TTM changes unless explained; tests for the COST and KR shapes
+- note: frames hold one fact per company per calendar quarter, so two fiscal quarters nearest the same one leave a hole. 8 of the 59 filled (COST, KR, AZO, URI, ED, EIX, ALNY, DOW); 24 are B-073, 19 have no quarter in the screener, 7 no usable year, 1 (FERG) changed fiscal year
+- status: done (r045, 3a1b991)
 
 ## Won't do
 

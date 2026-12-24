@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-12-23T02:55:43.677913+00:00",
+ "created_at": "2026-12-24T02:55:13.817442+00:00",
  "tables": {
   "portfolio": [
    {
@@ -1535,10 +1535,10 @@
     "kind": "note",
     "text": "No trades, 12-22 session, round 044. S&P 500 -0.42% (7318.07), NDX -1.33%, VIX 17.35; the 4-day rally ended on the House AI chip export bill and S&P's cut of Nvidia to AA-; oil settled +3.3% (84.34); consumer confidence 92.2 vs 101.6. SPY 728.70, 1.05% below its 200d 736.43 and below the 50d 740.07: re-add trigger (alert 19) not met. XLK 164.74, 3.16% below its 50d 170.11 (alert 21): no NXPI add; NXPI 265.04 is 14% above its 232 exit. INTU 6.1% above 262. Breadth 46.6% above 50d, 55.0% above 200d; fear & greed 54.7. Core PCE/GDP 12-23 08:30, early close 12-24, shut 12-25. Cash stays ~28%.",
     "review_on": "2026-12-24",
-    "archived": false,
+    "archived": true,
     "created_by": "cli",
     "created_at": "2026-12-23T02:25:37.288109+00:00",
-    "updated_at": "2026-12-23T02:25:37.288114+00:00"
+    "updated_at": "2026-12-24T02:27:09.544884+00:00"
    },
    {
     "id": 60,
@@ -1575,6 +1575,30 @@
     "created_by": "cli",
     "created_at": "2026-12-23T02:25:39.973586+00:00",
     "updated_at": "2026-12-23T02:25:39.973594+00:00"
+   },
+   {
+    "id": 63,
+    "account_id": 1,
+    "symbol": "SPY",
+    "kind": "note",
+    "text": "No trades, 12-23 session, round 045. S&P 500 +0.82% (7378.44), NDX +1.22%, VIX 15.68; core PCE in line (0.2% m/m, 3.4% y/y), Q3 GDP 4.3% in line, durable goods -1.6% vs -0.7%; 10-year 5.03%, WTI -3.6% to 81.29. SPY 734.44 is 0.31% below its 200d 736.72 (alert 19) and below its 50d 739.20: re-add trigger missed by 2.28 points, so no re-add. XLK 166.81 is 1.6% below its 50d 169.52 and NXPI closed 269.74 (< 270): no NXPI add. Breadth 52.2% above 50d, 56.6% above 200d. If SPY closes above its 200d: add about 15% of the account (~1,450) toward 40%. 12-24 is a half day (thin volume), 12-25 shut.",
+    "review_on": "2026-12-28",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-12-24T02:27:07.056482+00:00",
+    "updated_at": "2026-12-24T02:27:07.056488+00:00"
+   },
+   {
+    "id": 64,
+    "account_id": 1,
+    "symbol": "LNG",
+    "kind": "note",
+    "text": "Correction to thesis note 4, round 045: the 'Q3 EPS beat 31%' compares GAAP EPS 5.65 (same as SEC) with a 4.31 estimate. Yahoo's basis, stored in Argus, has 3.62 vs 4.73, a 23% miss. LNG's GAAP EPS swings with derivative marks (-16.65, 14.65, 5.65), so ignore beat/miss and P/E TTM here. Thesis now rests on FY+1 estimates (24.73, up from 23.01 30d ago but down from 25.07 7d ago), +39% Q3 revenue growth and price 309.48 above the 50d 303.5 and 200d 272.2. Hold; exit unchanged: close < 261 or FY+1 falling toward 23.",
+    "review_on": "2027-01-08",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-12-24T02:27:08.325263+00:00",
+    "updated_at": "2026-12-24T02:27:08.325269+00:00"
    }
   ],
   "peer_list": [],
