@@ -512,8 +512,8 @@ def test_build_fetches_quarterly_frames(tmp_path):
     sec = _FakeSec()
     svc = sc.ScreenerService(tmp_path, sec, _FakeYahoo())
     svc.build(today=date(2026, 11, 17))
-    # and, for fiscal fourth quarters, the quarters between and before them and the years either side
-    assert {"CY2026Q3", "CY2025Q1", "CY2026Q3I", "CY2025Q4", "CY2024Q2", "CY2024", "CY2026"} <= sec.periods
+    # and, for fiscal fourth quarters, the quarters before them and the years either side
+    assert {"CY2026Q4", "CY2026Q4I", "CY2026Q3", "CY2025Q1", "CY2026Q3I", "CY2025Q4", "CY2024Q2", "CY2024", "CY2026"} <= sec.periods
     row = svc.load()["rows"][0]
     assert (row["fiscal_year_end"], row["latest_quarter"], row["quarter_end"]) == ("2025-12-31", "Q3 2026", "2026-09-27")
     assert row["revenue_growth_q_yoy_pct"] == pytest.approx(20) and row["revenue_ttm"] == pytest.approx(1120)
@@ -1012,10 +1012,55 @@ def test_costco_moves_on_to_the_quarter_the_frames_lack(tmp_path):
     assert (row["quarter_end"], row["latest_quarter"], row["ttm_through"]) == ("2026-11-22", "Q4 2026", "Q4 2026")
     assert (row["revenue_q"], row["revenue_q_prev"]) == (75767, 67307)
     assert not sc.with_staleness(row, date(2026, 12, 24))["quarter_stale"]
+    framed, _ = _facts_build(tmp_path, COSTCO, COSTCO_FRAMES | {"CY2026Q4": 10})  # once SEC's frames have it: the same
+    assert {k: framed[k] for k in sc.QUARTER_FIGURES if k in framed} == {k: row[k] for k in sc.QUARTER_FIGURES if k in row}
     # Right after the 10-K the TTM is the year itself, and its 16-week quarter the year less 36 weeks
     oct_, _ = _facts_build(tmp_path, COSTCO[:-1], COSTCO_FRAMES, today=date(2026, 10, 20))
     assert (oct_["revenue_ttm"], oct_["quarter_end"]) == (303154, "2026-08-30")
     assert (oct_["revenue_q"], oct_["revenue_q_prev"]) == (303154 - 207431, 275235 - 189079)
+
+
+# B-274: Oracle's year to 31 May; its quarter to 30 November is filed in December, under the calendar quarter
+# still running. Real figures in $M.
+ORACLE = [("2025-06-01", "2026-05-31", 67357, "10-K", "2026-06-20"), ("2025-06-01", "2025-08-31", 14926, "10-Q", "2026-09-15"),
+          ("2025-09-01", "2025-11-30", 16058, "10-Q", "2026-12-15"), ("2026-06-01", "2026-08-31", 19345, "10-Q", "2026-09-15"),
+          ("2026-09-01", "2026-11-30", 22089, "10-Q", "2026-12-15")]
+ORACLE_FRAMES = {"CY2025": 0, "CY2025Q3": 1, "CY2025Q4": 2, "CY2026Q3": 3, "CY2026Q4": 4}
+
+
+def test_a_quarter_filed_in_the_current_calendar_quarter_is_the_latest(tmp_path):
+    row, looked = _facts_build(tmp_path, ORACLE, ORACLE_FRAMES)
+    assert (row["quarter_end"], row["latest_quarter"], row["ttm_through"]) == ("2026-11-30", "Q4 2026", "Q4 2026")
+    assert (row["revenue_q"], row["revenue_q_prev"]) == (22089, 16058)
+    assert row["revenue_ttm"] == 67357 + 19345 + 22089 - 14926 - 16058 == 77807 and looked == 0
+
+
+def test_without_a_newer_filing_the_quarter_before_stands(tmp_path):
+    frames = {p: i for p, i in ORACLE_FRAMES.items() if p != "CY2026Q4"}  # 404: nothing filed for it yet
+    row, _ = _facts_build(tmp_path, ORACLE, frames)
+    assert (row["quarter_end"], row["revenue_q"], row["revenue_q_prev"]) == ("2026-08-31", 19345, 14926)
+    assert row["revenue_ttm"] == 67357 + 19345 - 14926 == 71776
+
+
+def test_a_build_stands_when_sec_fails_on_the_current_quarter(tmp_path):
+    from argus.providers.base import ProviderError
+
+    class Sec(_FakeSec):
+        def frame(self, concept, unit, period):
+            if period.startswith("CY2026Q4"):
+                raise ProviderError("sec: HTTP 503")
+            return super().frame(concept, unit, period)
+
+    svc = sc.ScreenerService(tmp_path, Sec(), _FakeYahoo())
+    assert "Revenues CY2026Q4" in svc.build(today=date(2026, 11, 17))["skipped_frames"]
+    assert svc.load()["rows"][0]["latest_quarter"] == "Q3 2026"
+
+
+def test_facts_dated_after_today_are_ignored(tmp_path):
+    """A mistyped date (ONEN's and BFNH's balance sheets for next 31 December) is nobody's latest quarter."""
+    rows = [*ORACLE[:4], ("2026-10-01", "2026-12-31", 5, "10-Q", "2026-05-15")]
+    row, _ = _facts_build(tmp_path, rows, ORACLE_FRAMES)
+    assert (row["quarter_end"], row["revenue_ttm"]) == ("2026-08-31", 71776)
 
 
 def test_companies_with_a_ttm_from_frames_are_not_looked_up(tmp_path):

@@ -64,7 +64,7 @@ QUARTERLY = ("revenue", "operating_income", "net_income", "eps_diluted")
 FUNDAMENTALS_MAX_AGE_S = 7 * 24 * 3600
 MAX_SKIPPED_FRAMES = 0.2  # share of a build's frames SEC may fail on before the build counts as failed
 PRICES_MAX_AGE_S = 4 * 3600
-UNIVERSE_VERSION = 2  # bump when a build's figures change, so a saved universe is rebuilt (B-265, B-270)
+UNIVERSE_VERSION = 3  # bump when a build's figures change, so a saved universe is rebuilt (B-265, B-270, B-274)
 TWELVE_WEEK_DAYS = range(80, 87)  # start to end; a 13-week quarter is 90, a calendar one 89-91
 MAX_FACT_LOOKUPS = 100  # companies per build whose own facts are read for a TTM (about 60 need it)
 
@@ -693,7 +693,7 @@ class ScreenerService:
                 "skipped_frames": u.get("skipped_frames", [])}
 
     def build(self, progress: Callable[[str], None] = lambda _: None, today: date | None = None) -> dict:
-        """Fetch frames (about 240 SEC requests, each cached a week) and prices; save the universe."""
+        """Fetch frames (about 260 SEC requests, each cached a week) and prices; save the universe."""
         today = today or datetime.now(UTC).date()
         year = today.year - 1  # the latest calendar year most companies have reported in full
         progress("SEC ticker map")
@@ -703,10 +703,12 @@ class ScreenerService:
 
         def frame(concept: str, unit: str, period: str) -> dict[int, dict]:
             """A frame, or none when SEC fails on it (B-257: a 429 on one concept aborted the whole build);
-            the figures it would add are missing for that period, as for companies that didn't tag it."""
+            the figures it would add are missing for that period, as for companies that didn't tag it. Facts
+            dated after today are dropped: mistyped dates, which the current quarter's frames would make a
+            company's latest (B-274: ONEN's May filing has an equity for next 31 December)."""
             fetched[0] += 1
             try:
-                return self.sec.frame(concept, unit, period)
+                return {cik: f for cik, f in self.sec.frame(concept, unit, period).items() if (f.get("end") or "") <= today.isoformat()}
             except ProviderError as e:
                 log.warning("screener frame %s %s skipped: %s", concept, period, e)
                 skipped.append(f"{concept} {period}")
@@ -745,20 +747,17 @@ class ScreenerService:
                     span[cik] = (f.get("start"), f.get("end"))
             return {cik: f["val"] for cik, f in facts.items()}
 
-        recent = []  # the three most recent calendar quarters, newest first ("CY2026Q3")
-        y, q = today.year, (today.month - 1) // 3  # the quarter before the current one
-        for _ in range(3):
-            if q == 0:
-                y, q = y - 1, 4
-            recent.append(f"CY{y}Q{q}")
-            q -= 1
+        # The current calendar quarter and the three before it, newest first ("CY2026Q4"). SEC files a fiscal
+        # quarter under the calendar one it is nearest, so one ended in November is filed in December under
+        # Q4 (B-274: Micron, Oracle). In a quarter's first weeks its frames are empty.
+        now = today.year * 4 + (today.month - 1) // 3
+        recent = [_period(now - i) for i in range(4)]
         # Those quarters and the same ones a year earlier: latest-quarter growth and, with the
         # year, TTM flows (any quarters of the year after `year` are among them).
         periods = [*recent, *(f"CY{int(p[2:6]) - 1}{p[6:]}" for p in recent)]
-        # Plus the quarters in between and the three before the oldest: the other quarters of any
-        # fiscal year closing in one of `periods`, to derive its fourth quarter from.
-        idx = sorted(_quarter_index(p) for p in periods)
-        support = [p for i in range(idx[0] - 3, idx[-1]) if (p := _period(i)) not in periods]
+        # Plus the three before the oldest: the other quarters of any fiscal year closing in one of
+        # `periods`, to derive its fourth quarter from.
+        support = [_period(now - i) for i in (10, 9, 8)]
 
         income_frames: dict[str, tuple] = {}
 
