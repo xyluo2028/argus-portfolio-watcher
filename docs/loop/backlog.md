@@ -215,7 +215,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-026 Risk, events and the brief take 11–15 s on first load after a trade
 - kind: perf · severity: medium
-- reported by: income r001, still present r002 (cold `/risk` 17.7 s), income r003, macro r003, income r005, macro r006, income r008, income r009, multibagger r009, macro r010, income r010, multibagger r010, multibagger r012, macro r013, income r013, multibagger r013, income r014, multibagger r014, macro r015, income r015, multibagger r015, macro r016, multibagger r016, income r016, trader r017, trader r018, trader r043, trader r044, trader r045
+- reported by: income r001, still present r002 (cold `/risk` 17.7 s), income r003, macro r003, income r005, macro r006, income r008, income r009, multibagger r009, macro r010, income r010, multibagger r010, multibagger r012, macro r013, income r013, multibagger r013, income r014, multibagger r014, macro r015, income r015, multibagger r015, macro r016, multibagger r016, income r016, trader r017, trader r018, trader r043, trader r044, trader r045, trader r046
 - r003: worse — cold `/risk` 33.4 s (income), 18.6 s (macro); brief 6.1 s
 - r004: cold `/risk` 24.1 s (macro), 21.5 s (income); cold portfolio fundamentals 26.8 s then all 17 "pending" (income r004 #7)
 - r005: cold `/risk` 15.5 s; portfolio fundamentals now 2.2 s (was 26.8 s) (income r005 #8)
@@ -234,6 +234,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r043: first brief call after restart 8.3 s, cached 0.7 s (trader r043 #7)
 - r044: brief 9.85 s at 02:12 UTC and 10.17 s at 02:25, so not only the first call; a Finnhub `/news` read timeout is in the log near the second (suspected cause) (rounds/044/trader.md #6)
 - r045: first brief call 9.67 s at 02:12 UTC, then 0.3 to 0.5 s (rounds/045/trader.md #8)
+- r046: first brief 13.8 s with three other calls running; the same data took 0.02 to 0.1 s minutes later (rounds/046/trader.md #8)
 - status: open
 
 ### B-027 Screener universe isn't built until someone runs a screen (breadth unavailable meanwhile)
@@ -1210,7 +1211,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-168 Argus has no cash balance: value, weights, exposure and risk leave cash out
 - kind: feature · severity: high
-- reported by: trader r017, trader r018, trader r035, trader r038, trader r039, trader r040, trader r041, trader r043, trader r044, trader r045
+- reported by: trader r017, trader r018, trader r035, trader r038, trader r039, trader r040, trader r041, trader r043, trader r044, trader r045, trader r046
 - evidence: bot0-sim holds $2,100 cash (21%) of a $10,033 account; the Dashboard shows total value $7,933 and SPY at 44.2% when it is 35% of the account, so the 25%/50% house-rule caps can't be checked in Argus (rounds/017/trader.md #1). Related: B-024
 - note: a fix probably needs a per-portfolio starting-cash/deposit concept; setting it on bot0-sim would be a change to the trader's account outside `scripts/sim.py`, so a human should decide how the loop applies it
 - r018: still open; Dashboard total $8,733 against a $9,933 account (trader r018)
@@ -1224,6 +1225,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r043: Dashboard excess +0.60% vs SPY while the account with 28% cash is ~0.3 pp behind (−3.38% vs ≈−3.04%); the brief gives SPY 33.8% vs 24.2% of the account (rounds/043/trader.md #6)
 - r044: Dashboard excess +0.69% vs SPY while the account with 28% cash is ~0.2 pp behind; the brief gives SPY 33.8% vs 24.2% of the account (rounds/044/trader.md #5)
 - r045: Dashboard excess +0.31% vs SPY while the account with 28% cash is behind it (rounds/045/trader.md #6)
+- r046: Dashboard excess +0.62% vs SPY while the account with cash is ~0.67 pp behind (rounds/046/trader.md #4)
 - status: open
 
 ### B-169 SPY's quote day low (Finnhub 745.20) disagrees with Argus's own daily bar (Yahoo 747.88)
@@ -2003,9 +2005,10 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-271 PAYX's earnings result differs by view, and the brief has none until the stock's earnings are loaded
 - kind: bug · severity: low
-- reported by: trader r045
+- reported by: trader r045, trader r046
 - evidence: Events card "beat +1.9%" (Yahoo's percentage) vs Reported financials "Beat +1.6%" (computed) for 1.30 vs 1.28; the brief's PAYX row had no actual until `/api/earnings/PAYX` was opened; `revenue_actual` is null though SEC revenue for the quarter is 1,626.0M against a 1,659M estimate (rounds/045/trader.md #3)
 - r045: related: when Finnhub's calendar row has no actual, lists prefer Yahoo's EPS and the stock page Finnhub's history, so they can still differ (programmer, B-269)
+- r046: PAYX still had no result on the `candidates` earnings list two days after its report, until `/api/earnings/PAYX` was called (rounds/046/trader.md #5)
 - status: open
 
 ### B-272 The screener answers "0 matches" with `built: true` while prices are still loading after a restart
@@ -2020,16 +2023,82 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - evidence: with no SEC quarter ends, `_pair_results` still pairs by nearest date: BABA's 2026-03-19 report shows 0.62, the result labelled for the next quarter (Yahoo has 7.09), and its 2025-11-25 report shows 7.09
 - status: open
 
-### B-274 The screener never reads the current calendar quarter's frames, so companies with a November quarter end may lag a quarter until January (unconfirmed)
-- kind: bug · severity: medium
-- reported by: programmer r045 (related: B-270)
+### B-274 The screener never reads the current calendar quarter's frames, so companies with a November quarter end lag a quarter until January (MU, ORCL, ACN, PAYX)
+- kind: bug · severity: high
+- reported by: programmer r045 (related: B-270), trader r046
 - evidence: inferred from the build code; ORCL and NKE named as likely examples, not checked. COST and AZO had this and were fixed by B-270's lookup
-- status: open
+- r046: confirmed on a fresh build: MU (TTM revenue 133.2B vs 183.2B on the stock page), ORCL (71.8B vs 77.8B), ACN and PAYX are a quarter behind with `quarter_stale` false; nine other top-500 names with an Aug/Sep quarter end have nothing newer (rounds/046/trader.md #1)
+- acceptance: after a build, MU, ORCL, ACN and PAYX have the same latest quarter end, quarterly growth and TTM revenue in the screener as in `/api/financials` (allowing for differences already listed in B-267); companies with no newer filing are unchanged; quarter labels, prior-year comparisons and TTM never mix quarters; SEC request count and rate stay bounded and an empty or 404 frame for a quarter just started doesn't fail the build; tests cover a filer with a quarter in the current calendar quarter's frame, one without, and a missing frame; before shipping, compare old and new figures across the universe and explain the kinds of change
+- status: done (r046, 97896e9)
 
 ### B-275 Finnhub EPS actuals that match neither SEC nor the company give a wrong verdict (COST, WMB)
 - kind: bug · severity: medium
-- reported by: programmer r045 (related: B-269)
+- reported by: programmer r045 (related: B-269), trader r046
 - evidence: COST's latest quarter: Finnhub 4.93, SEC and Yahoo 5.66, shown as a miss that may be wrong. WMB Q1 2026: Finnhub 0.60, company 0.73; Q4 2025: 0.72 vs 0.55
+- r046: COST shows 4.93 for both the 2026-11-22 and 2026-05-10 quarters; SEC diluted EPS is 5.66 and 4.93, so November reads "miss −2.4%" (4.93 vs 5.05) (rounds/046/trader.md #3)
+- acceptance: when Finnhub's actual for a quarter contradicts the evidence (at least: it equals an earlier quarter's SEC diluted EPS but not its own quarter's, as COST does), the row uses Yahoo's estimate and actual, or shows no verdict if Yahoo has none; a legitimately adjusted (non-GAAP) figure that merely differs from GAAP is left alone, and two quarters that really earned the same EPS aren't flagged; the stock page, lists and brief agree; WMB Q1 2026 and Q4 2025 are fixed only if a rule can tell them from adjusted figures, otherwise say why not; tests for each case; compare before and after on about 50 varied symbols and explain every change
+- status: open (picked in r046, then put back: B-279 was more urgent)
+
+### B-276 Partly empty Yahoo analyst answers are kept as complete: NXPI has no estimates or ratings history, with no error, and refresh doesn't help
+- kind: bug · severity: medium
+- reported by: trader r046 (related: B-244)
+- evidence: `/api/research/NXPI` had `estimates.trend`/`revisions` null, an empty ratings trend and no institutions with `errors: {}`, `partial: false`, from 02:14 to 02:28 UTC, including three `?refresh=true` calls; a separate yfinance call returned them (+1y EPS 18.33, 27 analysts). Suspected cause: `get_analyst` in `providers/yahoo.py` keeps an answer for 6 hours when any one of its parts is filled (rounds/046/trader.md #2)
+- acceptance: when a covered company's analyst answer lacks the estimate trend or the recommendations, the gap is named in `errors`, `partial` is true, and the answer isn't kept for the full 6 hours; `refresh=true` always asks Yahoo again; companies without coverage and funds aren't flagged and don't cause repeated requests; complete answers are cached as before; tests cover partial, complete, uncovered and refresh
+- status: done (r046, 49cddea)
+
+### B-277 One unknown field in Compare's API drops all the valid fields, with HTTP 200
+- kind: bug · severity: low
+- reported by: trader r046
+- evidence: `/api/compare?symbols=LNG,INTU&fields=pe_ttm,sma200` returns both; adding `foo` returns only price and change plus "Unknown fields: foo" per symbol, without listing valid fields; the screener answers 400 with its list (rounds/046/trader.md #6)
+- status: open
+
+### B-278 The economic calendar's "Release" heading is right-aligned, about 480 px from its left-aligned column
+- kind: ux · severity: low
+- reported by: trader r046
+- evidence: `/markets` at 1400 px; the cells in `Markets.tsx` set `textAlign: "left"`, the heading doesn't; the existing `left` class would fix it (rounds/046/trader.md #7)
+- status: open
+
+### B-279 From 1 January the screener shrinks from 5,319 companies to about 500 until most have filed a 10-K
+- kind: bug · severity: high
+- reported by: programmer r046 (found while fixing B-274)
+- evidence: a build simulated for 2027-01-04 on current SEC data gives 501 companies instead of 5,319 (META and ORCL missing), with the code before and after B-274: the build takes the last calendar year as its base year and drops companies without an annual figure for it. Breadth and fear & greed use the screener's largest companies, so they would probably be distorted too (inferred)
+- acceptance: a build dated in January to March keeps the companies whose latest annual report is for the year before the last (simulated for 2027-01-04 on current SEC data, about the same universe as today's build, with META and ORCL in it); a company that has filed the new year uses it and one that hasn't uses its previous year, and annual growth, multi-year figures and TTM always compare consecutive years of the same company; companies that stopped filing don't come back beyond today's rule; a build dated today is unchanged, apart from explained differences; SEC requests stay bounded; tests cover an early-January build, a mix of filers and non-filers in February, and a build late in the year
+- status: done (r046, 725f647)
+
+### B-280 The screener's TTM net income differs slightly from the stock page for ORCL and ACN
+- kind: bug · severity: low
+- reported by: programmer r046
+- evidence: ORCL 17,640M vs 17,743M, ACN 8,750M vs 8,595M: SEC's full-year frame value comes from another filing than the 10-K, probably the proxy statement (unconfirmed)
+- status: open
+
+### B-281 A newly filed quarter can take up to a week to reach the screener
+- kind: bug · severity: low
+- reported by: programmer r046
+- evidence: SEC frames and the saved universe are each kept for 7 days; read from the code. It matters most in the weeks when many companies file
+- status: open
+
+### B-282 About 70 companies lose P/B, ROE and debt/equity, and their stale tag, when their latest quarter leaves the screener's four-quarter window (NEE, PLD, SO, DUK, AEP, D, EXC on 1 January)
+- kind: bug · severity: medium
+- reported by: programmer r046 (follow-up to B-279; related: B-073)
+- evidence: in a build simulated for 2027-01-04, companies whose latest quarter in SEC's frames is Q1 2026 have no balance-sheet ratios and no `quarter_stale`, as no quarter is left to call stale. The code before B-279 does the same, and it recurs every quarter. Best fixed before the first build of January
+- status: open
+
+### B-283 Companies missing or incomplete in the screener from January: FERG, CLX
+- kind: bug · severity: low
+- reported by: programmer r046 (follow-up to B-279)
+- evidence: simulated for 2027-01-04: FERG drops out (its last full year ended July 2025 and its fiscal year end changed) until its next full-year 10-K; CLX has only net income for fiscal 2026 (its proxy is in SEC's data, its 10-K isn't). The other 13 companies that drop out are under $1B
+- status: open
+
+### B-284 Every screener build repeats about 300 SEC requests for 153 companies whose share-basis cache never counts as complete
+- kind: perf · severity: low
+- reported by: programmer r046
+- evidence: seen while measuring builds for B-279
+- status: open
+
+### B-285 Places that still hide or keep a partial Yahoo analyst answer after B-276
+- kind: bug · severity: medium
+- reported by: programmer r046 (follow-up to B-276)
+- evidence: a failed next-year estimate stays in the fundamentals row for up to 24 hours (NXPI's forward EPS 18.348 from Yahoo vs 18.332 in Research); the Estimates tab says "No estimates." when the request failed, as `ResearchCard.tsx` doesn't show `errors`; the DCF calculator keeps its data for an hour without saying it's partial (read from the code); a failed institutional-holders request on its own isn't flagged
 - status: open
 
 ## Done

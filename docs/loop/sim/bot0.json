@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-12-24T02:55:13.817442+00:00",
+ "created_at": "2026-12-25T03:04:18.491398+00:00",
  "tables": {
   "portfolio": [
    {
@@ -365,6 +365,22 @@
     "external_id": "sim-2026-12-14-SELL-XLV-6.3215",
     "deleted": false,
     "created_at": "2026-12-15T02:16:49.106973+00:00"
+   },
+   {
+    "id": 23,
+    "portfolio_id": 1,
+    "type": "BUY",
+    "symbol": "SPY",
+    "qty": 1.9637,
+    "price": 738.375,
+    "fee": 0.0,
+    "amount": 0.0,
+    "ts": "2026-12-24T21:00:00+00:00",
+    "note": "Re-add rule met: close 740.23 above the 200-day 737.04 (alert 19) and the 50-day 738.61, breadth 57.6%/60.0%; core to ~39%, puts idle cash to work (note 65)",
+    "source": "api",
+    "external_id": "sim-2026-12-24-BUY-SPY-1.9637",
+    "deleted": false,
+    "created_at": "2026-12-25T02:27:59.746548+00:00"
    }
   ],
   "target": [],
@@ -692,6 +708,17 @@
     "active": true,
     "created_by": "cli",
     "created_at": "2026-12-18T02:23:37.184640+00:00"
+   },
+   {
+    "id": 22,
+    "account_id": 1,
+    "symbol": "SPY",
+    "kind": "price_below",
+    "threshold": 725.0,
+    "note": "Trim the core back to ~25% on a close below 725 (note 65)",
+    "active": true,
+    "created_by": "cli",
+    "created_at": "2026-12-25T02:28:01.475593+00:00"
    }
   ],
   "alert_event": [
@@ -829,6 +856,21 @@
     "value": 272.35,
     "message": "NXPI: price 272.35 \u2265 270.00",
     "detail": null
+   },
+   {
+    "id": 16,
+    "alert_id": 19,
+    "session_date": "2026-12-24",
+    "ts": "2026-12-25T02:13:06.751832+00:00",
+    "value": 740.23,
+    "message": "SPY: closed 740.23 > 200-day average 737.04 on 2026-12-24",
+    "detail": {
+     "period": 200,
+     "session": "2026-12-24",
+     "close": 740.23,
+     "sma": 737.038,
+     "since": "2026-12-24"
+    }
    }
   ],
   "note": [
@@ -1378,11 +1420,11 @@
     "symbol": "META",
     "kind": "note",
     "text": "Hold, 12-14 session, round 038. META 659.14 (-4.10%; traded 692.65 then reversed to the low 657.19) on a big-tech day: Argus headlines 'US Equity Indexes Drop as Hacking, Outages Hit Big Tech' and the UK CMA ordering WhatsApp kept open to rival AI agents pending an investigation. Still above the 50d 653.1 and 200d 627.5 and far above the 560 exit (alert 2). 63 analysts, target mean 843. Ex-dividend 12-14 counted (0.525, pay 12-22). Split (B-243) still unconfirmed in Argus.",
-    "review_on": "2026-12-28",
+    "review_on": "2027-01-08",
     "archived": false,
     "created_by": "cli",
     "created_at": "2026-12-15T02:17:22.315894+00:00",
-    "updated_at": "2026-12-22T02:29:42.729080+00:00"
+    "updated_at": "2026-12-25T02:28:11.695241+00:00"
    },
    {
     "id": 47,
@@ -1390,11 +1432,11 @@
     "symbol": "TMUS",
     "kind": "note",
     "text": "Hold, 12-14 session, round 038. TMUS 157.69 (-0.37%), -6.6% since 12-07, below the 50d 161.8 and 200d 181.6; exit at a close < 150 (alert 5) unchanged. News is Starlink-competition narrative plus a Serve Robotics 5G partnership; estimates still rising (+1y 14.01 vs 13.90 90d ago; 0y up 2 / down 1 in 30 days). Thesis (cheap FCF, dividend growth) intact; no add while below the 50d.",
-    "review_on": "2026-12-28",
+    "review_on": "2027-01-08",
     "archived": false,
     "created_by": "cli",
     "created_at": "2026-12-15T02:17:23.612331+00:00",
-    "updated_at": "2026-12-22T02:29:42.745079+00:00"
+    "updated_at": "2026-12-25T02:28:15.617342+00:00"
    },
    {
     "id": 48,
@@ -1414,11 +1456,11 @@
     "symbol": "NXPI",
     "kind": "note",
     "text": "Hold, 12-14 session, round 038. NXPI 240.55 (-4.54%) with XLK -1.85% (153.19, below its 50d 174.5 and 200d 172.7) and META/NVDA lower on a big-tech hacking/outage day; no NXPI-specific news in Argus. Now below its 50d 249.5 and 200d 250.1, so the 'sits on the averages' entry argument is gone; exit at a close < 232 (alert 16) stands, no add (alert 17 at 270).",
-    "review_on": "2026-12-28",
+    "review_on": "2027-01-08",
     "archived": false,
     "created_by": "cli",
     "created_at": "2026-12-15T02:18:48.991356+00:00",
-    "updated_at": "2026-12-22T02:29:42.763578+00:00"
+    "updated_at": "2026-12-25T02:28:13.527637+00:00"
    },
    {
     "id": 50,
@@ -1438,11 +1480,11 @@
     "symbol": "INTU",
     "kind": "note",
     "text": "Hold, 12-15 session, round 039. INTU 273.00 (-1.11%), 1M -20%, below 50d 311.2 / 200d 337.4, above the 262 exit (alert 9). News (Argus research 12-15): Intuit selling Mailchimp for 3.68B (paid 12B in 2021) - a write-down but sharpens focus on TurboTax/QuickBooks/Credit Karma; Chime free-filing tie-up. Estimates: FY+1 25.90 (7d unchanged, 90d 27.00) still above my 25 floor; current quarter 3.20 vs 4.00 90d ago. P/E TTM 15.6 (0th percentile of its 5y band), Piotroski 8/9. Thesis weakened (estimates) but not broken: exit on close < 262 or FY+1 < 25.",
-    "review_on": "2026-12-28",
+    "review_on": "2027-01-08",
     "archived": false,
     "created_by": "cli",
     "created_at": "2026-12-16T02:24:10.952845+00:00",
-    "updated_at": "2026-12-22T02:29:42.784943+00:00"
+    "updated_at": "2026-12-25T02:28:09.488878+00:00"
    },
    {
     "id": 52,
@@ -1451,10 +1493,10 @@
     "kind": "note",
     "text": "Hold, 12-15 session, round 039. LNG 304.16 (-3.13%), energy XLE -2.26% (1M -12.3%) as oil hit a four-month low (Argus market news). Still above its 50d 300.0 and 200d 270.4, 8% under the 52w high close 330.32. Supports: US-India trade deal with 500B energy purchase commitments (Argus news 12-15), S&P 500 inclusion. Risk: a close below the 50d with oil falling; exit unchanged at close < 261 (alert 3).",
     "review_on": "2026-12-28",
-    "archived": false,
+    "archived": true,
     "created_by": "cli",
     "created_at": "2026-12-16T02:24:11.880022+00:00",
-    "updated_at": "2026-12-21T02:33:29.876472+00:00"
+    "updated_at": "2026-12-25T02:28:05.446113+00:00"
    },
    {
     "id": 53,
@@ -1583,10 +1625,10 @@
     "kind": "note",
     "text": "No trades, 12-23 session, round 045. S&P 500 +0.82% (7378.44), NDX +1.22%, VIX 15.68; core PCE in line (0.2% m/m, 3.4% y/y), Q3 GDP 4.3% in line, durable goods -1.6% vs -0.7%; 10-year 5.03%, WTI -3.6% to 81.29. SPY 734.44 is 0.31% below its 200d 736.72 (alert 19) and below its 50d 739.20: re-add trigger missed by 2.28 points, so no re-add. XLK 166.81 is 1.6% below its 50d 169.52 and NXPI closed 269.74 (< 270): no NXPI add. Breadth 52.2% above 50d, 56.6% above 200d. If SPY closes above its 200d: add about 15% of the account (~1,450) toward 40%. 12-24 is a half day (thin volume), 12-25 shut.",
     "review_on": "2026-12-28",
-    "archived": false,
+    "archived": true,
     "created_by": "cli",
     "created_at": "2026-12-24T02:27:07.056482+00:00",
-    "updated_at": "2026-12-24T02:27:07.056488+00:00"
+    "updated_at": "2026-12-25T02:28:03.442778+00:00"
    },
    {
     "id": 64,
@@ -1599,6 +1641,30 @@
     "created_by": "cli",
     "created_at": "2026-12-24T02:27:08.325263+00:00",
     "updated_at": "2026-12-24T02:27:08.325269+00:00"
+   },
+   {
+    "id": 65,
+    "account_id": 1,
+    "symbol": "SPY",
+    "kind": "thesis",
+    "text": "Add ~$1,450 to the core (~1.96 sh), 12-24 half-day session, round 046, fill at the mid 738.375 (close 740.23). Why: the standing re-add rule triggered: SPY closed above its 200-day average (737.04, alert 19) for the first time since 2026-12-03, and also above its 50-day (738.61). Confirmation in Argus: breadth 57.6% of the top 500 above their 50d (52.2% on 12-23) and 60.0% above 200d, 428 up / 70 down, 16 new highs / 0 lows, all 11 sectors up, VIX 14.82. Takes SPY to ~39% of the account (cap 50%), cash to ~13%. Why SPY and not a stock: cash drag is most of the gap to SPY, and no screen name beats the index. Risks: thin half-day volume, only 0.4% above the 200d, fear & greed 73.6 (greedy), 10y 5.03%, S&P still 1.5% below its 125-day. Trim back to ~25% if SPY closes below 725 (about 1.6% under the 200d) or breadth above 50d falls under 40%.",
+    "review_on": "2027-01-08",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-12-25T02:27:41.967115+00:00",
+    "updated_at": "2026-12-25T02:27:59.017104+00:00"
+   },
+   {
+    "id": 66,
+    "account_id": 1,
+    "symbol": "LNG",
+    "kind": "note",
+    "text": "12-24 review, round 046: LNG 314.60 (+1.65%), above its 50d 304.19 and 200d 272.49, 20.5% above the 261 exit. Argus now shows adjusted EPS missing in three of the last four reports (Q3 2026 3.62 vs 4.73), so the beat in thesis 4 is void. FY+1 EPS 24.73 is up from 23.01 30d ago, but consensus has 2027 flat: EPS +0.7%, revenue -1.0% (5 and 11 analysts). The case is now a forward P/E of 12.7, a low correlation with the rest and an uptrend, not growth. Hold at ~10%, no add. Exit: close < 261, or FY+1 back to 23 or lower.",
+    "review_on": "2027-01-08",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-12-25T02:28:07.526450+00:00",
+    "updated_at": "2026-12-25T02:28:07.526458+00:00"
    }
   ],
   "peer_list": [],
