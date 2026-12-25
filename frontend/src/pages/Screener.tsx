@@ -29,11 +29,17 @@ const COLUMNS = ["market_cap", "revenue_growth_pct", "revenue_growth_q_yoy_pct",
                  "pe", "pe_ttm", "ps", "roe_pct", "debt_to_equity"];
 
 // Which period a figure covers, so a fiscal-year number is never read as current.
-function periodTag(period: string | null | undefined, fy: number | undefined) {
-  if (period === "fy") return fy ? `FY${fy}` : "FY";
+function periodTag(period: string | null | undefined, fy: string) {
+  if (period === "fy") return `FY${fy}`;
   if (period === "quarter") return "latest qtr y/y";
   if (period === "qtr") return "latest qtr";
   return null;  // TTM is in the label; balance-sheet ratios are the latest quarter-end
+}
+
+// "2025", or "2025–26" while some companies' newest annual report is a year behind others' (January to spring)
+function yearsLabel(status: ScreenerStatus | null | undefined) {
+  const ys = status?.fiscal_years ?? [];
+  return ys.length > 1 ? `${ys[0]}–${String(ys[ys.length - 1]).slice(2)}` : String(ys[0] ?? status?.fiscal_year ?? "");
 }
 
 // The server withholds latest-quarter and TTM figures when SEC's newest quarter for a company is stale.
@@ -90,6 +96,7 @@ export function Screener() {
     api.watchlists().then((ls) => { const all = withDefault(ls); setLists(all); setTarget(pickWatchlist(all, savedWatchlist())); },
                           () => setTarget(pickWatchlist(withDefault([]), null)));
   }, []);
+  const fy = yearsLabel(status);
   const fields = status?.fields ?? {};
 
   const body = useMemo(() => ({
@@ -137,7 +144,7 @@ export function Screener() {
           <h2 style={{ margin: 0 }}>Screener <span className="muted small">· US-listed companies, SEC filings + live market caps</span></h2>
           {status?.built && (
             <span className="small muted">
-              FY {status.fiscal_year} fundamentals ({status.companies?.toLocaleString("en-US")} companies) · prices {status.prices_at ? nyTime(status.prices_at) : "–"}
+              FY {fy} fundamentals ({status.companies?.toLocaleString("en-US")} companies) · prices {status.prices_at ? nyTime(status.prices_at) : "–"}
             </span>
           )}
         </div>
@@ -154,7 +161,7 @@ export function Screener() {
               <div className="row filter-row" key={i}>
                 <select value={f.field} onChange={(e) => set(i, { field: e.target.value })} aria-label="Field">
                   {Object.entries(fields).map(([k, v]) => {
-                    const tag = periodTag(v.period, status?.fiscal_year);
+                    const tag = periodTag(v.period, fy);
                     return <option key={k} value={k} disabled={k !== f.field && used.has(k)}>{v.label}{tag ? ` (${tag})` : ""}</option>;
                   })}
                 </select>
@@ -231,7 +238,7 @@ export function Screener() {
                     <th key={c} onClick={() => sortBy(c)} title={`Sort by ${fields[c]?.label ?? c}; click again to reverse`}
                         aria-sort={c === sort ? (desc ? "descending" : "ascending") : undefined}>
                       {fields[c]?.label ?? c}{c === sort ? (desc ? " ↓" : " ↑") : ""}
-                      {periodTag(fields[c]?.period, status?.fiscal_year) && <span className="th-period">{periodTag(fields[c]?.period, status?.fiscal_year)}</span>}
+                      {periodTag(fields[c]?.period, fy) && <span className="th-period">{periodTag(fields[c]?.period, fy)}</span>}
                     </th>
                   ))}
                   <th />

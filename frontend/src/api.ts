@@ -629,6 +629,7 @@ export interface MarketContext {
 
 export interface ScreenerStatus {
   built: boolean; building: boolean; progress: string | null; fiscal_year?: number; companies?: number;
+  fiscal_years?: number[];  // the years the rows' annual figures are for; fiscal_year is the one most are on
   // waiting: while there's no universe, the build's stage and age, or how to start one (B-212)
   started_at?: string | null; waiting?: string | null;
   // the last build's failure and when, until one succeeds (B-257); skipped_frames: SEC frames a build went without

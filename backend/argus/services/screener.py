@@ -1,9 +1,11 @@
 """Screener over the US-listed universe, built on SEC XBRL "frames" (one fact per company per period)
 plus a Yahoo batch quote for price, market cap and exchange.
 
-Fundamentals are the latest full calendar year (with the year before for growth) and the most recent
-quarter-end balance sheet each company filed. Companies whose fiscal year doesn't end near December
-are placed in the calendar year their fiscal year mostly covers (SEC's own alignment). On top of the
+Fundamentals are each company's latest reported year (with the year before for growth) and the most recent
+quarter-end balance sheet it filed. The year is last calendar year or, while a company's report for it may
+still be on its way, the one before (awaiting_year): from January to March the two are mixed. Companies
+whose fiscal year doesn't end near December are placed in the calendar year their fiscal year mostly covers
+(SEC's own alignment). On top of the
 year, quarterly frames give each company's latest quarter (revenue growth against the same quarter a
 year earlier) and trailing-twelve-month revenue, operating income and net income, as the year plus
 this year's quarters minus the same quarters a year earlier. Net income is the parent's share, as on
@@ -22,9 +24,11 @@ import json
 import logging
 import math
 import time
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from argus.providers.base import ProviderError
 from argus.providers.sec_edgar import (
@@ -35,6 +39,7 @@ from argus.providers.sec_edgar import (
     REVENUE_TAGS,
     SPLIT_MIN_RATIO,
     STALE_QUARTER_DAYS,
+    STALE_YEAR_DAYS,
     TOTAL_REVENUE,
     revenue_is_partial,
     total_first,
@@ -64,7 +69,7 @@ QUARTERLY = ("revenue", "operating_income", "net_income", "eps_diluted")
 FUNDAMENTALS_MAX_AGE_S = 7 * 24 * 3600
 MAX_SKIPPED_FRAMES = 0.2  # share of a build's frames SEC may fail on before the build counts as failed
 PRICES_MAX_AGE_S = 4 * 3600
-UNIVERSE_VERSION = 3  # bump when a build's figures change, so a saved universe is rebuilt (B-265, B-270, B-274)
+UNIVERSE_VERSION = 4  # bump when a build's figures change, so a saved universe is rebuilt (B-265, B-270, B-274, B-279)
 TWELVE_WEEK_DAYS = range(80, 87)  # start to end; a 13-week quarter is 90, a calendar one 89-91
 MAX_FACT_LOOKUPS = 100  # companies per build whose own facts are read for a TTM (about 60 need it)
 
@@ -282,6 +287,26 @@ def full_year(start: str | None, end: str | None) -> bool:
     return bool(start and end) and 330 <= (date.fromisoformat(end) - date.fromisoformat(start)).days <= 380
 
 
+def misdated(fact: dict, today: date) -> bool:
+    """A fact for a period that hasn't ended, now or when it was filed (the year is in its accession number):
+    a mistyped date, which would make it the company's latest (B-274: a May 2026 filing has an equity for 31
+    December 2026, which from January is no longer in the future)."""
+    end, accn = fact.get("end") or "", fact.get("accn") or ""
+    filed_in = accn[11:13] if len(accn) == 20 else ""
+    return end > today.isoformat() or (filed_in.isdigit() and end[2:] == f"{filed_in}-12-31")
+
+
+def awaiting_year(newer: dict[int, str], older: dict[int, str], today: date) -> set[int]:
+    """The companies to show on the older of two calendar-aligned years (B-279: in January hardly anyone has
+    reported last year, and the universe fell to a tenth). `newer`, `older`: {cik: the year's end}. They have
+    no figure for the newer one yet, or one that isn't the fiscal year after the older (Amazon's 10-Qs give
+    the twelve months to September, which would then be compared with the year to December). Only until
+    STALE_YEAR_DAYS after the older year's end, when the next 10-K is overdue: past that, a company without
+    one has stopped reporting, as before."""
+    return {cik for cik, end in older.items() if (today - date.fromisoformat(end)).days <= STALE_YEAR_DAYS
+            and not full_year(end, newer.get(cik))}
+
+
 def rest_of_year_eps(total: float, total_shares: float | None,
                      parts: list[tuple[float, float | None]]) -> tuple[float, float | None]:
     """Diluted EPS summed over a fiscal year's quarters other than `parts` [(EPS, diluted shares)], and
@@ -497,9 +522,10 @@ def crowded_quarters(spans: dict[str, dict[int, tuple[str | None, str | None]]],
 
 def build_rows(tickers: list[dict], annual: dict[str, dict[int, float]], prior: dict[str, dict[int, float]],
                instant: dict[str, dict[int, float]], quarters: dict[int, dict] | None = None,
-               fiscal_year: int | None = None, fy_end: dict[int, str] | None = None) -> list[dict]:
+               fiscal_year: int | None = None, fy_end: dict[int, str] | None = None, older: set[int] | None = None) -> list[dict]:
     """One row per company (its first-listed ticker) with any annual figure. Prices come later.
-    `quarters` comes from latest_quarters; `fy_end` is the end date of each company's fiscal year."""
+    `quarters` comes from latest_quarters; `fy_end` is the end date of each company's fiscal year; `older`
+    are the companies whose figures are for the year before `fiscal_year` (awaiting_year)."""
     quarters, fy_end = quarters or {}, fy_end or {}
     seen: set[int] = set()
     rows = []
@@ -567,7 +593,7 @@ def build_rows(tickers: list[dict], annual: dict[str, dict[int, float]], prior: 
             "debt_to_equity": _div(i.get("liabilities"), i.get("equity")) if (i.get("equity") or 0) > 0 else None,
             "current_ratio": _div(i.get("current_assets"), i.get("current_liabilities")),
             "equity": i.get("equity"), "cash": i.get("cash"),
-            "fiscal_year": fiscal_year, "fiscal_year_end": fy_end.get(cik),
+            "fiscal_year": fiscal_year - 1 if older and cik in older else fiscal_year, "fiscal_year_end": fy_end.get(cik),
             "latest_quarter": _quarter_label(lq["period"]) if lq else None, "quarter_end": lq.get("end"),
             "quarter_derived": bool(lq.get("derived")),
             "revenue_q": lq.get("revenue"), "revenue_q_prev": lq.get("revenue_prev"),
@@ -687,37 +713,41 @@ class ScreenerService:
         if not u:
             return {"built": False}
         return {"built": True, "fundamentals_at": u["fundamentals_at"], "prices_at": u.get("prices_at"),
-                "fiscal_year": u["fiscal_year"], "companies": len(u["rows"]),
+                "fiscal_year": u["fiscal_year"], "fiscal_years": u.get("fiscal_years", [u["fiscal_year"]]), "companies": len(u["rows"]),
                 "stale": u.get("version") != UNIVERSE_VERSION or time.time() - u["fundamentals_ts"] > FUNDAMENTALS_MAX_AGE_S,
                 "prices_stale": time.time() - u.get("prices_ts", 0) > PRICES_MAX_AGE_S,
                 "skipped_frames": u.get("skipped_frames", [])}
 
     def build(self, progress: Callable[[str], None] = lambda _: None, today: date | None = None) -> dict:
-        """Fetch frames (about 260 SEC requests, each cached a week) and prices; save the universe."""
+        """Fetch frames (about 260 SEC requests, 20 more until October for the year
+        before, each cached a week) and prices; save the universe."""
         today = today or datetime.now(UTC).date()
-        year = today.year - 1  # the latest calendar year most companies have reported in full
+        year = today.year - 1  # the latest calendar year companies can have reported in full
+        # SEC's year before ends by June, so from mid-October no company can still be waiting on last year's report
+        base_years = [y for y in (year, year - 1) if y == year or (today - date(year, 6, 30)).days <= STALE_YEAR_DAYS]
         progress("SEC ticker map")
         tickers = self.sec.company_tickers()
 
-        fetched, skipped = [0], []
+        fetched: set[tuple[str, str]] = set()
+        skipped: list[str] = []
+        empty: set[tuple[str, str]] = set()  # not cached by the provider, so not asked for again
 
         def frame(concept: str, unit: str, period: str) -> dict[int, dict]:
             """A frame, or none when SEC fails on it (B-257: a 429 on one concept aborted the whole build);
-            the figures it would add are missing for that period, as for companies that didn't tag it. Facts
-            dated after today are dropped: mistyped dates, which the current quarter's frames would make a
-            company's latest (B-274: ONEN's May filing has an equity for next 31 December)."""
-            fetched[0] += 1
+            the figures it would add are missing for that period, as for companies that didn't tag it.
+            Mistyped dates are dropped (misdated)."""
+            if (concept, period) in empty:
+                return {}
+            fetched.add((concept, period))
             try:
-                return {cik: f for cik, f in self.sec.frame(concept, unit, period).items() if (f.get("end") or "") <= today.isoformat()}
+                got = self.sec.frame(concept, unit, period)
             except ProviderError as e:
                 log.warning("screener frame %s %s skipped: %s", concept, period, e)
                 skipped.append(f"{concept} {period}")
-                return {}
-
-        fy_end: dict[int, str] = {}
-        q_ends: dict[str, dict[int, str]] = {}  # each quarter's revenue fact end dates
-
-        spans: dict[int, dict[int, tuple[str, str]]] = {}  # {FY: {cik: its revenue fact's (start, end)}}
+                got = {}
+            if not got:
+                empty.add((concept, period))
+            return {cik: f for cik, f in got.items() if not misdated(f, today)}
 
         def best(concepts: tuple[str, ...], period: str) -> dict[int, float]:
             """The largest value across alternative tags."""
@@ -753,7 +783,7 @@ class ScreenerService:
         now = today.year * 4 + (today.month - 1) // 3
         recent = [_period(now - i) for i in range(4)]
         # Those quarters and the same ones a year earlier: latest-quarter growth and, with the
-        # year, TTM flows (any quarters of the year after `year` are among them).
+        # year, TTM flows (any quarters since the base year are among them).
         periods = [*recent, *(f"CY{int(p[2:6]) - 1}{p[6:]}" for p in recent)]
         # Plus the three before the oldest: the other quarters of any fiscal year closing in one of
         # `periods`, to derive its fourth quarter from.
@@ -771,7 +801,8 @@ class ScreenerService:
         # Each company's usual basis across the years and quarters used, for the periods whose EPS can't
         # tell (B-192): consolidated when more of them show the minority's units in the share count.
         votes: dict[int, int] = {}
-        for period in [f"CY{year - 1}", f"CY{year}", f"CY{year + 1}", *periods, *support]:
+        all_periods = [*(f"CY{y_}" for y_ in range(base_years[-1] - 1, year + 2)), *periods, *support]
+        for period in all_periods:
             _, pl, nci, eps_f, shares = income_inputs(period)
             for cik, units in eps_basis(pl, nci, eps_f, shares).items():
                 votes[cik] = votes.get(cik, 0) + (1 if units else -1)
@@ -781,8 +812,7 @@ class ScreenerService:
             return attributable_income(*income_inputs(period), consolidated=consolidated)
 
         progress("share bases")
-        eps_periods = [f"CY{year - 1}", f"CY{year}", f"CY{year + 1}", *periods, *support]
-        basis = self._share_bases({p: income_inputs(p)[3] for p in eps_periods}, {p: income_inputs(p)[4] for p in eps_periods})
+        basis = self._share_bases({p: income_inputs(p)[3] for p in all_periods}, {p: income_inputs(p)[4] for p in all_periods})
 
         def rebased(period: str, i: int, per_share: bool) -> dict[int, float]:
             """Diluted EPS (i=3) or weighted diluted shares (i=4) on each company's newest share basis."""
@@ -801,87 +831,116 @@ class ScreenerService:
         def shares(period: str) -> dict[int, float]:
             return rebased(period, 4, per_share=False)
 
-        annual, prior, nxt = {}, {}, {}  # nxt: the fiscal years after `year` that have already closed
-        progress(f"annual figures, calendar {year}")
-        rev_years, rev_quarters = [f"CY{y_}" for y_ in (year - 1, year, year + 1)], [*periods, *support]
-        by_tag = {c: {p: frame(c, "USD", p) for p in (*rev_years, *rev_quarters)} for c in (TOTAL_REVENUE, CONTRACT_REVENUE, *REVENUE_FALLBACK_TAGS)}
-        contract = by_tag[CONTRACT_REVENUE]
-        for c in REVENUE_FALLBACK_TAGS:  # the larger: some move between the two (RRX), or slip a unit in one (PLXS)
-            for p, f in by_tag[c].items():
-                contract[p] = contract[p] | {cik: x for cik, x in f.items() if x["val"] is not None
-                                             and ((contract[p].get(cik) or {}).get("val") is None or x["val"] > contract[p][cik]["val"])}
-        sums: dict[str, dict[int, list[tuple[str, float]]]] = {p: {} for p in rev_years[:2]}  # two years tell a total from a part
-        for pair in REVENUE_IDENTITIES:
-            for p in sums:
-                costs, profit = (frame(c, "USD", p) for c in pair)
-                for cik in costs.keys() & profit.keys():
-                    if costs[cik]["val"] is not None and profit[cik]["val"] is not None:
-                        sums[p].setdefault(cik, []).append((pair[1], costs[cik]["val"] + profit[cik]["val"]))
-        picked, as_quarters, q4_ends = pick_revenue(by_tag[TOTAL_REVENUE], contract, sums, rev_years, rev_quarters, periods)
-        annual["revenue"] = revenue(f"CY{year}", picked, fy_end, spans.setdefault(year, {}))
-        prior["revenue"] = revenue(f"CY{year - 1}", picked, span=spans.setdefault(year - 1, {}))
-        nxt["revenue"] = revenue(f"CY{year + 1}", picked, span=spans.setdefault(year + 1, {}))
-        # The years as TTM and the derived quarters need them: on the tag the quarters are on
-        ttm_years = {y_: d["revenue"] | {cik: v for cik, v in revenue(f"CY{y_}", as_quarters).items() if cik in as_quarters[f"CY{y_}"]}
-                     for d, y_ in ((annual, year), (prior, year - 1), (nxt, year + 1))}
-        for k, concepts in ANNUAL.items():
-            if k == "net_income":
-                annual[k] = net_income(f"CY{year}")
-            elif k == "capex":  # in tag order, not the largest: ProductiveAssets may add intangibles to PP&E
-                annual[k] = {}
-                for c in concepts:
-                    for cik, f in frame(c, "USD", f"CY{year}").items():
-                        if f["val"] is not None:
-                            annual[k].setdefault(cik, f["val"])
-            else:
-                annual[k] = best(concepts, f"CY{year}")
-        prior["net_income"] = net_income(f"CY{year - 1}")
-        prior_operating = best(ANNUAL["operating_income"], f"CY{year - 1}")
-        nxt["operating_income"] = best(ANNUAL["operating_income"], f"CY{year + 1}")
-        nxt["net_income"] = net_income(f"CY{year + 1}")
-        for d, y_ in ((annual, year), (prior, year - 1), (nxt, year + 1)):
-            d["eps_diluted"] = eps(f"CY{y_}")
-        for d, y_ in ((annual, year), (prior, year - 1), (nxt, year + 1)):  # to check net income without revenue
-            d["diluted_shares"] = shares(f"CY{y_}")
+        def figures(year: int) -> tuple:
+            """What build_rows takes for the companies on base year `year`: its figures, the year before's,
+            the latest quarters with their TTM, the fiscal year ends, the companies whose quarters crowd one
+            another out, when each company's year ended (revenue tagged or not), and the companies whose
+            annual report is in, not just a net income, which a proxy statement gives too."""
+            fy_end: dict[int, str] = {}
+            q_ends: dict[str, dict[int, str]] = {}  # each quarter's revenue fact end dates
+            spans: dict[int, dict[int, tuple[str, str]]] = {}  # {FY: {cik: its revenue fact's (start, end)}}
+            annual, prior, nxt = {}, {}, {}  # nxt: the fiscal years after `year` that have already closed
+            progress(f"annual figures, calendar {year}")
+            rev_years, rev_quarters = [f"CY{y_}" for y_ in (year - 1, year, year + 1)], [*periods, *support]
+            by_tag = {c: {p: frame(c, "USD", p) for p in (*rev_years, *rev_quarters)} for c in (TOTAL_REVENUE, CONTRACT_REVENUE, *REVENUE_FALLBACK_TAGS)}
+            contract = by_tag[CONTRACT_REVENUE]
+            for c in REVENUE_FALLBACK_TAGS:  # the larger: some move between the two (RRX), or slip a unit in one (PLXS)
+                for p, f in by_tag[c].items():
+                    contract[p] = contract[p] | {cik: x for cik, x in f.items() if x["val"] is not None
+                                                 and ((contract[p].get(cik) or {}).get("val") is None or x["val"] > contract[p][cik]["val"])}
+            sums: dict[str, dict[int, list[tuple[str, float]]]] = {p: {} for p in rev_years[:2]}  # two years tell a total from a part
+            for pair in REVENUE_IDENTITIES:
+                for p in sums:
+                    costs, profit = (frame(c, "USD", p) for c in pair)
+                    for cik in costs.keys() & profit.keys():
+                        if costs[cik]["val"] is not None and profit[cik]["val"] is not None:
+                            sums[p].setdefault(cik, []).append((pair[1], costs[cik]["val"] + profit[cik]["val"]))
+            picked, as_quarters, q4_ends = pick_revenue(by_tag[TOTAL_REVENUE], contract, sums, rev_years, rev_quarters, periods)
+            annual["revenue"] = revenue(f"CY{year}", picked, fy_end, spans.setdefault(year, {}))
+            prior["revenue"] = revenue(f"CY{year - 1}", picked, span=spans.setdefault(year - 1, {}))
+            nxt["revenue"] = revenue(f"CY{year + 1}", picked, span=spans.setdefault(year + 1, {}))
+            # The years as TTM and the derived quarters need them: on the tag the quarters are on
+            ttm_years = {y_: d["revenue"] | {cik: v for cik, v in revenue(f"CY{y_}", as_quarters).items() if cik in as_quarters[f"CY{y_}"]}
+                         for d, y_ in ((annual, year), (prior, year - 1), (nxt, year + 1))}
+            for k, concepts in ANNUAL.items():
+                if k == "net_income":
+                    annual[k] = net_income(f"CY{year}")
+                elif k == "capex":  # in tag order, not the largest: ProductiveAssets may add intangibles to PP&E
+                    annual[k] = {}
+                    for c in concepts:
+                        for cik, f in frame(c, "USD", f"CY{year}").items():
+                            if f["val"] is not None:
+                                annual[k].setdefault(cik, f["val"])
+                else:
+                    annual[k] = best(concepts, f"CY{year}")
+            prior["net_income"] = net_income(f"CY{year - 1}")
+            prior_operating = best(ANNUAL["operating_income"], f"CY{year - 1}")
+            nxt["operating_income"] = best(ANNUAL["operating_income"], f"CY{year + 1}")
+            nxt["net_income"] = net_income(f"CY{year + 1}")
+            for d, y_ in ((annual, year), (prior, year - 1), (nxt, year + 1)):
+                d["eps_diluted"] = eps(f"CY{y_}")
+            for d, y_ in ((annual, year), (prior, year - 1), (nxt, year + 1)):  # to check net income without revenue
+                d["diluted_shares"] = shares(f"CY{y_}")
 
-        progress("latest quarters")
-        q_spans: dict[str, dict[int, tuple[str, str]]] = {}  # and their (start, end)
-        flows = {"revenue": lambda p: revenue(p, picked, q_ends.setdefault(p, {}), q_spans.setdefault(p, {})), "operating_income": lambda p: best(ANNUAL["operating_income"], p),
-                 "net_income": net_income, "eps_diluted": eps}
-        frames = {k: {p: fetch(p) for p in [*periods, *support]} for k, fetch in flows.items()}
-        q_shares = {p: shares(p) for p in [*periods, *support]}
-        years = {year - 1: {"revenue": ttm_years[year - 1], "operating_income": prior_operating, "net_income": prior["net_income"],
-                            "eps_diluted": prior["eps_diluted"], "diluted_shares": prior["diluted_shares"]},
-                 year: annual | {"revenue": ttm_years[year]}, year + 1: nxt | {"revenue": ttm_years[year + 1]}}
-        derived = derive_fiscal_q4(frames, years, spans, set(periods), q_ends, q_shares)
-        for found in (derived, q4_ends):
-            for p, by_cik in found.items():
-                q_ends.setdefault(p, {}).update(by_cik)
-        for p, by_cik in q4_ends.items():
-            derived.setdefault(p, {}).update(by_cik)
-        next_fy_end = {cik: end for cik, (start, end) in spans[year + 1].items() if full_year(start, end)}
-        latest = latest_quarters(frames, recent, year, fy_end, q_ends, years[year + 1], next_fy_end, derived, q_shares)
-        for cik in as_quarters[f"CY{year}"].keys() & latest.keys():
-            latest[cik]["ttm_base_revenue"] = ttm_years[year][cik]
+            progress("latest quarters")
+            q_spans: dict[str, dict[int, tuple[str, str]]] = {}  # and their (start, end)
+            flows = {"revenue": lambda p: revenue(p, picked, q_ends.setdefault(p, {}), q_spans.setdefault(p, {})), "operating_income": lambda p: best(ANNUAL["operating_income"], p),
+                     "net_income": net_income, "eps_diluted": eps}
+            frames = {k: {p: fetch(p) for p in [*periods, *support]} for k, fetch in flows.items()}
+            q_shares = {p: shares(p) for p in [*periods, *support]}
+            years = {year - 1: {"revenue": ttm_years[year - 1], "operating_income": prior_operating, "net_income": prior["net_income"],
+                                "eps_diluted": prior["eps_diluted"], "diluted_shares": prior["diluted_shares"]},
+                     year: annual | {"revenue": ttm_years[year]}, year + 1: nxt | {"revenue": ttm_years[year + 1]}}
+            derived = derive_fiscal_q4(frames, years, spans, set(periods), q_ends, q_shares)
+            for found in (derived, q4_ends):
+                for p, by_cik in found.items():
+                    q_ends.setdefault(p, {}).update(by_cik)
+            for p, by_cik in q4_ends.items():
+                derived.setdefault(p, {}).update(by_cik)
+            next_fy_end = {cik: end for cik, (start, end) in spans[year + 1].items() if full_year(start, end)}
+            latest = latest_quarters(frames, recent, year, fy_end, q_ends, years[year + 1], next_fy_end, derived, q_shares)
+            for cik in as_quarters[f"CY{year}"].keys() & latest.keys():
+                latest[cik]["ttm_base_revenue"] = ttm_years[year][cik]
+            net, consolidated_net = income_inputs(f"CY{year}")[:2]
+            reported = {cik: (net.get(cik) or consolidated_net.get(cik) or {}).get("end") or f"{year}-12-31" for cik in annual["net_income"]}
+            reported |= {cik: fy_end.get(cik) or f"{year}-12-31" for cik in annual["revenue"]}
+            return annual, prior, latest, fy_end, crowded_quarters(q_spans, frames["revenue"]), reported, annual["revenue"].keys() | annual["cfo"].keys()
+
+        annual, prior, latest, fy_end, crowded, reported, whole = figures(year)
+        older: set[int] = set()  # the companies still on the year before
+        if len(base_years) > 1:
+            b_annual, b_prior, b_latest, b_fy_end, b_crowded, b_reported, b_whole = figures(year - 1)
+            # A net income alone doesn't move a company on from a whole year (Spire's 2026 proxy is in SEC's
+            # data, its 10-K isn't)
+            older = awaiting_year({cik: end for cik, end in reported.items() if cik in whole or cik not in b_whole}, b_reported, today)
+
+            def merged(new: dict[int, Any], old: dict[int, Any]) -> dict[int, Any]:
+                return {cik: v for cik, v in new.items() if cik not in older} | {cik: old[cik] for cik in older & old.keys()}
+
+            annual = {k: merged(v, b_annual[k]) for k, v in annual.items()}
+            prior = {k: merged(v, b_prior[k]) for k, v in prior.items()}
+            latest, fy_end, crowded = merged(latest, b_latest), merged(fy_end, b_fy_end), (crowded - older) | (b_crowded & older)
 
         progress("latest balance sheets")
         quarters = [f"{p}I" for p in recent]  # their quarter-end instants
         instant: dict[str, dict[int, float]] = {}
         for k, concept in INSTANT.items():
-            merged: dict[int, float] = {}
+            newest: dict[int, float] = {}
             for period in quarters:  # newest first: keep each company's latest
                 for cik, f in frame(concept, "USD", period).items():
-                    merged.setdefault(cik, f["val"])
-            instant[k] = merged
+                    newest.setdefault(cik, f["val"])
+            instant[k] = newest
 
         # A few gaps leave a usable universe; SEC failing on most of them (blocking us) leaves none worth keeping.
-        if len(skipped) > fetched[0] * MAX_SKIPPED_FRAMES:
-            raise ProviderError(f"SEC failed on {len(skipped)} of {fetched[0]} frames, the last {skipped[-1]}")
-        rows = build_rows(tickers, annual, prior, instant, latest, year, fy_end)
+        if len(skipped) > len(fetched) * MAX_SKIPPED_FRAMES:
+            raise ProviderError(f"SEC failed on {len(skipped)} of {len(fetched)} frames, the last {skipped[-1]}")
+        rows = build_rows(tickers, annual, prior, instant, latest, year, fy_end, older)
         progress("trailing twelve months the frames lack")
-        if self._fill_ttm(rows, latest, crowded_quarters(q_spans, frames["revenue"]), today):
-            rows = build_rows(tickers, annual, prior, instant, latest, year, fy_end)
-        universe = {"version": UNIVERSE_VERSION, "fiscal_year": year, "fundamentals_at": datetime.now(UTC).isoformat(),
+        if self._fill_ttm(rows, latest, crowded, today):
+            rows = build_rows(tickers, annual, prior, instant, latest, year, fy_end, older)
+        years_used = Counter(r["fiscal_year"] for r in rows) or Counter([year])
+        universe = {"version": UNIVERSE_VERSION, "fiscal_year": years_used.most_common(1)[0][0],  # most companies' year
+                    "fiscal_years": sorted(years_used), "fundamentals_at": datetime.now(UTC).isoformat(),
                     "fundamentals_ts": time.time(), "rows": rows, "skipped_frames": skipped}
         self._save(universe)
         return self.refresh_prices(progress)
@@ -930,6 +989,7 @@ class ScreenerService:
             return r["revenue"] is not None and r["revenue_ttm"] is None and r["quarter_end"] is not None \
                 and not with_staleness(r, today)["quarter_stale"]
 
+        crowded = crowded & latest.keys()  # one with none of the recent quarters has stopped reporting
         wanted = [r for r in rows if r["cik"] in crowded] + [r for r in rows if r["cik"] not in crowded and lacks(r)]
         if len(wanted) > MAX_FACT_LOOKUPS:
             log.warning("screener: %s companies lack a TTM, reading the facts of %s", len(wanted), MAX_FACT_LOOKUPS)

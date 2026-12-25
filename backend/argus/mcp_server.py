@@ -408,7 +408,8 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
                       descending: bool = True, limit: int = 50, include_otc: bool = False, offset: int = 0,
                       symbols: list[str] | None = None) -> dict:
         """Screen US-listed companies on SEC fundamentals and live market caps. Most figures are the
-        latest calendar-aligned fiscal year (row fiscal_year, fiscal_year_end; prior year for growth);
+        latest calendar-aligned fiscal year each company has reported (row fiscal_year, fiscal_year_end; prior
+        year for growth), so early in a year companies on two different years are mixed;
         revenue_growth_q_yoy_pct is the latest SEC quarter (row latest_quarter) vs the same quarter a year
         earlier (revenue_q that quarter's revenue); pe_ttm, operating_margin_ttm_pct and roe_ttm_pct are trailing twelve months to that
         quarter (row ttm_through), null where a quarter is missing; pb, debt_to_equity and current_ratio

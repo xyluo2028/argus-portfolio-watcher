@@ -1112,3 +1112,108 @@ def test_filed_ttm_weights_eps_and_takes_the_parents_income():
     got = filed_ttm(facts)
     assert (got["net_income"], got["operating_income"]) == (100 + 91 - 72, 130 + 120 - 90)
     assert got["eps_diluted"] == pytest.approx(1.0 + 0.91 - 0.72)
+
+
+# B-279: on 1 January the last calendar year becomes one that hardly anyone has reported. Companies by ticker:
+# {period: (start, end, revenue)}; other concepts in EXTRA.
+def _year(end_year, revenue, md="12-31"):
+    return (f"{end_year - (md != '12-31')}-{'01-01' if md == '12-31' else '07-01'}", f"{end_year}-{md}", revenue)
+
+
+def _year_build(tmp_path, companies, today, extra=None):
+    class Sec(_FakeSec):
+        def company_tickers(self):
+            return [{"cik": i, "ticker": t, "name": t} for i, t in enumerate(companies, 1)]
+
+        def frame(self, concept, unit, period):
+            self.periods.add(period)
+            source = companies if concept == "Revenues" else (extra or {}).get(concept, {})
+            return {i: {"start": f[0], "end": f[1], "val": f[2], "accn": f[3] if len(f) > 3 else None}
+                    for i, t in enumerate(companies, 1) if (f := source.get(t, {}).get(period))}
+
+        def filed_ttm_for(self, cik):
+            return None
+
+    sec = Sec()
+    svc = sc.ScreenerService(tmp_path, sec, _FakeYahoo())
+    svc.build(today=today)
+    return {r["symbol"]: r for r in svc.load()["rows"]}, svc.status(), sec
+
+
+QUARTER_DATES = {1: ("01-01", "03-31"), 2: ("04-01", "06-30"), 3: ("07-01", "09-30"), 4: ("10-01", "12-31")}
+
+
+def _quarters(year, *revenues):
+    return {f"CY{year}Q{q}": (f"{year}-{QUARTER_DATES[q][0]}", f"{year}-{QUARTER_DATES[q][1]}", v) for q, v in enumerate(revenues, 1)}
+
+
+# A calendar-year company: 1000 in 2025 (800 in 2024), then three quarters of 300 against 240
+CALENDAR = {"CY2024": _year(2024, 800.0), "CY2025": _year(2025, 1000.0), **_quarters(2025, 240.0, 240.0, 240.0), **_quarters(2026, 300.0, 300.0, 300.0)}
+FY = ("fiscal_year", "fiscal_year_end", "revenue", "revenue_prev")
+
+
+def test_an_early_january_build_keeps_companies_on_the_year_before(tmp_path):
+    companies = {"CAL": CALENDAR,
+                 "JUN": {"CY2025": _year(2025, 100.0, "06-30"), "CY2026": _year(2026, 120.0, "06-30")},  # filed in August
+                 "GONE": {"CY2024": _year(2024, 70.0)},  # out of the December build too
+                 "LATE": {"CY2025": _year(2025, 50.0, "06-30")}}  # its year to June 2026 was due by October
+    rows, status, _ = _year_build(tmp_path, companies, date(2027, 1, 4))
+    assert set(rows) == {"CAL", "JUN"}
+    assert [rows["CAL"][k] for k in FY] == [2025, "2025-12-31", 1000, 800]
+    assert [rows["JUN"][k] for k in FY] == [2026, "2026-06-30", 120, 100]
+    assert rows["CAL"]["revenue_growth_pct"] == pytest.approx(25) and rows["JUN"]["revenue_growth_pct"] == pytest.approx(20)
+    # the latest quarter and the TTM go on from the company's own year
+    assert (rows["CAL"]["latest_quarter"], rows["CAL"]["revenue_ttm"]) == ("Q3 2026", 1000 + 900 - 720)
+    assert status["fiscal_years"] == [2025, 2026]
+    dec, status, _ = _year_build(tmp_path, companies, date(2026, 12, 25))
+    assert dec["CAL"] == rows["CAL"] and set(dec) == {"CAL", "JUN", "LATE"} and status["fiscal_years"] == [2025]
+
+
+def test_february_mixes_filers_and_non_filers(tmp_path):
+    filed = CALENDAR | {"CY2026": _year(2026, 1250.0)}
+    extra = {"NetCashProvidedByUsedInOperatingActivities": {"WAIT": {"CY2025": _year(2025, 90.0)}, "FILED": {"CY2025": _year(2025, 90.0), "CY2026": _year(2026, 200.0)}},
+             "PaymentsToAcquirePropertyPlantAndEquipment": {"WAIT": {"CY2025": _year(2025, 40.0)}, "FILED": {"CY2025": _year(2025, 40.0), "CY2026": _year(2026, 50.0)}},
+             "NetIncomeLoss": {"WAIT": {"CY2025": _year(2025, 100.0)}, "PROXY": {"CY2025": _year(2025, 100.0), "CY2026": _year(2026, 130.0)},
+                               "FILED": {"CY2025": _year(2025, 100.0), "CY2026": _year(2026, 150.0)}, "BANK": {"CY2025": _year(2025, 10.0), "CY2026": _year(2026, 12.0)}}}
+    companies = {"WAIT": CALENDAR, "FILED": filed, "PROXY": CALENDAR, "BANK": {},
+                 "ROLL": CALENDAR | {"CY2026": ("2025-10-01", "2026-09-30", 1180.0)}}  # AMZN's 10-Q has a twelve-month column
+    rows, status, _ = _year_build(tmp_path, companies, date(2027, 2, 15), extra)
+    for s in ("WAIT", "PROXY", "ROLL"):  # PROXY: only the proxy's net income is in, not the 10-K
+        assert [rows[s][k] for k in FY] == [2025, "2025-12-31", 1000, 800]
+        assert rows[s]["revenue_ttm"] == 1180
+    assert [rows["FILED"][k] for k in FY] == [2026, "2026-12-31", 1250, 1000]
+    # its fourth quarter is the year less the other three, and the TTM the year itself
+    assert (rows["FILED"]["latest_quarter"], rows["FILED"]["revenue_q"], rows["FILED"]["revenue_ttm"]) == ("Q4 2026", 350, 1250)
+    assert (rows["WAIT"]["fcf"], rows["FILED"]["fcf"]) == (50, 150)
+    assert rows["FILED"]["earnings_growth_pct"] == pytest.approx(50) and rows["PROXY"]["net_income"] == 100
+    assert (rows["BANK"]["fiscal_year"], rows["BANK"]["net_income"], rows["BANK"]["net_income_prev"]) == (2026, 12, 10)  # never had revenue
+    assert (status["fiscal_year"], status["fiscal_years"]) == (2025, [2025, 2026])
+
+
+def test_a_company_that_stopped_filing_leaves_in_april(tmp_path):
+    companies = {"CAL": CALENDAR, "FILED": CALENDAR | {"CY2026": _year(2026, 1250.0)}}
+    assert set(_year_build(tmp_path, companies, date(2027, 4, 10))[0]) == {"CAL", "FILED"}
+    assert set(_year_build(tmp_path, companies, date(2027, 4, 12))[0]) == {"FILED"}
+
+
+def test_a_build_late_in_the_year_reads_one_base_year(tmp_path):
+    companies = {"CAL": CALENDAR, "ROLL": {"CY2024": _year(2024, 70.0), "CY2025": ("2024-10-01", "2025-09-30", 80.0)}}
+    rows, status, sec = _year_build(tmp_path, companies, date(2026, 12, 25))
+    assert {r["fiscal_year"] for r in rows.values()} == {2025} and set(rows) == {"CAL", "ROLL"}
+    assert "CY2023" not in sec.periods and status["fiscal_years"] == [2025]
+    assert "CY2023" in _year_build(tmp_path, companies, date(2026, 9, 1))[2].periods
+
+
+def test_a_mistyped_year_end_stays_out_after_that_day(tmp_path):
+    """Filed in May 2026 for 31 December 2026: a date typed wrong, also once it's past (ONEN, BFNH)."""
+    slip = ("2026-01-01", "2026-12-31", 5.0, "0001493152-26-022633")
+    rows, _, _ = _year_build(tmp_path, {"CAL": CALENDAR | {"CY2026": slip}}, date(2027, 1, 4))
+    assert [rows["CAL"][k] for k in FY] == [2025, "2025-12-31", 1000, 800]
+    assert not sc.misdated({"end": "2026-12-31", "accn": "0001493152-27-000633"}, date(2027, 2, 1))
+
+
+def test_a_12_week_filer_without_recent_quarters_doesnt_stop_the_build(tmp_path):
+    old = {"CY2024": _year(2024, 800.0), "CY2025": _year(2025, 1000.0),
+           "CY2025Q1": ("2025-01-05", "2025-03-29", 1.0), "CY2025Q3": ("2025-06-22", "2025-09-13", 1.0)}
+    rows, _, _ = _year_build(tmp_path, {"CAL": CALENDAR, "OLD": old}, date(2026, 11, 17))
+    assert rows["OLD"]["latest_quarter"] in (None, "Q3 2025")
