@@ -1,5 +1,6 @@
 from datetime import date
 
+import pandas as pd
 import pytest
 
 from argus.services import research as r
@@ -433,11 +434,11 @@ class _Yahoo:
     def __init__(self, info, analyst):
         self.info, self.analyst, self.calls = info, analyst, 0
 
-    def get_info(self, symbol):
+    def get_info(self, symbol, refresh=False):
         self.calls += 1
         return self.info
 
-    def get_analyst(self, symbol):
+    def get_analyst(self, symbol, refresh=False):
         return self.analyst
 
     def get_statements(self, symbol):
@@ -513,3 +514,116 @@ def test_research_marks_inconsistent_estimate_revisions(make_argus):  # B-112
     got = a.research("NXPI")["estimates"]["revisions"]
     assert got["0q"]["revisions_consistent"] is False and got["0q"]["revisions_note"]
     assert got["0y"]["revisions_consistent"] is True and got["0y"]["revisions_note"] is None
+
+
+# -- B-276: an answer with only some of its parts filled isn't complete ----------------------------
+
+class _Ticker:
+    """yfinance as it behaves: a failed request is an empty frame, and "no estimates" is a frame with the
+    periods but no columns. The index's growth comes back even when the company's requests failed."""
+    info: dict = {}
+    ratings, estimates = True, True  # True: filled; False: the request failed; None: Yahoo has none
+    calls: list = []
+
+    def __init__(self, symbol):
+        self.symbol = symbol
+
+    @property
+    def recommendations(self):
+        _Ticker.calls.append(self.symbol)
+        return pd.DataFrame([_month("0m", sb=4, b=15, h=10)] if self.ratings else [])
+
+    @property
+    def eps_trend(self):
+        periods = pd.Index(["0q", "+1q", "0y", "+1y"], name="period")
+        if self.estimates is False:
+            return pd.DataFrame()
+        return pd.DataFrame({"current": [4.4, 4.0, 15.2, 18.33]} if self.estimates else {}, index=periods)
+
+    eps_revisions = revenue_estimate = earnings_estimate = institutional_holders = pd.DataFrame()
+    growth_estimates = pd.DataFrame({"indexTrend": [0.3, 0.17]}, index=["0y", "+1y"])
+
+
+@pytest.fixture
+def ticker(monkeypatch):
+    from argus.providers import yahoo
+
+    t = type("T", (_Ticker,), {"info": NXPI_INFO})
+    monkeypatch.setattr(_Ticker, "calls", [])
+    monkeypatch.setattr(yahoo, "_yf", lambda: type("yf", (), {"Ticker": t}))
+    return t
+
+
+@pytest.mark.parametrize("ratings, estimates, named", [
+    (False, False, "EPS estimates or monthly ratings"), (True, False, "EPS estimates"), (False, True, "monthly ratings")])
+def test_research_names_a_partial_analyst_answer_and_asks_again(make_argus, ticker, ratings, estimates, named):
+    from argus.providers.yahoo import YahooProvider
+
+    a = make_argus()
+    a.market.profile_provider = y = YahooProvider()
+    y.get_statements = lambda symbol: {}
+    a.market.save_fundamentals("NXPI", (({"market_cap": 6.7e10}, {"market_cap": "finnhub"}), {}))
+    ticker.ratings, ticker.estimates = ratings, estimates
+
+    first = a.research("NXPI")
+    assert first["errors"]["analyst"] == f"Yahoo returned no {named}" and first["partial"]
+    n = len(_Ticker.calls)
+    assert a.research("NXPI")["as_of"] == first["as_of"] and len(_Ticker.calls) == n  # not on every call
+    ticker.ratings = ticker.estimates = True
+    a._research["NXPI"] = (a._research["NXPI"][0] - a.RESEARCH_RETRY_S - 1, first)
+    out = a.research("NXPI")
+    assert "analyst" not in out["errors"] and out["estimates"]["trend"]["+1y"]["current"] == 18.33
+    assert out["analysts"]["trend"]
+
+
+def test_research_refresh_asks_yahoo_even_with_a_complete_answer_in_memory(make_argus, ticker):
+    from argus.providers.yahoo import YahooProvider
+
+    a = make_argus()
+    a.market.profile_provider = y = YahooProvider()
+    y.get_statements = lambda symbol: {}
+    a.market.save_fundamentals("NXPI", (({"market_cap": 6.7e10}, {"market_cap": "finnhub"}), {}))
+    assert "analyst" not in a.research("NXPI")["errors"] and len(_Ticker.calls) == 1
+    a._research.clear()
+    a.research("NXPI")
+    assert len(_Ticker.calls) == 1  # a complete answer is kept, also when the bundle is rebuilt
+
+    ticker.info = NXPI_INFO | {"targetMeanPrice": 310.0}
+    out = a.research("NXPI", refresh=True)
+    assert len(_Ticker.calls) == 2 and out["analysts"]["target_mean"] == 310.0
+
+    ticker.estimates = False  # a refresh that comes back partial says so, and doesn't replace the good answer
+    assert a.research("NXPI", refresh=True)["errors"]["analyst"] == "Yahoo returned no EPS estimates"
+    assert y.get_analyst("NXPI")["eps_trend"] and len(_Ticker.calls) == 3
+
+
+@pytest.mark.parametrize("info, ratings, estimates", [
+    ({"quoteType": "EQUITY"}, False, None),                                 # uncovered small cap (SEB)
+    ({"quoteType": "EQUITY"}, True, None),                                  # old ratings, no estimates (WRLD)
+    ({"quoteType": "EQUITY", "numberOfAnalystOpinions": 1}, False, None),   # one price target, nothing else (PWRL)
+    ({"quoteType": "EQUITY", "numberOfAnalystOpinions": 1}, False, True),   # one analyst, no ratings (OXLC)
+    ({"quoteType": "ETF"}, False, False)])
+def test_research_without_coverage_is_not_flagged_or_asked_for_again(make_argus, ticker, info, ratings, estimates):
+    from argus.providers.yahoo import YahooProvider
+
+    a = make_argus()
+    a.market.profile_provider = y = YahooProvider()
+    y.get_statements = lambda symbol: {}
+    ticker.info, ticker.ratings, ticker.estimates = info, ratings, estimates
+    out = a.research("TINY")
+    assert "analyst" not in out["errors"]
+    if not out["fund"] and not estimates:
+        assert out["estimates"]["trend"] is None
+    n = len(_Ticker.calls)
+    y.get_analyst("TINY")
+    assert len(_Ticker.calls) == n
+
+
+def test_yahoo_does_not_keep_a_partial_answer_it_cannot_judge(ticker):
+    from argus.providers.yahoo import YahooProvider
+
+    y = YahooProvider()
+    ticker.info, ticker.ratings, ticker.estimates = {}, False, None  # `info` failed too: coverage unknown
+    y.get_analyst("NXPI")
+    y.get_analyst("NXPI")
+    assert len(_Ticker.calls) == 2

@@ -62,6 +62,22 @@ YAHOO_FUND_SECTORS = {
 QUOTE_URL = "https://query1.finance.yahoo.com/v7/finance/quote"
 QUOTE_BATCH = 100  # symbols per request on Yahoo's quote endpoint
 INFO_TTL_S = 6 * 3600
+FUND_TYPES = ("ETF", "MUTUALFUND")
+
+
+def analyst_gaps(analyst: dict, info: dict) -> list[str]:
+    """What `get_analyst` lacks although Yahoo's `info` or the answer itself shows analysts cover the
+    company: requests that failed, not missing coverage (B-276). Funds and uncovered companies have none.
+    A single analyst's price target often comes without monthly ratings (OXLC), so those need two."""
+    if info.get("quoteType") in FUND_TYPES:
+        return []
+    count, ratings = info.get("numberOfAnalystOpinions") or 0, analyst.get("recommendations")
+    gaps = []
+    if analyst.get("eps_trend") is None and (count or ratings):
+        gaps.append("EPS estimates")
+    if not ratings and count >= 2:
+        gaps.append("monthly ratings")
+    return gaps
 
 
 class YahooProvider:
@@ -218,21 +234,23 @@ class YahooProvider:
         cutoff = datetime.now(UTC).date() - timedelta(days=366 * years)
         return [(ts.date().isoformat(), float(v)) for ts, v in s.items() if ts.date() >= cutoff and v > 0]
 
-    def _memo(self, key: str, fn, ttl: float = INFO_TTL_S, keep=lambda value: True):
+    def _memo(self, key: str, fn, ttl: float = INFO_TTL_S, keep=lambda value: True, refresh: bool = False):
         now = time.monotonic()
         with self._info_lock:
             hit = self._info.get(key)
-        if hit and now - hit[0] < ttl:
+        if hit and not refresh and now - hit[0] < ttl:
             return hit[1]
         value = fn()
-        if not keep(value):  # an empty answer may be a hiccup: ask again next time (B-244)
+        if not keep(value):  # an empty or partial answer may be a hiccup: ask again next time (B-244, B-276)
             return value
         with self._info_lock:
             self._info[key] = (now, value)
         return value
 
-    def get_analyst(self, symbol: str) -> dict:
-        """Recommendation counts by month, EPS estimate trend and revisions, top institutions."""
+    def get_analyst(self, symbol: str, refresh: bool = False) -> dict:
+        """Recommendation counts by month, EPS estimate trend and revisions, top institutions. Each part
+        is None when Yahoo gave nothing for it; `eps_trend` is {} when Yahoo answered that there are no
+        estimates (its periods, without figures). `refresh` asks Yahoo even if an answer is in memory."""
         def fetch():
             t = _yf().Ticker(to_yahoo(symbol))
             out: dict = {}
@@ -246,7 +264,7 @@ class YahooProvider:
                     log.info("yahoo %s %s: %s", name, symbol, e)
                     df = None
                 if df is None or getattr(df, "empty", True):
-                    out[name] = None
+                    out[name] = {} if name == "eps_trend" and df is not None and len(df) else None
                 elif name in ("recommendations", "institutions"):
                     out[name] = [{k: (v.isoformat()[:10] if hasattr(v, "isoformat") else _num(v) if not isinstance(v, str) else v)
                                   for k, v in row.items()} for row in df.head(10).to_dict("records")]
@@ -257,6 +275,19 @@ class YahooProvider:
         def answered(out: dict) -> bool:
             return any(v is not None for v in out.values())
 
+        def complete(out: dict) -> bool:
+            """Worth keeping for hours: nothing is missing that Yahoo should have. One filled part proves
+            little: growth_estimates carries the S&P 500's growth even when the company's requests failed."""
+            if out["eps_trend"] and out["recommendations"]:
+                return True
+            try:
+                info = self.get_info(symbol)  # usually in memory already
+            except ProviderError:
+                return False
+            if info.get("quoteType") in FUND_TYPES:
+                return True
+            return bool(info.get("quoteType")) and out["eps_trend"] is not None and not analyst_gaps(out, info)
+
         def first_alone() -> dict:
             if self._analyst_warm.is_set():
                 return fetch()
@@ -265,7 +296,7 @@ class YahooProvider:
                 if answered(out):
                     self._analyst_warm.set()
                 return out
-        return self._memo(f"analyst2:{symbol}", first_alone, keep=answered)
+        return self._memo(f"analyst2:{symbol}", first_alone, keep=complete, refresh=refresh)
 
     def get_statements(self, symbol: str) -> dict:
         """Annual statements, newest first: {"years": [...], "balance"|"income"|"cashflow": {row: [values]}}."""
@@ -287,12 +318,12 @@ class YahooProvider:
             return out
         return self._memo(f"statements:{symbol}", fetch, ttl=24 * 3600)
 
-    def get_info(self, symbol: str) -> dict:
-        """Yahoo's `info` (~0.4 s per call), kept in memory for a few hours."""
+    def get_info(self, symbol: str, refresh: bool = False) -> dict:
+        """Yahoo's `info` (~0.4 s per call), kept in memory for a few hours; `refresh` asks again."""
         now = time.monotonic()
         with self._info_lock:
             hit = self._info.get(symbol)
-        if hit and now - hit[0] < INFO_TTL_S:
+        if hit and not refresh and now - hit[0] < INFO_TTL_S:
             return hit[1]
         try:
             info = _yf().Ticker(to_yahoo(symbol)).info or {}

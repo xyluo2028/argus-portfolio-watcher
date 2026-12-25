@@ -29,7 +29,7 @@ from argus.providers.base import Bar, ProviderError, Quote, short_reason
 from argus.providers.finnhub import FinnhubProvider
 from argus.providers.openfigi import OpenFigiProvider, yahoo_symbol
 from argus.providers.sec_edgar import SecEdgarProvider, match_issuer
-from argus.providers.yahoo import YahooProvider
+from argus.providers.yahoo import FUND_TYPES, YahooProvider, analyst_gaps
 from argus.services import analysis
 from argus.services.accounts import AccountService
 from argus.services import dividends as dividends_mod
@@ -1997,13 +1997,14 @@ class Argus:
     def research(self, symbol: str, live_quotes: dict[str, Quote] | None = None, refresh: bool = False) -> dict:
         """Analyst consensus and targets, estimate trend and revisions, insider trades, ownership,
         short interest, 5-year valuation bands, quality scores and recent headlines with tone.
-        Each source is optional: a missing one leaves its section empty. Cached for an hour."""
+        Each source is optional: a missing one leaves its section empty. Cached for an hour;
+        `refresh` rebuilds it and asks Yahoo again for the analyst and company data."""
         sym = normalize_symbol(symbol)
         hit = self._research.get(sym)
         if hit and not refresh and time.monotonic() - hit[0] < (self.RESEARCH_RETRY_S if hit[1].get("partial") else self.RESEARCH_TTL_S):
             bundle = hit[1]
         else:
-            bundle = self._build_research(sym)
+            bundle = self._build_research(sym, refresh)
             self._research[sym] = (time.monotonic(), bundle)
         q = (live_quotes or {}).get(sym) or self.market.get_quotes([sym])[0].get(sym)
         price = q.price if q else None
@@ -2018,7 +2019,7 @@ class Argus:
                 valuation = [research_mod.with_current(b, pe) if b["key"] == "peTTM" else b for b in valuation]
         return bundle | {"price": price, "analysts": a, "valuation": valuation}
 
-    def _build_research(self, sym: str) -> dict:
+    def _build_research(self, sym: str, refresh: bool = False) -> dict:
         yahoo, fh = self.market.profile_provider, self.market.directory
         today = datetime.now(NY).date()
         last_session = date.fromisoformat(market_status()["last_session"])
@@ -2035,8 +2036,8 @@ class Argus:
             except Exception as e:  # noqa: BLE001 - the fundamentals still count
                 return fetched, None, str(e)
         jobs = {
-            "info": (lambda: yahoo.get_info(sym)) if yahoo else None,
-            "analyst": (lambda: yahoo.get_analyst(sym)) if yahoo else None,
+            "info": (lambda: yahoo.get_info(sym, refresh=refresh)) if yahoo else None,
+            "analyst": (lambda: yahoo.get_analyst(sym, refresh=refresh)) if yahoo else None,
             "statements": (lambda: yahoo.get_statements(sym)) if yahoo else None,
             "insiders": (lambda: fh.insider_transactions(sym, today - timedelta(days=400))) if fh else None,
             "series": series,
@@ -2069,16 +2070,19 @@ class Argus:
         if err:
             errors["price_history"] = err
         info = got["info"][0] or {}
-        fund = info.get("quoteType") in ("ETF", "MUTUALFUND")
+        fund = info.get("quoteType") in FUND_TYPES
         # Yahoo can answer with nothing at all (B-244): that's a failure, not a stock without coverage.
-        # An empty `info` is flagged for any symbol; empty analyst data only when the stock has coverage
-        # (or `info` is missing too), since funds and uncovered small caps legitimately have none.
+        # An empty `info` is flagged for any symbol; empty or partly empty analyst data (B-276) only when the
+        # stock has coverage (or `info` is missing too), since funds and uncovered small caps have none.
         if yahoo and not got["info"][1] and not info:
             errors["info"] = "Yahoo returned no company data"
-        analyst_vals = (got["analyst"][0] or {}).values()
-        if (yahoo and not fund and not got["analyst"][1] and not any(v is not None for v in analyst_vals)
-                and (not info or info.get("numberOfAnalystOpinions"))):
-            errors["analyst"] = "Yahoo returned no analyst data"
+        if yahoo and not got["analyst"][1]:
+            answer = got["analyst"][0] or {}
+            gaps = analyst_gaps(answer, info)
+            if not any(v is not None for v in answer.values()) and (gaps or not info):
+                errors["analyst"] = "Yahoo returned no analyst data"
+            elif gaps:
+                errors["analyst"] = f"Yahoo returned no {' or '.join(gaps)}"
         m = cached["metrics"] if cached else {}
         have_fundamentals = bool(m)
         m = m | stats
@@ -2089,7 +2093,7 @@ class Argus:
             "target_mean": info.get("targetMeanPrice"), "target_median": info.get("targetMedianPrice"),
             "target_high": info.get("targetHighPrice"), "target_low": info.get("targetLowPrice"), "trend": trend,
         }
-        estimates = None if fund else {"trend": analyst.get("eps_trend"), "revisions": research_mod.check_revisions(analyst.get("eps_revisions"))}
+        estimates = None if fund else {"trend": analyst.get("eps_trend") or None, "revisions": research_mod.check_revisions(analyst.get("eps_revisions"))}
         short_date = info.get("dateShortInterest")
         short = {
             "shares_short": info.get("sharesShort"), "prior_month": info.get("sharesShortPriorMonth"),
