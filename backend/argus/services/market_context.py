@@ -18,7 +18,7 @@ import re
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from argus.market_calendar import session_before, session_date, sessions_between
+from argus.market_calendar import market_status, session_before, session_date, sessions_between
 from argus.services.dividends import add_months
 
 NY, LONDON = ZoneInfo("America/New_York"), ZoneInfo("Europe/London")
@@ -133,7 +133,8 @@ def session_closes(closes: dict[date, float]) -> dict[date, float]:
     return {d: v for d, v in closes.items() if d in days}
 
 
-def with_quote(closes: dict[date, float], row: dict | None, raw: dict[date, float] | None = None) -> dict[date, float]:
+def with_quote(closes: dict[date, float], row: dict | None, raw: dict[date, float] | None = None,
+               now: datetime | None = None) -> dict[date, float]:
     """Daily closes ending with the quote: its price on its session and its previous close on the
     session before, replacing whatever the bars hold there (or fill in when a bar is missing).
     `raw` is the bars before dropping non-session days (session_closes)."""
@@ -158,6 +159,8 @@ def with_quote(closes: dict[date, float], row: dict | None, raw: dict[date, floa
         # The quote's previous close is an older session's close (Yahoo left ^GSPC's at 12-14 on
         # 12-16) while the bars hold the session before: that session's own bar stands (B-066).
         prev = None
+    if prev and row.get("quoteType") not in OFF_CALENDAR and own_close(prev, price, closes, d, before, now):
+        prev = None  # the quote's previous close is its own session's: the prior session's bar stands (B-287)
     if prev:
         out[before] = prev
     out[d] = price
@@ -227,12 +230,31 @@ def _quote_time(row: dict | None, last: date) -> str | None:
     return ts.isoformat()
 
 
-def _stale(prev: float, closes: dict[date, float], before: date, tol: float = 1e-4) -> bool:
+def _same(a: float, b: float, tol: float = 1e-4) -> bool:
+    return abs(a / b - 1) <= tol
+
+
+def own_close(prev: float, price: float, closes: dict[date, float], d: date, before: date,
+              now: datetime | None = None) -> bool:
+    """Whether a quote's previous close is the close of its own session `d` rather than of the session
+    `before` (Yahoo moved ^VIX's on after the 12-24 close, so a 5.5% fall read 0.00%, B-287).
+    Only once `d` has closed: until then an unmoved price is just that. A truly unchanged day has the same
+    close in `before`'s bar, so nothing is wrong. A bar that repeats the one before it may be carried
+    forward rather than settled, so it doesn't outweigh the quote. An off-session price (^VIX overnight or on
+    a holiday) differs from its previous close, which is then rightly the last session's."""
+    if not _same(prev, price) or before not in closes or _same(prev, closes[before]):
+        return False
+    earlier = [k for k in closes if k < before]
+    if earlier and _same(closes[before], closes[max(earlier)]):
+        return False
+    return date.fromisoformat(market_status(now)["last_session"]) >= d
+
+
+def _stale(prev: float, closes: dict[date, float], before: date) -> bool:
     """Whether a quote's previous close is an earlier session's close rather than `before`'s: it
     matches one of the last few bars before `before` and not `before`'s own bar."""
-    same = lambda v: abs(v / prev - 1) <= tol
     earlier = sorted(d for d in closes if d < before)[-3:]
-    return not same(closes[before]) and any(same(closes[d]) for d in earlier)
+    return not _same(closes[before], prev) and any(_same(closes[d], prev) for d in earlier)
 
 
 def _base(closes: dict[date, float], target: date) -> float | None:
@@ -541,7 +563,7 @@ def build(closes: dict[str, dict[date, float]], curve: dict[date, dict[str, floa
     futures = {s: futures_closes(closes[s], settles((intraday or {}).get(s) or [], t, now), rows.get(s), t)
                for s, t in SETTLES.items() if closes.get(s)}
     closes = {s: futures[s][0] if s in futures else
-              with_quote(session_closes(c), rows.get(s), c) if nyse_calendar(s) else with_quote(c, rows.get(s))
+              with_quote(session_closes(c), rows.get(s), c, now) if nyse_calendar(s) else with_quote(c, rows.get(s))
               for s, c in closes.items()}
     gauges = []
     for sym, label, kind in GAUGES:

@@ -875,6 +875,65 @@ def test_one_day_ignores_a_quote_previous_close_two_sessions_back():
     assert g["CL=F"]["returns"]["1D"] == one_day(79.2, 76.08)  # futures keep the quote's anchoring
 
 
+def _christmas_eve(prev: float, before: float, price: float = 14.82, now: str = "2026-12-27T21:00:00-05:00",
+                   earlier: float = 17.35, sym: str = "^VIX") -> dict:
+    """The gauge for a 12-24 (half day) quote with previous close `prev`; the bars hold `before` on 12-23."""
+    bars = _vix_series(date(2026, 12, 24)) | {date(2026, 12, 22): earlier, date(2026, 12, 23): before,
+                                               date(2026, 12, 24): price}
+    quotes = [{"symbol": sym, "quoteType": "INDEX", "regularMarketPrice": price, "regularMarketPreviousClose": prev,
+               "regularMarketTime": _ts("2026-12-24T18:15:00+00:00")}]
+    at = datetime.fromisoformat(now)
+    out = mc.build({sym: bars, "^VIX3M": {d: v * 1.2 for d, v in bars.items()}}, None, None, None, at.date(),
+                   quotes=quotes, now=at)
+    return out["gauges"][0] | {"fear_greed": out["fear_greed"]}
+
+
+def test_one_day_ignores_a_quote_previous_close_that_is_its_own_sessions_close():
+    """B-287: after the 12-24 close Yahoo's ^VIX quote gave 14.82 as both price and previous close, so a
+    fall from 15.68 read 0.00% and the sparkline lost 12-23."""
+    g = _christmas_eve(prev=14.82, before=15.68)
+    assert g["last"] == 14.82 and g["as_of"] == "2026-12-24"
+    assert g["change"] == pytest.approx(-0.86) and g["returns"]["1D"] == pytest.approx((14.82 / 15.68 - 1) * 100)
+    assert g["spark"][-3:] == [17.35, 15.68, 14.82]
+    right = _christmas_eve(prev=15.68, before=15.68)  # the quote as it should have been
+    assert g["fear_greed"] == right["fear_greed"] and g["returns"] == right["returns"]
+
+
+def test_one_day_keeps_a_right_previous_close_that_equals_the_price():
+    # A truly unchanged day: the prior session's bar says so too (^TNX on 12-24, B-238).
+    g = _christmas_eve(prev=5.028, before=5.0279998, price=5.028, earlier=5.011, sym="^TNX")
+    assert g["change"] == 0 and g["spark"][-3:] == [5.011, 5.028, 5.028]
+    # The prior bar repeats the one before it (carried forward, not settled): the quote stands.
+    assert _christmas_eve(prev=14.82, before=17.35)["change"] == 0
+    # During the session its own close doesn't exist yet: an unmoved price, and a provisional bar.
+    assert _christmas_eve(prev=14.82, before=14.80, now="2026-12-24T12:00:00-05:00")["change"] == 0
+    # A previous close that is neither the price nor the bar's still replaces the bar.
+    assert _christmas_eve(prev=15.70, before=15.68)["change"] == pytest.approx(14.82 - 15.70)
+
+
+def test_quotes_measure_an_index_from_the_prior_session_too(make_argus):
+    """B-287 on the quote surfaces (CLI, stock page, watchlists), from stored bars; stocks are left alone."""
+    from argus.providers.base import Bar, Quote
+
+    at = datetime(2026, 12, 24, 18, 15, tzinfo=UTC)
+    a = make_argus()
+    quote = lambda sym, price, prev: Quote(sym, price, prev, None, None, None, at, "yahoo")
+    quotes = {"^VIX": quote("^VIX", 14.82, 14.82), "^TNX": quote("^TNX", 5.028, 5.028), "ABC": quote("ABC", 50.0, 50.0)}
+    bars = lambda *cs: [Bar(datetime(2026, 12, d, 6, tzinfo=UTC), c, c, c, c, 0) for d, c in zip((22, 23, 24), cs)]
+    a.market._store_bars("^VIX", "1d", bars(17.35, 15.68))
+    assert a.market.fix_index_prev_close(quotes) == quotes  # 12-23's bar may not have settled
+    a.market._store_bars("^VIX", "1d", bars(17.35, 15.68, 14.82))
+    a.market._store_bars("^TNX", "1d", bars(5.011, 5.028, 5.028))
+    a.market._store_bars("ABC", "1d", bars(98.0, 100.0, 50.0))  # not yet re-based for a split
+    a.market.store_quotes(quotes.values())
+    got = a.market.cached_quotes(list(quotes), 60)
+    assert got["^VIX"].prev_close == 15.68 and got["^VIX"].change_pct == pytest.approx((14.82 / 15.68 - 1) * 100)
+    assert got["^TNX"].change == 0 and got["ABC"].change == 0
+    # An off-session quote (Christmas Day on Cboe's global hours) is measured from the last close, 12-24's.
+    holiday = {"^VIX": Quote("^VIX", 15.1, 14.82, None, None, None, datetime(2026, 12, 25, 16, 30, tzinfo=UTC), "yahoo")}
+    assert a.market.fix_index_prev_close(holiday) == holiday
+
+
 def _status_error(code: int, url: str) -> httpx.HTTPStatusError:
     req = httpx.Request("GET", url)
     resp = httpx.Response(code, request=req)

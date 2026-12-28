@@ -28,6 +28,7 @@ from argus.models import (DividendHistory, Event, ExtQuote, Fundamental, Instrum
                           StockSplit)
 from argus.providers.base import Bar, ProviderError, Quote, short_reason
 from argus.providers.sec_edgar import freshness, ttm_figures, ttm_free_cash_flow, with_filing_status
+from argus.services.market_context import own_close, session_closes
 from argus.services.splits import clean_ratio, rebased
 
 METRIC_FIELDS = (
@@ -248,7 +249,29 @@ class MarketService:
             errors.setdefault(sym, "unknown symbol or no provider returned a quote")
         for sym in quotes:
             errors.pop(sym, None)
-        return self.attach_extended(self.mark_ex_dividends(quotes), status), errors
+        return self.attach_extended(self.mark_ex_dividends(self.fix_index_prev_close(quotes)), status), errors
+
+    def fix_index_prev_close(self, quotes: dict[str, Quote]) -> dict[str, Quote]:
+        """An index quote whose previous close is its own session's close (^VIX after the 12-24 close) is
+        measured from the prior session's daily bar, as the Markets gauge is (own_close, B-287). Reads
+        the cache only, and needs the quoted session's bar too: it shows the prior one had settled.
+        Indices alone, since a stock's stored bar can be on another basis (a split, a dividend)."""
+        days = {s: session_date(q.as_of) for s, q in quotes.items() if s.startswith("^") and q.prev_close}
+        if not days:
+            return quotes
+        closes: dict[str, dict[date, float]] = {s: {} for s in days}
+        lo = datetime.combine(min(days.values()) - timedelta(days=10), datetime.min.time(), UTC)
+        with session_scope(self.engine) as s:
+            for sym, ts, c in s.execute(select(PriceBar.symbol, PriceBar.ts, PriceBar.c).where(
+                    PriceBar.symbol.in_(list(days)), PriceBar.interval == "1d", PriceBar.ts >= lo)):
+                closes[sym][_aware(ts).astimezone(NY).date()] = c
+        out = dict(quotes)
+        for sym, d in days.items():
+            q, before = quotes[sym], session_before(d)
+            bars = session_closes(closes[sym])
+            if d in bars and own_close(q.prev_close, q.price, bars, d, before):
+                out[sym] = replace(q, prev_close=bars[before])
+        return out
 
     def mark_ex_dividends(self, quotes: dict[str, Quote]) -> dict[str, Quote]:
         """On a symbol's ex-dividend session, measure the day from the unadjusted previous close and
@@ -361,7 +384,7 @@ class MarketService:
             quotes = {r.symbol: Quote(r.symbol, r.price, r.prev_close, r.open, r.high, r.low, r.as_of, r.source, r.delayed)
                       for r in s.scalars(select(QuoteCache).where(QuoteCache.symbol.in_(symbols)))
                       if (now - r.fetched_at).total_seconds() <= max_age_s}
-        return self.mark_ex_dividends(quotes)
+        return self.mark_ex_dividends(self.fix_index_prev_close(quotes))
 
     def store_quotes(self, quotes) -> None:
         rows = [dict(symbol=q.symbol, price=q.price, prev_close=q.prev_close, open=q.open, high=q.high, low=q.low,
