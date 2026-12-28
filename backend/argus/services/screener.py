@@ -14,8 +14,10 @@ closed fiscal year (the year after the calendar year when that has ended, as at 
 a fiscal fourth quarter, which SEC frames lack whenever it was only filed inside the 10-K's full year, is
 derived as the year less its first three quarters (derive_fiscal_q4). Frames hold one fiscal quarter per
 calendar quarter, so 12- and 16-week quarters (Costco, Kroger, AutoZone) push one another out; the few
-companies left without a TTM get it from their own facts (_fill_ttm). The universe is rebuilt weekly in
-the background; prices refresh every few hours.
+companies left without a TTM get it from their own facts (_fill_ttm). A company with nothing in the current
+calendar quarter and the three before it keeps its last balance sheet until its next annual report is overdue,
+under that quarter's name, so it reads as stale. The universe is rebuilt weekly in the background; prices
+refresh every few hours.
 """
 
 from __future__ import annotations
@@ -69,7 +71,7 @@ QUARTERLY = ("revenue", "operating_income", "net_income", "eps_diluted")
 FUNDAMENTALS_MAX_AGE_S = 7 * 24 * 3600
 MAX_SKIPPED_FRAMES = 0.2  # share of a build's frames SEC may fail on before the build counts as failed
 PRICES_MAX_AGE_S = 4 * 3600
-UNIVERSE_VERSION = 4  # bump when a build's figures change, so a saved universe is rebuilt (B-265, B-270, B-274, B-279)
+UNIVERSE_VERSION = 5  # bump when a build's figures change, so a saved universe is rebuilt (B-265, B-270, B-274, B-279, B-282)
 TWELVE_WEEK_DAYS = range(80, 87)  # start to end; a 13-week quarter is 90, a calendar one 89-91
 MAX_FACT_LOOKUPS = 100  # companies per build whose own facts are read for a TTM (about 60 need it)
 
@@ -447,7 +449,7 @@ def latest_quarters(frames: dict[str, dict[str, dict[int, float]]], periods: lis
                     fy_end: dict[int, str] | None = None, ends: dict[str, dict[int, str]] | None = None,
                     next_year: dict[str, dict[int, float]] | None = None, next_fy_end: dict[int, str] | None = None,
                     derived: dict[str, dict[int, str]] | None = None,
-                    shares: dict[str, dict[int, float]] | None = None) -> dict[int, dict]:
+                    shares: dict[str, dict[int, float]] | None = None, aged: list[str] | None = None) -> dict[int, dict]:
     """Each company's latest quarter and what its TTM flows add to the fiscal year. `frames`:
     {concept: {"CY2026Q3": {cik: value}}} for the quarters in `periods` (newest first, calendar-aligned
     like the annual frames) and the same quarters a year earlier. The latest quarter is the newest one
@@ -462,16 +464,19 @@ def latest_quarters(frames: dict[str, dict[str, dict[int, float]]], periods: lis
     else Microsoft's year to June 2025 is five quarters behind September 2026). `derived`: the quarters
     derive_fiscal_q4 filled in, flagged on the row. `shares` ({period: {cik: diluted shares}}): diluted
     EPS's TTM is also given as the quarters since the year (`eps_diluted_now`) and the ones a year
-    before with their share counts (`eps_diluted_then`), for build_rows to weight (rest_of_year_eps)."""
+    before with their share counts (`eps_diluted_then`), for build_rows to weight (rest_of_year_eps).
+    `aged`: the quarters before `periods`, newest first, for the companies with none of them. By then they
+    are always stale, so they only name the latest quarter (`aged` on the row) and give no TTM (B-282)."""
     rev, fy_end, ends, shares = frames.get("revenue", {}), fy_end or {}, ends or {}, shares or {}
     next_year, next_fy_end, derived = next_year or {}, next_fy_end or {}, derived or {}
     out: dict[int, dict] = {}
-    for cik in set().union(*(rev.get(p, {}).keys() for p in periods)):
-        period = next(p for p in periods if cik in rev.get(p, {}))
+    known = [*periods, *(aged or [])]
+    for cik in set().union(*(rev.get(p, {}).keys() for p in known)):
+        period = next(p for p in known if cik in rev.get(p, {}))
         y, q = int(period[2:6]), int(period[7:])
         row = {"period": period, "end": ends.get(period, {}).get(cik) or _quarter_end(period),
                "revenue": rev[period][cik], "revenue_prev": rev.get(f"CY{y - 1}Q{q}", {}).get(cik),
-               "derived": cik in derived.get(period, {})}
+               "derived": cik in derived.get(period, {}), "aged": period not in periods}
         cy, cq = _closing_quarter(fy_end.get(cik), fiscal_year)
         if cik in next_fy_end:
             ny, nq = _closing_quarter(next_fy_end[cik], fiscal_year + 1)
@@ -483,7 +488,7 @@ def latest_quarters(frames: dict[str, dict[str, dict[int, float]]], periods: lis
         if in_year:
             row["revenue_q_max"] = max(in_year)
         row["revenue_q_max_ttm"] = rev[period][cik]
-        if 0 <= since <= len(periods):
+        if 0 <= since <= len(periods) and not row["aged"]:
             span = [(y * 4 + q - 1 - j) for j in range(since)]  # quarter indices, newest first
             span = [(f"CY{i // 4}Q{i % 4 + 1}", f"CY{i // 4 - 1}Q{i % 4 + 1}") for i in span]
             for concept in QUARTERLY:
@@ -719,7 +724,7 @@ class ScreenerService:
                 "skipped_frames": u.get("skipped_frames", [])}
 
     def build(self, progress: Callable[[str], None] = lambda _: None, today: date | None = None) -> dict:
-        """Fetch frames (about 260 SEC requests, 20 more until October for the year
+        """Fetch frames (about 275 SEC requests, 20 more until October for the year
         before, each cached a week) and prices; save the universe."""
         today = today or datetime.now(UTC).date()
         year = today.year - 1  # the latest calendar year companies can have reported in full
@@ -782,6 +787,11 @@ class ScreenerService:
         # Q4 (B-274: Micron, Oracle). In a quarter's first weeks its frames are empty.
         now = today.year * 4 + (today.month - 1) // 3
         recent = [_period(now - i) for i in range(4)]
+        # The two before them, for the companies with nothing in those four: their newer filings aren't in SEC's
+        # data (B-282: NextEra, Duke), or they only report yearly (PDD). Up to STALE_YEAR_DAYS old, as for the
+        # base year: every annual report has a balance sheet, so by then a newer one is overdue.
+        aged = [_period(now - 4), _period(now - 5)]
+        overdue = (today - timedelta(days=STALE_YEAR_DAYS)).isoformat()  # an older quarter end isn't used
         # Those quarters and the same ones a year earlier: latest-quarter growth and, with the
         # year, TTM flows (any quarters since the base year are among them).
         periods = [*recent, *(f"CY{int(p[2:6]) - 1}{p[6:]}" for p in recent)]
@@ -898,7 +908,7 @@ class ScreenerService:
             for p, by_cik in q4_ends.items():
                 derived.setdefault(p, {}).update(by_cik)
             next_fy_end = {cik: end for cik, (start, end) in spans[year + 1].items() if full_year(start, end)}
-            latest = latest_quarters(frames, recent, year, fy_end, q_ends, years[year + 1], next_fy_end, derived, q_shares)
+            latest = latest_quarters(frames, recent, year, fy_end, q_ends, years[year + 1], next_fy_end, derived, q_shares, aged)
             for cik in as_quarters[f"CY{year}"].keys() & latest.keys():
                 latest[cik]["ttm_base_revenue"] = ttm_years[year][cik]
             net, consolidated_net = income_inputs(f"CY{year}")[:2]
@@ -922,14 +932,27 @@ class ScreenerService:
             latest, fy_end, crowded = merged(latest, b_latest), merged(fy_end, b_fy_end), (crowded - older) | (b_crowded & older)
 
         progress("latest balance sheets")
-        quarters = [f"{p}I" for p in recent]  # their quarter-end instants
         instant: dict[str, dict[int, float]] = {}
         for k, concept in INSTANT.items():
             newest: dict[int, float] = {}
-            for period in quarters:  # newest first: keep each company's latest
-                for cik, f in frame(concept, "USD", period).items():
+            for p in recent:  # newest first: keep each company's latest
+                for cik, f in frame(concept, "USD", f"{p}I").items():  # the quarter-end instant
                     newest.setdefault(cik, f["val"])
             instant[k] = newest
+        # An aged quarter only for companies with nothing newer, and all of it from one, so that no ratio mixes
+        # quarters. The row is named after it, revenue tagged or not, which marks it stale.
+        current = {cik for cik, lq in latest.items() if not lq["aged"]}.union(*instant.values())
+        latest = {cik: lq for cik, lq in latest.items() if not lq["aged"] or (cik not in current and lq["end"] >= overdue)}
+        for p in aged:
+            sheets = {k: {cik: f for cik, f in frame(concept, "USD", f"{p}I").items()
+                          if cik not in current and (f.get("end") or _quarter_end(p)) >= overdue} for k, concept in INSTANT.items()}
+            for k, by_cik in sheets.items():
+                for cik, f in by_cik.items():
+                    instant[k][cik] = f["val"]
+                    if cik not in latest or _quarter_index(latest[cik]["period"]) < _quarter_index(p):
+                        latest[cik] = {"period": p, "end": f.get("end") or _quarter_end(p), "aged": True,
+                                       "revenue_q_max": latest.get(cik, {}).get("revenue_q_max")}
+            current.update(*sheets.values())
 
         # A few gaps leave a usable universe; SEC failing on most of them (blocking us) leaves none worth keeping.
         if len(skipped) > len(fetched) * MAX_SKIPPED_FRAMES:
@@ -989,7 +1012,8 @@ class ScreenerService:
             return r["revenue"] is not None and r["revenue_ttm"] is None and r["quarter_end"] is not None \
                 and not with_staleness(r, today)["quarter_stale"]
 
-        crowded = crowded & latest.keys()  # one with none of the recent quarters has stopped reporting
+        # One with none of the recent quarters has stopped reporting
+        crowded = {cik for cik in crowded & latest.keys() if not latest[cik]["aged"]}
         wanted = [r for r in rows if r["cik"] in crowded] + [r for r in rows if r["cik"] not in crowded and lacks(r)]
         if len(wanted) > MAX_FACT_LOOKUPS:
             log.warning("screener: %s companies lack a TTM, reading the facts of %s", len(wanted), MAX_FACT_LOOKUPS)

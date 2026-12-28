@@ -1217,3 +1217,59 @@ def test_a_12_week_filer_without_recent_quarters_doesnt_stop_the_build(tmp_path)
            "CY2025Q1": ("2025-01-05", "2025-03-29", 1.0), "CY2025Q3": ("2025-06-22", "2025-09-13", 1.0)}
     rows, _, _ = _year_build(tmp_path, {"CAL": CALENDAR, "OLD": old}, date(2026, 11, 17))
     assert rows["OLD"]["latest_quarter"] in (None, "Q3 2025")
+
+
+# B-282: the quarter a company's data stops at leaves the four the build reads.
+def _sheets(ends):
+    """{concept: {ticker: {period: fact}}} for balance sheets of 500 in assets, half of it equity, at {ticker: end}."""
+    def facts(value):
+        return {t: {f"CY{e[:4]}Q{(int(e[5:7]) + 2) // 3}I": (None, e, value) for e in es} for t, es in ends.items()}
+    return {"Assets": facts(500.0), "StockholdersEquity": facts(250.0), "Liabilities": facts(250.0)}
+
+
+SHEET_RATIOS = ("pb", "roe_pct", "roa_pct", "debt_to_equity")
+
+
+def test_a_company_keeps_its_last_balance_sheet_when_its_quarter_leaves_the_window(tmp_path):
+    q1 = CALENDAR.keys() - {"CY2026Q2", "CY2026Q3"}
+    companies = {"CUR": CALENDAR, "NEE": {p: CALENDAR[p] for p in q1},  # its later 10-Qs aren't in SEC's data
+                 "DTE": {p: CALENDAR[p] for p in ("CY2024", "CY2025")},  # nor is any quarter's revenue
+                 "BIO": {p: CALENDAR[p] for p in q1}}  # no revenue since, but it does report
+    extra = _sheets({"CUR": ["2026-03-31", "2026-09-30"], "NEE": ["2025-12-31", "2026-03-31"], "DTE": ["2026-03-31"], "BIO": ["2026-09-30"]})
+    extra["StockholdersEquity"]["NEE"]["CY2025Q4I"] = (None, "2025-12-31", 200.0)
+    del extra["Liabilities"]["CUR"]["CY2026Q3I"], extra["Liabilities"]["CUR"]["CY2026Q1I"]
+    extra["Liabilities"]["CUR"]["CY2025Q4I"] = (None, "2025-12-31", 250.0)
+    extra["NetIncomeLoss"] = {t: {"CY2025": _year(2025, 100.0)} for t in companies}
+    dec, _, _ = _year_build(tmp_path, companies, date(2026, 12, 28), extra)
+    today = date(2027, 1, 4)
+    jan, _, sec = _year_build(tmp_path, companies, today, extra)
+    assert [jan["NEE"][k] for k in SHEET_RATIOS[1:]] == [dec["NEE"][k] for k in SHEET_RATIOS[1:]] == pytest.approx([40, 20, 1])
+    assert dec["NEE"]["revenue_ttm"] == 1060 and jan["NEE"]["revenue_ttm"] is jan["NEE"]["ttm_through"] is None  # withheld in both
+    for s in ("NEE", "DTE"):
+        row = sc.with_staleness(jan[s], today)
+        assert (row["latest_quarter"], row["quarter_end"], row["quarter_stale"]) == ("Q1 2026", "2026-03-31", True)
+        assert row["equity"] == 250 and all(row[f] is None for f in sc.QUARTER_FIGURES if f in row)
+    # One with a newer balance sheet isn't stuck at its last quarter with revenue, and none is mixed with an old one
+    assert jan["BIO"]["latest_quarter"] is None and jan["BIO"]["equity"] == 250
+    assert jan["CUR"] == dec["CUR"] and jan["CUR"]["latest_quarter"] == "Q3 2026" and jan["CUR"]["debt_to_equity"] is None
+    assert not {p for p in sec.periods if p.endswith("I")} - {f"CY{p}I" for p in ("2027Q1", "2026Q4", "2026Q3", "2026Q2", "2026Q1", "2025Q4")}
+
+
+def test_a_balance_sheet_goes_once_the_next_annual_report_is_overdue(tmp_path):
+    companies = {"JUN": {"CY2025": _year(2025, 100.0, "06-30"), "CY2026": _year(2026, 120.0, "06-30")}}
+    extra = _sheets({"JUN": ["2025-12-31"]})  # 465 days old on 10 April 2027
+    kept = _year_build(tmp_path, companies, date(2027, 3, 31), extra)[0]["JUN"]
+    assert (kept["equity"], kept["latest_quarter"]) == (250, "Q4 2025")
+    gone = _year_build(tmp_path, companies, date(2027, 4, 12), extra)[0]["JUN"]
+    assert (gone["revenue"], gone["equity"], gone["debt_to_equity"], gone["latest_quarter"]) == (120, None, None, None)
+    # by the day within a quarter too: a September year end's sheet is 465 days old on 8 January 2027
+    extra = _sheets({"JUN": ["2025-09-30"]})
+    assert _year_build(tmp_path, companies, date(2026, 12, 28), extra)[0]["JUN"]["equity"] == 250
+    assert _year_build(tmp_path, companies, date(2027, 1, 9), extra)[0]["JUN"]["equity"] is None
+
+
+def test_an_aged_quarters_revenue_goes_at_the_same_age(tmp_path):
+    companies = {"JUN": {"CY2025": _year(2025, 100.0, "06-30"), "CY2026": _year(2026, 120.0, "06-30"),
+                         "CY2025Q3": ("2025-06-15", "2025-09-15", 30.0)}}
+    assert _year_build(tmp_path, companies, date(2026, 12, 23))[0]["JUN"]["latest_quarter"] == "Q3 2025"
+    assert _year_build(tmp_path, companies, date(2026, 12, 28))[0]["JUN"]["latest_quarter"] is None

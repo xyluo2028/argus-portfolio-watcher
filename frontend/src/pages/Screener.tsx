@@ -44,7 +44,7 @@ function yearsLabel(status: ScreenerStatus | null | undefined) {
 
 // The server withholds latest-quarter and TTM figures when SEC's newest quarter for a company is stale.
 function staleNote(r: ScreenRow) {
-  return `SEC's latest quarter for this company is ${r.latest_quarter} (ended ${r.quarter_end}): newer filings aren't in SEC's XBRL data yet, so latest-quarter and TTM figures are left out`;
+  return `SEC's XBRL data has nothing newer for this company than ${r.latest_quarter} (ended ${r.quarter_end}), so latest-quarter and TTM figures are left out`;
 }
 
 function cellTitle(period: string | null | undefined, r: ScreenRow) {

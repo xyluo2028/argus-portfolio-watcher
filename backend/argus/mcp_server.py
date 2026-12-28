@@ -413,7 +413,8 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
         revenue_growth_q_yoy_pct is the latest SEC quarter (row latest_quarter) vs the same quarter a year
         earlier (revenue_q that quarter's revenue); pe_ttm, operating_margin_ttm_pct and roe_ttm_pct are trailing twelve months to that
         quarter (row ttm_through), null where a quarter is missing; pb, debt_to_equity and current_ratio
-        use the latest balance sheet. filters: {field: [min, max]}, null for an open bound; money in USD
+        use the latest balance sheet, which can be up to 15 months old where quarter_stale is true (its
+        quarter is latest_quarter). filters: {field: [min, max]}, null for an open bound; money in USD
         (market_cap 1e9 = $1B), percents as numbers (net_margin_pct 15 = 15%). Fields: market_cap, price,
         revenue, revenue_growth_pct, revenue_growth_q_yoy_pct, revenue_q, net_income, earnings_growth_pct,
         gross_margin_pct, operating_margin_pct, operating_margin_ttm_pct, net_margin_pct, fcf_margin_pct,
