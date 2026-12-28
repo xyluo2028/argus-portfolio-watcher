@@ -536,7 +536,7 @@ class Argus:
         return {"watchlist": name, "items": items, "errors": errors}
 
     COMPARE_MAX = 10
-    COMPARE_PERIODS = {"1mo": 31, "3mo": 92, "6mo": 183, "1y": 366, "3y": 3 * 366, "5y": 5 * 366}
+    COMPARE_PERIODS = {"1mo": "1M", "3mo": "3M", "6mo": "6M", "1y": "1Y", "3y": "3Y", "5y": "5Y", "ytd": "YTD"}  # -> range
 
     def _compare_symbols(self, symbols: list[str]) -> list[str]:
         syms = list(dict.fromkeys(normalize_symbol(s) for s in symbols if s.strip()))
@@ -618,24 +618,19 @@ class Argus:
 
     def compare_history(self, symbols: list[str], period: str = "1y") -> dict:
         """Daily closes for 1-10 symbols over `period` (1mo 3mo 6mo ytd 1y 3y 5y), for a relative-performance
-        chart: {"period", "start", "series": {symbol: [[date, close], ...]}}. Price only, split-adjusted."""
+        chart: {"period", "start", "series": {symbol: [[date, close], ...]}}. Price only, split-adjusted.
+        Each series runs from the period's base close to the latest one, so its end is the return the
+        table shows (price_stats); a symbol listed after the base date starts at its first close.
+        `start` is the earliest date in the series."""
         syms = self._compare_symbols(symbols)
-        today = datetime.now(NY).date()
-        if period == "ytd":
-            start = date(today.year - 1, 12, 31) - timedelta(days=6)  # last year's final close is the base
-        elif period in self.COMPARE_PERIODS:
-            start = today - timedelta(days=self.COMPARE_PERIODS[period])
-        else:
+        if period not in self.COMPARE_PERIODS:
             raise ArgusError("INVALID_ARG", f"Unknown period '{period}'.",
-                             hint=f"Use one of {', '.join([*self.COMPARE_PERIODS, 'ytd'])}.")
-        closes = self.market.daily_closes_many(syms, start)
-        if period == "ytd":  # start from the last close of the previous year
-            for sym, by_day in closes.items():
-                prior = [d for d in by_day if d.year < today.year]
-                keep = max(prior) if prior else None
-                closes[sym] = {d: c for d, c in by_day.items() if d.year == today.year or d == keep}
-        return {"period": period, "start": start.isoformat(),
-                "series": {s: [[d.isoformat(), round(c, 4)] for d, c in sorted(closes[s].items())] for s in syms}}
+                             hint=f"Use one of {', '.join(self.COMPARE_PERIODS)}.")
+        out: dict[str, list] = {}
+        for sym, (closes, bases) in self._return_series(syms).items():
+            base = bases[self.COMPARE_PERIODS[period]]
+            out[sym] = [[d.isoformat(), round(c, 4)] for d, c in closes if not base or d.isoformat() >= base["date"]]
+        return {"period": period, "start": min((pts[0][0] for pts in out.values() if pts), default=None), "series": out}
 
     # -- tracked symbols, events, alerts, brief ----------------------------------
     # -- company profile & peers ---------------------------------------------------
@@ -1078,21 +1073,28 @@ class Argus:
     def watchlist_fundamentals(self, name: str = DEFAULT_WATCHLIST) -> dict:
         return {"watchlist": name, **self.symbol_fundamentals([i["symbol"] for i in self.watchlists.items(name)])}
 
-    def price_stats(self, symbols: list[str]) -> dict[str, dict[str, float | None]]:
-        """From cached daily closes, to the latest close: the momentum returns (1W, 1M, 3M, 6M, YTD,
-        1Y) measured from the same bases as the stock chart's ranges (return_bases), and the 3- and
-        5-year compound annual growth rate of the price (price only; null when the history is shorter).
-        Computed here rather than taken from Finnhub, whose figures lag a session and use other bases."""
+    def _return_series(self, symbols: list[str]) -> dict[str, tuple[list[tuple[date, float]], dict]]:
+        """{symbol: (daily closes to the latest one, range_bases)}: the closes and base dates that both the
+        momentum figures and Compare's chart measure from, so the two can't disagree (B-286)."""
         closes = self.market.daily_closes_many(symbols, datetime.now(NY).date() - timedelta(days=5 * 366 + 10))
         status = market_status()
         anchor = _return_anchor(status)
         # While Yahoo's bar for the last session is late, end at the quote's close for it, as the stock
         # page and risk/performance do (B-142): the bases already count from that session (B-157).
         self._fill_last_session(closes, date.fromisoformat(status["last_session"]))
-        out: dict[str, dict[str, float | None]] = {}
+        out = {}
         for sym, by_day in closes.items():
             series = sorted(by_day.items())
-            bases = range_bases(series, anchor, {**RETURN_MONTHS, "3Y": 36})
+            out[sym] = series, range_bases(series, anchor, {**RETURN_MONTHS, "3Y": 36})
+        return out
+
+    def price_stats(self, symbols: list[str]) -> dict[str, dict[str, float | None]]:
+        """From cached daily closes, to the latest close: the momentum returns (1W, 1M, 3M, 6M, YTD,
+        1Y) measured from the same bases as the stock chart's ranges (return_bases), and the 3- and
+        5-year compound annual growth rate of the price (price only; null when the history is shorter).
+        Computed here rather than taken from Finnhub, whose figures lag a session and use other bases."""
+        out: dict[str, dict[str, float | None]] = {}
+        for sym, (series, bases) in self._return_series(symbols).items():
             last = series[-1][1] if series else None
 
             def ret(label: str) -> float | None:

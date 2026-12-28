@@ -466,7 +466,7 @@ export interface CompareRow {
   [metric: string]: number | string | null;
 }
 export interface CompareFull { fields: string[]; rows: CompareRow[]; errors: Record<string, string>; pending: string[] }
-export interface CompareHistory { period: string; start: string; series: Record<string, [string, number][]> }
+export interface CompareHistory { period: string; start: string | null; series: Record<string, [string, number][]> }
 
 export interface CompanyProfile {
   symbol: string; as_of: string; name?: string; summary?: string; quote_type?: string;

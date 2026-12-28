@@ -103,20 +103,48 @@ def test_full_compare_has_every_indicator_names_and_computed_returns(make_argus)
         a.compare([f"S{i}" for i in range(11)], full=True)
 
 
-def test_compare_history_gives_closes_per_symbol_and_ytd_starts_at_last_years_close(make_argus):
-    from datetime import date, datetime, timedelta
+CHART_METRICS = {"1mo": "return_1m_pct", "3mo": "return_3m_pct", "6mo": "return_6m_pct", "ytd": "return_ytd_price_pct",
+                 "1y": "return_1y_pct", "3y": "cagr_3y_pct", "5y": "cagr_5y_pct"}
 
-    from argus.market_calendar import NY
+
+@pytest.mark.parametrize("today, last, bases", [
+    # Sunday after Christmas: months count back from Thursday 12-24, not from today
+    ("2026-12-27", "2026-12-24", {"1mo": "2026-11-24", "3mo": "2026-09-24", "1y": "2025-12-24", "ytd": "2025-12-31"}),
+    # New Year's Day: year to date is still the year of the last session
+    ("2027-01-01", "2026-12-31", {"1mo": "2026-11-30", "3mo": "2026-09-30", "1y": "2025-12-31", "ytd": "2025-12-31"}),
+    # a normal Wednesday during the session: months count back from today
+    ("2026-10-21", "2026-10-20", {"1mo": "2026-09-21", "3mo": "2026-07-21", "1y": "2025-10-21", "ytd": "2025-12-31"}),
+])
+def test_compare_chart_ends_at_the_tables_return(make_argus, freeze_today, today, last, bases):
+    """B-286: the chart counted days back from today and the table calendar months back from the last
+    session, so the same period could even differ in direction."""
+    from datetime import UTC, date, datetime, timedelta
+
+    from argus.market_calendar import sessions_between
+    from argus.providers.base import Bar
     from tests.test_speed import PerSymbolHistory
 
-    today = datetime.now(NY).date()  # the app's "today" is New York's, which can lag the local date
-    start = today - timedelta(days=400)
-    a = make_argus(history=PerSymbolHistory({"AAA": _daily(start, [100 + i for i in range(300)])}))
-    h = a.compare_history(["AAA"], "1mo")
-    pts = h["series"]["AAA"]
-    assert h["period"] == "1mo" and pts and date.fromisoformat(pts[0][0]) >= today - timedelta(days=31)
-    ytd = a.compare_history(["AAA"], "ytd")["series"]["AAA"]
-    first = date.fromisoformat(ytd[0][0])
-    assert first.year == today.year - 1 and all(date.fromisoformat(d).year == today.year for d, _ in ytd[1:])
+    now = freeze_today(date.fromisoformat(today))
+    days = sessions_between(now - timedelta(days=6 * 366), date.fromisoformat(last))
+    bars = [Bar(datetime(d.year, d.month, d.day, 21, tzinfo=UTC), c, c, c, c, 1)
+            for i, d in enumerate(days) for c in [100 + i * 37 % 41]]  # every day's close moves a lot
+    a = make_argus(history=PerSymbolHistory({"OLD": bars, "NEW": bars[-30:]}))  # NEW: listed 30 sessions ago
+    table = a.price_stats(["OLD", "NEW"])
+    for period, metric in CHART_METRICS.items():
+        h = a.compare_history(["OLD", "NEW"], period)
+        pts = h["series"]["OLD"]
+        ratio = pts[-1][1] / pts[0][1]
+        years = {"3y": 3, "5y": 5}.get(period, 1)  # the table shows these two per year
+        assert (ratio ** (1 / years) - 1) * 100 == pytest.approx(table["OLD"][metric]), period
+        assert pts[-1][0] == last and h["start"] == pts[0][0] == bases.get(period, pts[0][0]), period
+        if period != "1mo":  # listed after the base date: drawn from its first close, no figure in the table
+            assert len(h["series"]["NEW"]) == 30 and table["NEW"][metric] is None
+
+
+def test_compare_history_without_closes_or_with_an_unknown_period(make_argus):
+    from tests.test_speed import PerSymbolHistory
+
+    a = make_argus(history=PerSymbolHistory({}))
+    assert a.compare_history(["AAA"], "1mo") == {"period": "1mo", "start": None, "series": {"AAA": []}}
     with pytest.raises(ArgusError):
         a.compare_history(["AAA"], "2w")
