@@ -1211,7 +1211,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-168 Argus has no cash balance: value, weights, exposure and risk leave cash out
 - kind: feature · severity: high
-- reported by: trader r017, trader r018, trader r035, trader r038, trader r039, trader r040, trader r041, trader r043, trader r044, trader r045, trader r046
+- reported by: trader r017, trader r018, trader r035, trader r038, trader r039, trader r040, trader r041, trader r043, trader r044, trader r045, trader r046, trader r047
 - evidence: bot0-sim holds $2,100 cash (21%) of a $10,033 account; the Dashboard shows total value $7,933 and SPY at 44.2% when it is 35% of the account, so the 25%/50% house-rule caps can't be checked in Argus (rounds/017/trader.md #1). Related: B-024
 - note: a fix probably needs a per-portfolio starting-cash/deposit concept; setting it on bot0-sim would be a change to the trader's account outside `scripts/sim.py`, so a human should decide how the loop applies it
 - r018: still open; Dashboard total $8,733 against a $9,933 account (trader r018)
@@ -1226,6 +1226,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r044: Dashboard excess +0.69% vs SPY while the account with 28% cash is ~0.2 pp behind; the brief gives SPY 33.8% vs 24.2% of the account (rounds/044/trader.md #5)
 - r045: Dashboard excess +0.31% vs SPY while the account with 28% cash is behind it (rounds/045/trader.md #6)
 - r046: Dashboard excess +0.62% vs SPY while the account with cash is ~0.67 pp behind (rounds/046/trader.md #4)
+- r047: Dashboard excess +0.62% vs SPY while the account with cash is 0.67 pp behind (rounds/047/trader.md, Recommendations)
 - status: open
 
 ### B-169 SPY's quote day low (Finnhub 745.20) disagrees with Argus's own daily bar (Yahoo 747.88)
@@ -1817,9 +1818,10 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-243 Announced stock splits aren't shown before they happen (META 2-for-1 in January)
 - kind: feature · severity: medium
-- reported by: trader r036
+- reported by: trader r036, trader r047
 - evidence: META Research news 12-10: "Meta's 2-for-1 Stock Split Arrives in January"; `/api/events` has no split kind, `split_warnings: []`, nothing on the stock page. B-140 handles a split only after it shows in history. `scripts/sim.py` has no split handling, so on the ex-date META (10.9% of the account) would read ≈ −50% unless sim.py adjusts qty (sim.py is off-limits to the loop: for a human) (rounds/036/trader.md #3)
 - acceptance: (to be written when picked) announced splits for held and watchlist symbols, from a free source within the allowed hosts, appear in `/api/events`, the brief and the stock page with ex-date and ratio
+- r047: now time-sensitive. META is 11.9% of the account and still has no split date in Argus; after a 2-for-1 the 560 exit alert would probably fire falsely (untested) (rounds/047/trader.md #4)
 - status: open
 
 ### B-244 Research bundle with every Yahoo section empty is reported as success and cached (NXPI)
@@ -2077,11 +2079,6 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - evidence: SEC frames and the saved universe are each kept for 7 days; read from the code. It matters most in the weeks when many companies file
 - status: open
 
-### B-282 About 70 companies lose P/B, ROE and debt/equity, and their stale tag, when their latest quarter leaves the screener's four-quarter window (NEE, PLD, SO, DUK, AEP, D, EXC on 1 January)
-- kind: bug · severity: medium
-- reported by: programmer r046 (follow-up to B-279; related: B-073)
-- evidence: in a build simulated for 2027-01-04, companies whose latest quarter in SEC's frames is Q1 2026 have no balance-sheet ratios and no `quarter_stale`, as no quarter is left to call stale. The code before B-279 does the same, and it recurs every quarter. Best fixed before the first build of January
-- status: open
 
 ### B-283 Companies missing or incomplete in the screener from January: FERG, CLX
 - kind: bug · severity: low
@@ -2099,6 +2096,69 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - kind: bug · severity: medium
 - reported by: programmer r046 (follow-up to B-276)
 - evidence: a failed next-year estimate stays in the fundamentals row for up to 24 hours (NXPI's forward EPS 18.348 from Yahoo vs 18.332 in Research); the Estimates tab says "No estimates." when the request failed, as `ResearchCard.tsx` doesn't show `errors`; the DCF calculator keeps its data for an hour without saying it's partial (read from the code); a failed institutional-holders request on its own isn't flagged
+- status: open
+
+### B-249 Market news is half off-topic; the session's market wrap is missing
+- kind: ux · severity: medium
+- reported by: trader r039, trader r040 (follows B-245), trader r041, trader r042, trader r043, trader r047
+- evidence: `/api/market-news` 10 items, only 4 about markets (S&P lowest close since April, oil 4-month low, oil and the Fed, UNH outlook); the rest were G20, Starbucks CEO, a founders' story, Iraq, a Seoul taxi, Pakistan; the brief's top 5 held one market item; "Dow Dives 786 Points… Stock Market Today" reached Argus only as a META headline (rounds/039/trader.md #1)
+- acceptance: market news keeps items that bear on markets (stocks, indexes, Fed/rates, inflation/jobs data, oil/commodities, earnings, sectors, government/fiscal) and drops general-interest ones, using a keyword/source filter on headline and summary; it may also take market-wrap headlines ("Stock Market Today", "Dow", "S&P 500", "Nasdaq") from holdings' company news; the brief's `market_news` uses the filtered list; when filtering leaves nothing, the list is empty rather than unfiltered; tests cover keep/drop on sample headlines and wrap pickup
+- r040 (partly fixed): ~3 of 10 items still off topic (holiday "guilt traps", Dr. Oz ethics, a Carlsberg India IPO); the brief's top 5 is picked by recency, so it showed Cramer items and Dr. Oz but none of the oil/Hormuz tanker-attack news on a day oil rose 3% with LNG held (rounds/040/trader.md #2)
+- acceptance (r040): the filter also drops lifestyle/personal-finance, celebrity/politics-ethics and non-US-listing items that name no market term; the brief's top 5 is ranked by relevance (market-moving terms such as oil, Fed, rates, index moves, and names of held symbols/sectors score higher) before recency; tests cover the three r040 off-topic headlines being dropped and an oil headline outranking a newer Cramer item
+- r041 (partly fixed): `/api/market-news` is on topic now, but the brief's top 5 was four copies of one oil/Iran tanker story plus the previous evening's futures wrap (12-17 00:34 UTC, no longer in `/api/market-news`); the day's +3.2% rally wrap ("stocks soared") and Micron's results were in the list but not in the brief (rounds/041/trader.md #1)
+- acceptance (r041): the brief's top 5 holds at most two items on one topic (items sharing key terms such as oil/tanker/Iran count as one topic); rally/sell-off wraps ("stocks soared", "rally", "sell-off", "stocks fall") get the index-move score; the brief only takes items that are in the current `/api/market-news` list and newer than the previous session's close; tests reproduce the r041 list (4 oil items + a wrap + Micron) and assert ≤2 oil items, the wrap and Micron included
+- r042: reopened. `/api/market-news` had 10 items, all weekend (12-19/12-20), none from the 12-18 session; the brief picked a Beirut rally and a Ukraine refinery strike over the tariff-refund ruling, CNBC's weekly wrap and the week-ahead preview; grouping itself was fine (rounds/042/trader.md #3)
+- r043: confirmed on a weekday: all 10 `/api/market-news` items from the 12-21 session including the wraps; minor: the brief's fifth pick was a prediction-market bill over the "Stocks close higher" wrap (rounds/043/trader.md)
+- r047: reopened. On a holiday weekend the brief's four items were Russian oil plants, a week-ahead preview, UAE markets and a Chilean copper mine; `/api/market-news?limit=30` also held the 12-24 wrap ("Wall Street ends higher on Christmas Eve…") and the chip export bill, neither picked nor in Markets' newest 10; "Deadly Taiz market strike" was kept (rounds/047/trader.md #3)
+- status: open (reopened r047; earlier fix r041, fcc4838)
+
+
+### B-288 ETF P/B from Yahoo is wrong (SPY 1.72) and Compare highlights it as the best
+- kind: bug · severity: medium
+- reported by: trader r047
+- evidence: `/api/fundamentals/SPY` `pb` 1.72, IVV 1.72, QQQ 1.90; VOO and XLK have none. The 415 companies with a positive P/B among the screener's 500 largest combine to about 5.0. Suggested: hide P/B for ETFs and leave them out of the highlight (rounds/047/trader.md #5)
+- status: open
+
+### B-289 TMUS 5-year dividend growth of +123.7% a year is not meaningful, and Compare highlights it
+- kind: bug · severity: low
+- reported by: trader r047
+- evidence: Finnhub's figure; the stored payments start in 2024 and grew about 22% a year to 2026. A near-zero starting value would explain it (unconfirmed) (rounds/047/trader.md #6)
+- status: open
+
+### B-290 Transactions on a phone: the off-screen Note column stretches each trade to as much as 200 px
+- kind: ux · severity: low
+- reported by: trader r047 (related: B-002)
+- evidence: `/transactions` at 390 px is 3,842 px tall for 23 trades, and notes can't be read without scrolling sideways (rounds/047/trader.md #7)
+- status: open
+
+### B-291 COST's ROE is 31.1% on the stock page (Finnhub) and 40.8% in the screener (SEC)
+- kind: bug · severity: low
+- reported by: trader r047 (related: B-270)
+- evidence: the screener divides TTM net income by the 11-22 equity ($23.87B, equal to SEC's); Finnhub may use an older or average balance (unconfirmed). MU, ORCL, ACN and PAYX agree within half a point (rounds/047/trader.md #8)
+- status: open
+
+### B-292 No profit per symbol that includes sold positions and dividends
+- kind: feature · severity: medium
+- reported by: trader r047 (related: B-194)
+- evidence: the Dashboard gives one realized total. Added up by hand, the table showed that trading SPY in and out cost about $93, more than the account's whole gap to SPY, and changed the trader's trim rule (rounds/047/trader.md, Recommendations #4)
+- status: open
+
+### B-293 Index quote gaps left after B-287: older-session and holiday previous closes, day range, early-morning quotes
+- kind: bug · severity: low
+- reported by: programmer r047 (follow-up to B-287; related: B-066, B-210)
+- evidence: `/api/quotes` and the index stock page don't have Markets' corrections for a previous close from an older session (B-066) or a holiday (B-210), so they would disagree if Yahoo repeats either; ^VIX's day range reads 14.82–14.82 while the 12-24 bar has 14.69–15.69 (Yahoo sends open 0 and high = low = price); read from the code, not seen live: a ^VIX quote stamped before 4:00 am ET on a trading day would count as the previous session and replace its close on Markets; `/api/financials/^VIX` returns 502, which logs a console error on the page
+- status: open
+
+### B-294 A company with no quarterly revenue in SEC's frames shows an older balance sheet without a stale tag (DTE, BABA, HDB)
+- kind: bug · severity: low
+- reported by: programmer r047 (follow-up to B-282)
+- evidence: their ratios are from March 2026, but the tag follows quarterly revenue and they have none; they get the tag from January, when that quarter leaves the four-quarter window
+- status: open
+
+### B-295 SO, PPL and UE have no P/B or ROE in the screener on any date
+- kind: bug · severity: medium
+- reported by: programmer r047 (found during B-282)
+- evidence: probably their equity is filed under a tag the screener doesn't read (not checked); other large companies may be affected
 - status: open
 
 ## Done
@@ -2378,19 +2438,6 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - status: done (r001, 5ff1aad)
 
 
-### B-249 Market news is half off-topic; the session's market wrap is missing
-- kind: ux · severity: medium
-- reported by: trader r039, trader r040 (follows B-245), trader r041, trader r042, trader r043
-- evidence: `/api/market-news` 10 items, only 4 about markets (S&P lowest close since April, oil 4-month low, oil and the Fed, UNH outlook); the rest were G20, Starbucks CEO, a founders' story, Iraq, a Seoul taxi, Pakistan; the brief's top 5 held one market item; "Dow Dives 786 Points… Stock Market Today" reached Argus only as a META headline (rounds/039/trader.md #1)
-- acceptance: market news keeps items that bear on markets (stocks, indexes, Fed/rates, inflation/jobs data, oil/commodities, earnings, sectors, government/fiscal) and drops general-interest ones, using a keyword/source filter on headline and summary; it may also take market-wrap headlines ("Stock Market Today", "Dow", "S&P 500", "Nasdaq") from holdings' company news; the brief's `market_news` uses the filtered list; when filtering leaves nothing, the list is empty rather than unfiltered; tests cover keep/drop on sample headlines and wrap pickup
-- r040 (partly fixed): ~3 of 10 items still off topic (holiday "guilt traps", Dr. Oz ethics, a Carlsberg India IPO); the brief's top 5 is picked by recency, so it showed Cramer items and Dr. Oz but none of the oil/Hormuz tanker-attack news on a day oil rose 3% with LNG held (rounds/040/trader.md #2)
-- acceptance (r040): the filter also drops lifestyle/personal-finance, celebrity/politics-ethics and non-US-listing items that name no market term; the brief's top 5 is ranked by relevance (market-moving terms such as oil, Fed, rates, index moves, and names of held symbols/sectors score higher) before recency; tests cover the three r040 off-topic headlines being dropped and an oil headline outranking a newer Cramer item
-- r041 (partly fixed): `/api/market-news` is on topic now, but the brief's top 5 was four copies of one oil/Iran tanker story plus the previous evening's futures wrap (12-17 00:34 UTC, no longer in `/api/market-news`); the day's +3.2% rally wrap ("stocks soared") and Micron's results were in the list but not in the brief (rounds/041/trader.md #1)
-- acceptance (r041): the brief's top 5 holds at most two items on one topic (items sharing key terms such as oil/tanker/Iran count as one topic); rally/sell-off wraps ("stocks soared", "rally", "sell-off", "stocks fall") get the index-move score; the brief only takes items that are in the current `/api/market-news` list and newer than the previous session's close; tests reproduce the r041 list (4 oil items + a wrap + Micron) and assert ≤2 oil items, the wrap and Micron included
-- r042: reopened. `/api/market-news` had 10 items, all weekend (12-19/12-20), none from the 12-18 session; the brief picked a Beirut rally and a Ukraine refinery strike over the tariff-refund ruling, CNBC's weekly wrap and the week-ahead preview; grouping itself was fine (rounds/042/trader.md #3)
-- r043: confirmed on a weekday: all 10 `/api/market-news` items from the 12-21 session including the wraps; minor: the brief's fifth pick was a prediction-market bill over the "Stocks close higher" wrap (rounds/043/trader.md)
-- status: done (r041, fcc4838; confirmed r043)
-
 ### B-268 Q4 2025 earnings row shows Q1 2026's result for late-February reporters (LNG, UTHR, VST, SRE, EOG, CEG)
 - kind: bug · severity: high
 - reported by: trader r045
@@ -2414,6 +2461,30 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - acceptance: the root cause for COST and KR is found and fixed; their screener TTM revenue matches the stock page's; no company gets a TTM mixing overlapping or missing weeks (12/16/17-week and 53-week years); report how many of the 59 are filled and why the rest aren't; no other company's TTM changes unless explained; tests for the COST and KR shapes
 - note: frames hold one fact per company per calendar quarter, so two fiscal quarters nearest the same one leave a hole. 8 of the 59 filled (COST, KR, AZO, URI, ED, EIX, ALNY, DOW); 24 are B-073, 19 have no quarter in the screener, 7 no usable year, 1 (FERG) changed fiscal year
 - status: done (r045, 3a1b991)
+
+### B-286 Compare's chart and table disagree for the same period (META 3M +3.0% vs −5.2%)
+- kind: bug · severity: high
+- reported by: trader r047
+- evidence: on `/compare`, META 1M is +17.2% in the chart and +24.9% in the table, SPY 1M +1.6% vs +3.0%, META 1Y +11.1% vs +10.4%; YTD and 5Y agree. `compare_history` (`backend/argus/app.py`) counts 31/92/366 days back from today, `/api/returns` counts calendar months back from the last session (rounds/047/trader.md #1)
+- acceptance: for every period Compare offers, the chart's end value equals the table's return for each symbol (to rounding), including on weekends and holidays, because both take the base date from one definition; other callers of `compare_history` still work, and a symbol listed after the base date behaves as before; tests cover a weekend and a normal weekday, with `now` faked; live check with SPY, META, LNG, TMUS and INTU
+- status: done (r047, 58effad)
+
+### B-287 VIX shows 0.00% on a session when it fell 5.5%: the quote's previous close is the same session's close
+- kind: bug · severity: high
+- reported by: trader r047 (related: B-066, B-210, B-238)
+- evidence: `/api/market-context` and the brief give ^VIX 14.82, change 0.0; `/api/history/^VIX` has 15.68 on 12-23 and 14.82 on 12-24. The quote's `prev_close` is 14.82 and `with_quote` writes it over the 12-23 bar, so the sparkline ends 17.35, 14.82, 14.82 (rounds/047/trader.md #2)
+- acceptance: ^VIX reads 14.82, about −0.86 (−5.5%), on Markets and in the brief while the 12-24 session is the latest, and its sparkline includes 15.68; a quote previous close that is really the quoted session's own close never replaces the prior session's settled bar; the B-066 and B-210 cases, a truly unchanged day, and the futures/FX/crypto anchoring keep working; fear & greed's VIX part agrees; check whether other surfaces that show ^VIX's change (quotes, stock page) have the same fault and fix them if the same rule applies, or report it; compare every gauge and sector before and after and explain each change; a test reproduces the 12-24 shape
+- note: when the quoted session has closed and the quote's previous close equals its price, a differing prior bar stands, unless that bar repeats the one before it (may be carried forward). Quotes and the ^VIX stock page are fixed too, for indexes, from stored bars. Follow-up: B-293
+- status: done (r047, 3af4432)
+
+### B-282 About 70 companies lose P/B, ROE and debt/equity, and their stale tag, when their latest quarter leaves the screener's four-quarter window (NEE, PLD, SO, DUK, AEP, D, EXC on 1 January)
+- kind: bug · severity: medium
+- reported by: programmer r046 (follow-up to B-279; related: B-073), trader r047
+- evidence: in a build simulated for 2027-01-04, companies whose latest quarter in SEC's frames is Q1 2026 have no balance-sheet ratios and no `quarter_stale`, as no quarter is left to call stale. The code before B-279 does the same, and it recurs every quarter. Best fixed before the first build of January
+- r047: the trader asks for it before 1 January
+- acceptance: in a build simulated for 2027-01-04 on current SEC data, companies whose latest quarter is Q1 2026 (NEE, PLD, SO, DUK, AEP, D, EXC) keep their balance-sheet ratios from their latest balance sheet and are tagged `quarter_stale`; a company with no quarter within a sensible limit gets no ratios rather than very old ones (state the limit and why); no TTM is built from stale or missing quarters; today's build changes only where explained (list the changed rows); a test covers the window rolling past a company's latest quarter; SEC requests per build stay about the same
+- note: a company with nothing in the four-quarter window keeps its balance sheet from the newer of the two quarters before, up to 465 days after its date (the B-279 limit), tagged stale and without a TTM. Simulated 2027-01-04: 484 of 5,323 rows changed, 413 gained P/B, none lost a ratio. Today: 421 of 5,319 rows, mostly foreign annual reporters (PDD, NTES, C, SE) that had lost their ratios in October. 14 more SEC frames per build. SO, PPL and UE have no P/B or ROE for another reason: B-295
+- status: done (r047, 940e23f)
 
 ## Won't do
 

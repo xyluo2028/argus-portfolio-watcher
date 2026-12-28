@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-12-25T03:04:18.491398+00:00",
+ "created_at": "2026-12-28T02:52:44.165301+00:00",
  "tables": {
   "portfolio": [
    {
