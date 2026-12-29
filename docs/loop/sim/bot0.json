@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-12-28T02:52:44.165301+00:00",
+ "created_at": "2026-12-29T02:56:54.312310+00:00",
  "tables": {
   "portfolio": [
    {
@@ -871,6 +871,15 @@
      "sma": 737.038,
      "since": "2026-12-24"
     }
+   },
+   {
+    "id": 17,
+    "alert_id": 17,
+    "session_date": "2026-12-28",
+    "ts": "2026-12-29T02:12:52.574119+00:00",
+    "value": 271.95,
+    "message": "NXPI: price 271.95 \u2265 270.00",
+    "detail": null
    }
   ],
   "note": [
@@ -1665,6 +1674,54 @@
     "created_by": "cli",
     "created_at": "2026-12-25T02:28:07.526450+00:00",
     "updated_at": "2026-12-25T02:28:07.526458+00:00"
+   },
+   {
+    "id": 67,
+    "account_id": 1,
+    "symbol": "NXPI",
+    "kind": "note",
+    "text": "12-28 review, round 048: NXPI 271.95 (+1.66%) closed above 270 (alert 17), but XLK 167.34 is still 0.8% below its 50-day 168.63, so the add rule is not met: no add. Next-year EPS 18.33 flat, forward P/E 14.8, above its 50d 255.6 and 200d 252.7. Argus market news: the president said he would let the chip export bill become law; NXPI rose anyway. Exit: close < 232. Add to ~10% only when NXPI > 270 and XLK > its 50-day.",
+    "review_on": "2027-01-08",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-12-29T02:29:09.246527+00:00",
+    "updated_at": "2026-12-29T02:29:09.246532+00:00"
+   },
+   {
+    "id": 68,
+    "account_id": 1,
+    "symbol": "SPY",
+    "kind": "note",
+    "text": "No trades, 12-28 session, round 048. S&P 500 -0.16% after a US strike on Cuba, VIX 15.43 (+4.1%), breadth 56.0% of the top 500 above their 50d and 60.2% above 200d, fear & greed 62.8. SPY 738.58, 0.2% above its 200d 737.40 and 1.9% above the 725 trim level. No rule triggered: hold ~39%, cash 13%. Next: FOMC minutes 12-30, claims 12-31, payrolls 01-08.",
+    "review_on": "2027-01-08",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-12-29T02:29:10.335708+00:00",
+    "updated_at": "2026-12-29T02:29:10.335714+00:00"
+   },
+   {
+    "id": 69,
+    "account_id": 1,
+    "symbol": "NVDA",
+    "kind": "note",
+    "text": "12-28 review, round 048: NVDA 141.85 (flat). FY+1 EPS 16.64 (16.62 7d ago), forward P/E 8.5, but the president said he would let the chip export bill become law, so the overhang stays. Stay out.",
+    "review_on": "2027-01-08",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-12-29T02:29:11.418750+00:00",
+    "updated_at": "2026-12-29T02:29:11.418756+00:00"
+   },
+   {
+    "id": 70,
+    "account_id": 1,
+    "symbol": "PEP",
+    "kind": "note",
+    "text": "12-28 review, round 048: PEP 141.34, 4.7% above alert 11. FY+1 EPS 8.555 vs 8.591 7d ago and 8.975 90d ago: cuts have not stopped; Freedom Broker downgraded it 12-28. Stay out.",
+    "review_on": "2027-01-08",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2026-12-29T02:29:12.458688+00:00",
+    "updated_at": "2026-12-29T02:29:12.458693+00:00"
    }
   ],
   "peer_list": [],

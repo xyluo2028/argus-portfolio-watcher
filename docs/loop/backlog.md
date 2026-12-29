@@ -1918,10 +1918,11 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-256 A fired alert gives no way to see whether its stated condition holds (NXPI ≥ 270 "if XLK above 50d")
 - kind: feature · severity: low
-- reported by: trader r041, trader r043
+- reported by: trader r041, trader r043, trader r048
 - evidence: alert 17 (NXPI ≥ 270, note "add to ~10% if XLK back above 50d") fired; nothing on the brief or Alerts page showed XLK still 3.8% below its 50-day, so the trader computed it from history and created alert 21 (XLK close above SMA 50) as a workaround (rounds/041/trader.md #7)
 - suggestion: let an alert reference another alert as a condition, or show a linked alert's `now` line next to the fired event
 - r043: alert 17 fired a third session running (NXPI 272.35) while alert 21 says XLK −1.26% below its 50-day; nothing links them (rounds/043/trader.md #5)
+- r048: alert 17 fired again (NXPI 271.95) while XLK is 0.8% below its 50-day (rounds/048/trader.md #4)
 - status: open
 
 ### B-257 A SEC HTTP 429 aborts the whole screener build; the status then says "not built yet" and hides the failure
@@ -2096,27 +2097,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - kind: bug · severity: medium
 - reported by: programmer r046 (follow-up to B-276)
 - evidence: a failed next-year estimate stays in the fundamentals row for up to 24 hours (NXPI's forward EPS 18.348 from Yahoo vs 18.332 in Research); the Estimates tab says "No estimates." when the request failed, as `ResearchCard.tsx` doesn't show `errors`; the DCF calculator keeps its data for an hour without saying it's partial (read from the code); a failed institutional-holders request on its own isn't flagged
-- status: open
-
-### B-249 Market news is half off-topic; the session's market wrap is missing
-- kind: ux · severity: medium
-- reported by: trader r039, trader r040 (follows B-245), trader r041, trader r042, trader r043, trader r047
-- evidence: `/api/market-news` 10 items, only 4 about markets (S&P lowest close since April, oil 4-month low, oil and the Fed, UNH outlook); the rest were G20, Starbucks CEO, a founders' story, Iraq, a Seoul taxi, Pakistan; the brief's top 5 held one market item; "Dow Dives 786 Points… Stock Market Today" reached Argus only as a META headline (rounds/039/trader.md #1)
-- acceptance: market news keeps items that bear on markets (stocks, indexes, Fed/rates, inflation/jobs data, oil/commodities, earnings, sectors, government/fiscal) and drops general-interest ones, using a keyword/source filter on headline and summary; it may also take market-wrap headlines ("Stock Market Today", "Dow", "S&P 500", "Nasdaq") from holdings' company news; the brief's `market_news` uses the filtered list; when filtering leaves nothing, the list is empty rather than unfiltered; tests cover keep/drop on sample headlines and wrap pickup
-- r040 (partly fixed): ~3 of 10 items still off topic (holiday "guilt traps", Dr. Oz ethics, a Carlsberg India IPO); the brief's top 5 is picked by recency, so it showed Cramer items and Dr. Oz but none of the oil/Hormuz tanker-attack news on a day oil rose 3% with LNG held (rounds/040/trader.md #2)
-- acceptance (r040): the filter also drops lifestyle/personal-finance, celebrity/politics-ethics and non-US-listing items that name no market term; the brief's top 5 is ranked by relevance (market-moving terms such as oil, Fed, rates, index moves, and names of held symbols/sectors score higher) before recency; tests cover the three r040 off-topic headlines being dropped and an oil headline outranking a newer Cramer item
-- r041 (partly fixed): `/api/market-news` is on topic now, but the brief's top 5 was four copies of one oil/Iran tanker story plus the previous evening's futures wrap (12-17 00:34 UTC, no longer in `/api/market-news`); the day's +3.2% rally wrap ("stocks soared") and Micron's results were in the list but not in the brief (rounds/041/trader.md #1)
-- acceptance (r041): the brief's top 5 holds at most two items on one topic (items sharing key terms such as oil/tanker/Iran count as one topic); rally/sell-off wraps ("stocks soared", "rally", "sell-off", "stocks fall") get the index-move score; the brief only takes items that are in the current `/api/market-news` list and newer than the previous session's close; tests reproduce the r041 list (4 oil items + a wrap + Micron) and assert ≤2 oil items, the wrap and Micron included
-- r042: reopened. `/api/market-news` had 10 items, all weekend (12-19/12-20), none from the 12-18 session; the brief picked a Beirut rally and a Ukraine refinery strike over the tariff-refund ruling, CNBC's weekly wrap and the week-ahead preview; grouping itself was fine (rounds/042/trader.md #3)
-- r043: confirmed on a weekday: all 10 `/api/market-news` items from the 12-21 session including the wraps; minor: the brief's fifth pick was a prediction-market bill over the "Stocks close higher" wrap (rounds/043/trader.md)
-- r047: reopened. On a holiday weekend the brief's four items were Russian oil plants, a week-ahead preview, UAE markets and a Chilean copper mine; `/api/market-news?limit=30` also held the 12-24 wrap ("Wall Street ends higher on Christmas Eve…") and the chip export bill, neither picked nor in Markets' newest 10; "Deadly Taiz market strike" was kept (rounds/047/trader.md #3)
-- status: open (reopened r047; earlier fix r041, fcc4838)
-
-
-### B-288 ETF P/B from Yahoo is wrong (SPY 1.72) and Compare highlights it as the best
-- kind: bug · severity: medium
-- reported by: trader r047
-- evidence: `/api/fundamentals/SPY` `pb` 1.72, IVV 1.72, QQQ 1.90; VOO and XLK have none. The 415 companies with a positive P/B among the screener's 500 largest combine to about 5.0. Suggested: hide P/B for ETFs and leave them out of the highlight (rounds/047/trader.md #5)
+- r048 (programmer, after B-296): when Yahoo's company data fails for a symbol with no earlier row, its fundamentals stay blank for up to 24 hours; the first Yahoo requests after a restart often get 401s, so a warm-up or retry for `info` like `get_analyst`'s would help
 - status: open
 
 ### B-289 TMUS 5-year dividend growth of +123.7% a year is not meaningful, and Compare highlights it
@@ -2159,6 +2140,39 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - kind: bug · severity: medium
 - reported by: programmer r047 (found during B-282)
 - evidence: probably their equity is filed under a tag the screener doesn't read (not checked); other large companies may be affected
+- status: open
+
+### B-297 MCY, WMK and NGL have no market cap in the screener though the stock page has one
+- kind: bug · severity: medium
+- reported by: trader r048
+- evidence: `POST /api/screener {"symbols":["MCY","WMK","NGL"]}` gives `market_cap` and `pe_ttm` null; `/api/fundamentals` has $4.06B, $1.91B and $1.96B (Finnhub). 75 of 4,732 rows have no market cap, many of them preferred shares or OTC names (rounds/048/trader.md #3)
+- suggestion: fall back to SEC shares × price, or the stored Finnhub figure
+- status: open
+
+### B-298 Breadth fails for about a minute right after the screener build: one failed quote batch loses all five
+- kind: bug · severity: low
+- reported by: trader r048
+- evidence: 02:25:49 to 02:26:29 UTC every `/api/market-context` gave `breadth: "yahoo quote batch: unexpected answer (no 'quoteResponse')"`; all 500 were back by 02:26:50. `_quote_rows` tries each batch twice, 0.5 s apart (rounds/048/trader.md #5)
+- status: open
+
+### B-299 `sim.py report` closes the session to orders without saying so
+- kind: ux · severity: low
+- reported by: trader r048
+- evidence: the trader ran it to read the SPY comparison, which set `can_trade: false` before it had finished its research (rounds/048/trader.md #6)
+- suggestion: `trader-guide.md` says `report` is the lead's last step, and its output says the session is now closed
+- status: open (human: the loop may not edit `sim.py` or the guide)
+
+### B-300 A session's market wrap can be gone from the feed by the end of a long weekend, and Markets shows only the 10 newest items
+- kind: bug · severity: low
+- reported by: programmer r048 (follow-up to B-249)
+- evidence: on 12-28 the general feed reached back only to 12-27, so the brief can't lead with a wrap from before a long weekend; the Markets page can miss a wrap that is still in the list; "Deadly Taiz market strike" still passes the filter
+- suggestion: keep each session's wrap on disk and use it on Markets too
+- status: open
+
+### B-301 Preferred shares never get Yahoo company data: BAC.PRL is asked for as BAC-PRL, Yahoo's symbol is BAC-PL
+- kind: bug · severity: low
+- reported by: programmer r048 (found during B-296)
+- evidence: Research names the failure since B-296 and asks again every 2 minutes; before, the failed answer hid it
 - status: open
 
 ## Done
@@ -2485,6 +2499,36 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - acceptance: in a build simulated for 2027-01-04 on current SEC data, companies whose latest quarter is Q1 2026 (NEE, PLD, SO, DUK, AEP, D, EXC) keep their balance-sheet ratios from their latest balance sheet and are tagged `quarter_stale`; a company with no quarter within a sensible limit gets no ratios rather than very old ones (state the limit and why); no TTM is built from stale or missing quarters; today's build changes only where explained (list the changed rows); a test covers the window rolling past a company's latest quarter; SEC requests per build stay about the same
 - note: a company with nothing in the four-quarter window keeps its balance sheet from the newer of the two quarters before, up to 465 days after its date (the B-279 limit), tagged stale and without a TTM. Simulated 2027-01-04: 484 of 5,323 rows changed, 413 gained P/B, none lost a ratio. Today: 421 of 5,319 rows, mostly foreign annual reporters (PDD, NTES, C, SE) that had lost their ratios in October. 14 more SEC frames per build. SO, PPL and UE have no P/B or ROE for another reason: B-295
 - status: done (r047, 940e23f)
+
+### B-296 A failed Yahoo company-data request is kept as a real answer: NVDA and PEP had no analyst data and no error
+- kind: bug · severity: high
+- reported by: trader r048 (follows B-276; related: B-244, B-285)
+- evidence: `/api/research/NVDA` and `/PEP` had `estimates.trend` null, no analyst count, target or institutions, with `errors: {}`, `partial: false`; `?refresh=true` fixed both. Suspected cause, reproduced offline only: when the request fails yfinance returns `{'trailingPegRatio': None}`, `get_info` in `providers/yahoo.py` accepts it for up to 6 hours, and `analyst_gaps` and `_build_research` then see no gap (rounds/048/trader.md #1)
+- acceptance: an `info` answer that is only a stub isn't cached and counts as a failed request everywhere `get_info` is used; research names the gap in `errors` with `partial` true and isn't cached for the full hour; the next request asks Yahoo again; genuine answers for companies, funds and uncovered symbols are cached and shown as before; tests cover the stub, recovery and a genuine sparse answer
+- status: done (r048, 034218a)
+
+### B-288 ETF P/B from Yahoo is wrong (SPY 1.72) and Compare highlights it as the best
+- kind: bug · severity: medium
+- reported by: trader r047
+- evidence: `/api/fundamentals/SPY` `pb` 1.72, IVV 1.72, QQQ 1.90; VOO and XLK have none. The 415 companies with a positive P/B among the screener's 500 largest combine to about 5.0. Suggested: hide P/B for ETFs and leave them out of the highlight (rounds/047/trader.md #5)
+- acceptance: a fund's P/B that Yahoo reports wrongly is no longer shown as fact or highlighted as best in Compare, on any surface (stock page, Compare, fundamentals API, CLI, MCP) from one definition; use a correct figure if a provider Argus already has gives one, otherwise leave it blank; companies' P/B is unchanged; tests cover a fund and a company
+- status: done (r048, 82bf583)
+
+### B-249 Market news is half off-topic; the session's market wrap is missing
+- kind: ux · severity: medium
+- reported by: trader r039, trader r040 (follows B-245), trader r041, trader r042, trader r043, trader r047, trader r048
+- evidence: `/api/market-news` 10 items, only 4 about markets (S&P lowest close since April, oil 4-month low, oil and the Fed, UNH outlook); the rest were G20, Starbucks CEO, a founders' story, Iraq, a Seoul taxi, Pakistan; the brief's top 5 held one market item; "Dow Dives 786 Points… Stock Market Today" reached Argus only as a META headline (rounds/039/trader.md #1)
+- acceptance: market news keeps items that bear on markets (stocks, indexes, Fed/rates, inflation/jobs data, oil/commodities, earnings, sectors, government/fiscal) and drops general-interest ones, using a keyword/source filter on headline and summary; it may also take market-wrap headlines ("Stock Market Today", "Dow", "S&P 500", "Nasdaq") from holdings' company news; the brief's `market_news` uses the filtered list; when filtering leaves nothing, the list is empty rather than unfiltered; tests cover keep/drop on sample headlines and wrap pickup
+- r040 (partly fixed): ~3 of 10 items still off topic (holiday "guilt traps", Dr. Oz ethics, a Carlsberg India IPO); the brief's top 5 is picked by recency, so it showed Cramer items and Dr. Oz but none of the oil/Hormuz tanker-attack news on a day oil rose 3% with LNG held (rounds/040/trader.md #2)
+- acceptance (r040): the filter also drops lifestyle/personal-finance, celebrity/politics-ethics and non-US-listing items that name no market term; the brief's top 5 is ranked by relevance (market-moving terms such as oil, Fed, rates, index moves, and names of held symbols/sectors score higher) before recency; tests cover the three r040 off-topic headlines being dropped and an oil headline outranking a newer Cramer item
+- r041 (partly fixed): `/api/market-news` is on topic now, but the brief's top 5 was four copies of one oil/Iran tanker story plus the previous evening's futures wrap (12-17 00:34 UTC, no longer in `/api/market-news`); the day's +3.2% rally wrap ("stocks soared") and Micron's results were in the list but not in the brief (rounds/041/trader.md #1)
+- acceptance (r041): the brief's top 5 holds at most two items on one topic (items sharing key terms such as oil/tanker/Iran count as one topic); rally/sell-off wraps ("stocks soared", "rally", "sell-off", "stocks fall") get the index-move score; the brief only takes items that are in the current `/api/market-news` list and newer than the previous session's close; tests reproduce the r041 list (4 oil items + a wrap + Micron) and assert ≤2 oil items, the wrap and Micron included
+- r042: reopened. `/api/market-news` had 10 items, all weekend (12-19/12-20), none from the 12-18 session; the brief picked a Beirut rally and a Ukraine refinery strike over the tariff-refund ruling, CNBC's weekly wrap and the week-ahead preview; grouping itself was fine (rounds/042/trader.md #3)
+- r043: confirmed on a weekday: all 10 `/api/market-news` items from the 12-21 session including the wraps; minor: the brief's fifth pick was a prediction-market bill over the "Stocks close higher" wrap (rounds/043/trader.md)
+- r047: reopened. On a holiday weekend the brief's four items were Russian oil plants, a week-ahead preview, UAE markets and a Chilean copper mine; `/api/market-news?limit=30` also held the 12-24 wrap ("Wall Street ends higher on Christmas Eve…") and the chip export bill, neither picked nor in Markets' newest 10; "Deadly Taiz market strike" was kept (rounds/047/trader.md #3)
+- r048: an ordinary Monday after the close: the brief had an "at the Opening Bell" preview, a "things to watch Monday" list and later "US Stocks Fall In Morning Trade", but never Reuters' after-close wrap ("World stocks under pressure, dollar gains…", 21:58 UTC), which `/api/market-news` held throughout (rounds/048/trader.md #2)
+- acceptance (r048): once a session has closed, a wrap published after its close is in the brief's list when `/api/market-news` has one, and outranks previews and intraday items of that session ("opening bell", "to watch", "morning trade", "futures"); on a weekend or holiday the last session's wrap still qualifies (r047 case); before and during a session, previews and intraday items still show; the two-per-topic limit still holds; tests reproduce the r047 and r048 lists
+- status: done (r048, de8df59)
 
 ## Won't do
 
