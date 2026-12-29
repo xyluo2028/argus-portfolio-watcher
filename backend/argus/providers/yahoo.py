@@ -65,15 +65,24 @@ INFO_TTL_S = 6 * 3600
 FUND_TYPES = ("ETF", "MUTUALFUND")
 
 
+def _answered(info: dict) -> bool:
+    """Whether Yahoo's company data is in `info`. yfinance merges two requests into it and swallows an HTTP
+    error of either (e.g. a 401 when first calls race for the auth crumb, B-296). With both failed it still
+    returns `{"trailingPegRatio": None}`; with only the company summary failed, the quote's fields, so names
+    and prices but no analysts, targets or holders. Every summary carries `maxAge`; quotes never do."""
+    return bool(info.get("quoteType")) and "maxAge" in info
+
+
 def analyst_gaps(analyst: dict, info: dict) -> list[str]:
     """What `get_analyst` lacks although Yahoo's `info` or the answer itself shows analysts cover the
     company: requests that failed, not missing coverage (B-276). Funds and uncovered companies have none.
-    A single analyst's price target often comes without monthly ratings (OXLC), so those need two."""
+    A single analyst's price target often comes without monthly ratings (OXLC), so those need two.
+    With no `info` at all coverage is unknown, so failed estimates count as a gap (B-296)."""
     if info.get("quoteType") in FUND_TYPES:
         return []
     count, ratings = info.get("numberOfAnalystOpinions") or 0, analyst.get("recommendations")
     gaps = []
-    if analyst.get("eps_trend") is None and (count or ratings):
+    if analyst.get("eps_trend") is None and (count or ratings or not info):
         gaps.append("EPS estimates")
     if not ratings and count >= 2:
         gaps.append("monthly ratings")
@@ -319,7 +328,8 @@ class YahooProvider:
         return self._memo(f"statements:{symbol}", fetch, ttl=24 * 3600)
 
     def get_info(self, symbol: str, refresh: bool = False) -> dict:
-        """Yahoo's `info` (~0.4 s per call), kept in memory for a few hours; `refresh` asks again."""
+        """Yahoo's `info` (~0.4 s per call), kept in memory for a few hours; `refresh` asks again.
+        Empty when Yahoo's company data didn't come back: callers treat that as a failed request."""
         now = time.monotonic()
         with self._info_lock:
             hit = self._info.get(symbol)
@@ -329,8 +339,9 @@ class YahooProvider:
             info = _yf().Ticker(to_yahoo(symbol)).info or {}
         except Exception as e:  # noqa: BLE001
             raise ProviderError(f"yahoo info {symbol}: {e}") from e
-        if not info:  # Yahoo sometimes answers with nothing; don't keep that for hours (B-244)
-            return info
+        if not _answered(info):  # nothing, or what's left of a failed request: don't keep it (B-244, B-296)
+            log.info("yahoo info %s: no company data (%d fields)", symbol, len(info))
+            return {}
         with self._info_lock:
             self._info[symbol] = (now, info)
         return info

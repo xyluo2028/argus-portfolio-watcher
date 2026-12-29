@@ -445,7 +445,7 @@ class _Yahoo:
         return {}
 
 
-NXPI_INFO = {"quoteType": "EQUITY", "longName": "NXP Semiconductors N.V.", "numberOfAnalystOpinions": 28,
+NXPI_INFO = {"quoteType": "EQUITY", "maxAge": 86400, "longName": "NXP Semiconductors N.V.", "numberOfAnalystOpinions": 28,
              "targetMeanPrice": 300.89, "recommendationKey": "buy", "recommendationMean": 1.9}
 NXPI_ANALYST = {"recommendations": [_month("0m", sb=8, b=14, h=6)], "eps_trend": {"0y": {"current": 11.2}},
                 "eps_revisions": None, "institutions": None}
@@ -485,18 +485,26 @@ def test_research_funds_and_uncovered_stocks_without_analysts_are_not_flagged(ma
     assert "analyst" not in out["errors"] and not out["partial"]
 
 
-def test_yahoo_does_not_keep_an_empty_answer(monkeypatch):
+# What yfinance returns when Yahoo refuses both requests behind `info`, or only the company summary (B-296).
+INFO_STUB = {"trailingPegRatio": None}
+INFO_QUOTE_ONLY = {"symbol": "NXPI", "quoteType": "EQUITY", "longName": "NXP Semiconductors N.V.", "marketCap": 6.8e10,
+                   "averageAnalystRating": "1.9 - Buy", "trailingPegRatio": None}
+
+
+@pytest.mark.parametrize("failed", [{}, INFO_STUB, {"trailingPegRatio": 1.4}, INFO_QUOTE_ONLY])
+def test_yahoo_does_not_keep_an_empty_answer(monkeypatch, failed):
     from argus.providers import yahoo
 
-    answers = [{}, {"quoteType": "EQUITY"}]
+    real = {"quoteType": "EQUITY", "maxAge": 86400, "trailingPegRatio": None}  # sparse, but Yahoo's
+    answers = [failed, real]
 
     class T:
         def __init__(self, sym):
             self.info = answers.pop(0)
     monkeypatch.setattr(yahoo, "_yf", lambda: type("yf", (), {"Ticker": T}))
     p = yahoo.YahooProvider()
-    assert p.get_info("NXPI") == {} and p.get_info("NXPI") == {"quoteType": "EQUITY"}
-    assert p.get_info("NXPI") == {"quoteType": "EQUITY"}  # a real answer is kept
+    assert p.get_info("NXPI") == {} and p.get_info("NXPI") == real
+    assert p.get_info("NXPI") == real  # a real answer is kept
     calls = []
     monkeypatch.setattr(yahoo, "_yf", lambda: type("yf", (), {"Ticker": lambda s: calls.append(s) or object()}))
     p.get_analyst("NXPI")
@@ -609,7 +617,7 @@ def test_research_without_coverage_is_not_flagged_or_asked_for_again(make_argus,
     a = make_argus()
     a.market.profile_provider = y = YahooProvider()
     y.get_statements = lambda symbol: {}
-    ticker.info, ticker.ratings, ticker.estimates = info, ratings, estimates
+    ticker.info, ticker.ratings, ticker.estimates = info | {"maxAge": 86400}, ratings, estimates
     out = a.research("TINY")
     assert "analyst" not in out["errors"]
     if not out["fund"] and not estimates:
@@ -627,3 +635,50 @@ def test_yahoo_does_not_keep_a_partial_answer_it_cannot_judge(ticker):
     y.get_analyst("NXPI")
     y.get_analyst("NXPI")
     assert len(_Ticker.calls) == 2
+
+
+# -- B-296: what yfinance leaves of a failed company-data request isn't an answer ------------------
+
+@pytest.mark.parametrize("left", [INFO_STUB, INFO_QUOTE_ONLY])
+def test_research_names_a_failed_company_data_request_and_recovers(make_argus, ticker, left):
+    from argus.providers.base import ProviderError
+    from argus.providers.yahoo import YahooProvider
+
+    a = make_argus()
+    a.market.profile_provider = y = YahooProvider()
+    y.get_statements = lambda symbol: {}
+    a.market.save_fundamentals("NXPI", (({"market_cap": 6.7e10}, {"market_cap": "finnhub"}), {}))
+    ticker.info, ticker.ratings, ticker.estimates = left, False, False
+
+    first = a.research("NXPI")
+    assert first["partial"] and first["errors"]["info"] == "Yahoo returned no company data"
+    assert first["errors"]["analyst"] == "Yahoo returned no EPS estimates"
+    with pytest.raises(ProviderError, match="no data"):
+        y.get_metrics("NXPI")
+
+    ticker.info, ticker.ratings, ticker.estimates = NXPI_INFO, True, True
+    a._research["NXPI"] = (a._research["NXPI"][0] - a.RESEARCH_RETRY_S - 1, first)  # no refresh needed
+    out = a.research("NXPI")
+    assert "info" not in out["errors"] and "analyst" not in out["errors"] and not out["partial"]
+    assert out["analysts"]["target_mean"] == 300.89 and out["estimates"]["trend"]["+1y"]["current"] == 18.33
+
+
+def test_dcf_inputs_without_company_data_are_kept_only_briefly(make_argus, monkeypatch):
+    from argus.services import valuation as valuation_mod
+
+    a = make_argus()
+    a.market.profile_provider = y = _Yahoo({}, NXPI_ANALYST)
+    a.market.get_financials = lambda *args, **kw: {"periods": []}
+    monkeypatch.setattr(valuation_mod, "build", lambda sym, price, metrics, q, an, series, analyst, statements, info, today:
+                        {"market_cap": None, "price": 1.0, "analyst_target": info.get("targetMeanPrice")})
+
+    def later(seconds):
+        a._valuation["NXPI"] = (a._valuation["NXPI"][0] - seconds, *a._valuation["NXPI"][1:])
+    assert a.valuation("NXPI")["analyst_target"] is None
+    y.info = NXPI_INFO
+    later(a.RESEARCH_RETRY_S + 1)
+    assert a.valuation("NXPI")["analyst_target"] == 300.89
+    calls = y.calls
+    later(a.RESEARCH_RETRY_S + 1)
+    a.valuation("NXPI")
+    assert y.calls == calls  # complete inputs keep the hour

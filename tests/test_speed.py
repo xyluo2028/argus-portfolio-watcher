@@ -55,11 +55,11 @@ def test_yahoo_info_is_cached(monkeypatch):
     class T:
         def __init__(self, s):
             calls.append(s)
-            self.info = {"sector": "Technology"}
+            self.info = {"quoteType": "EQUITY", "maxAge": 86400, "sector": "Technology"}
 
     monkeypatch.setattr("argus.providers.yahoo._yf", lambda: type("yf", (), {"Ticker": T}))
     y = YahooProvider()
-    assert y.get_info("NVDA") == y.get_info("NVDA") == {"sector": "Technology"} and calls == ["NVDA"]
+    assert y.get_info("NVDA") == y.get_info("NVDA") and y.get_info("NVDA")["sector"] == "Technology" and calls == ["NVDA"]
 
 
 # -- bulk history -----------------------------------------------------------------------

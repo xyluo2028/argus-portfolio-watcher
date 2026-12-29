@@ -42,6 +42,36 @@ def test_profile_merges_providers_and_is_cached(a):
     assert a.market.profile_provider.calls == 1
 
 
+def test_profile_without_yahoos_company_data_is_not_kept_for_a_week(a):  # B-296
+    from datetime import UTC, datetime, timedelta
+
+    from argus.db import session_scope
+    from argus.models import CompanyProfile
+
+    def age(delta):
+        with session_scope(a.engine) as s:
+            s.get(CompanyProfile, "COHR").as_of = datetime.now(UTC) - delta
+
+    good, failing = a.market.profile_provider, FakeYahoo()
+    failing.get_info = lambda symbol: {}
+    a.market.profile_provider = failing
+    p = a.company_profile("COHR")
+    assert p["incomplete"] and "city" not in p and p["suggested_peers"] == ["APH", "GLW"]
+    a.market.profile_provider = good
+    a.company_profile("COHR")
+    assert good.calls == 0  # not on every call
+    age(timedelta(seconds=a.RESEARCH_RETRY_S + 1))
+    p = a.company_profile("COHR")
+    assert p["city"] == "Saxonburg" and "incomplete" not in p
+
+    age(a.PROFILE_MAX_AGE + timedelta(days=1))  # expired, and Yahoo fails: the last good one stays
+    a.market.profile_provider = failing
+    assert a.company_profile("COHR")["city"] == "Saxonburg"
+    a.market.profile_provider = good
+    a.company_profile("COHR")
+    assert good.calls == 2  # and Yahoo is asked again
+
+
 def test_peers_suggested_then_custom_then_reset(a):
     r = a.peers("COHR")
     assert (r["custom"], r["peers"]) == (False, ["APH", "GLW"])

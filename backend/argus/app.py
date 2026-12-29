@@ -193,7 +193,7 @@ class Argus:
         self._jobs_lock = threading.Lock()
         self._econ_rows: tuple[date, list[dict]] | None = None  # (New York day, rows) of the last calendar fetch
         self._research: dict[str, tuple[float, dict]] = {}  # symbol -> (monotonic time, bundle)
-        self._valuation: dict[str, tuple[float, dict]] = {}  # symbol -> (monotonic time, DCF inputs)
+        self._valuation: dict[str, tuple[float, dict, float]] = {}  # symbol -> (monotonic time, DCF inputs, seconds to keep)
         self._fund_attempted: dict[str, float] = {}  # symbol -> monotonic time of the last background try
 
     def _records_replaced(self) -> None:
@@ -642,13 +642,18 @@ class Argus:
 
     def company_profile(self, symbol: str, refresh: bool = False) -> dict:
         """What the company does and where it is (Yahoo), IPO date and suggested peers (Finnhub).
-        Cached a week; missing providers just leave fields empty."""
+        Cached a week; missing providers just leave fields empty. When Yahoo's company data fails, the
+        last good profile stays, else one marked `incomplete` is kept only briefly (B-296)."""
         sym = normalize_symbol(symbol)
         now = datetime.now(UTC)
+        last = None
         with session_scope(self.engine) as s:
             row = s.get(CompanyProfile, sym)
-            if row and not refresh and now - row.as_of < self.PROFILE_MAX_AGE and row.data.get("v") == self.PROFILE_VERSION:
-                return {"symbol": sym, "as_of": row.as_of.isoformat(), **{k: v for k, v in row.data.items() if k != "v"}}
+            if row and row.data.get("v") == self.PROFILE_VERSION:
+                last = {"symbol": sym, "as_of": row.as_of.isoformat(), **{k: v for k, v in row.data.items() if k != "v"}}
+                max_age = timedelta(seconds=self.RESEARCH_RETRY_S) if last.get("incomplete") else self.PROFILE_MAX_AGE
+                if not refresh and now - row.as_of < max_age:
+                    return last
 
         data: dict = {}
         if self.market.profile_provider is not None:
@@ -656,6 +661,10 @@ class Argus:
                 info = self.market.profile_provider.get_info(sym)
             except ProviderError:
                 info = {}
+            if not info:
+                if last and not last.get("incomplete"):
+                    return last
+                data["incomplete"] = True
             officers = [{"name": o.get("name"), "title": o.get("title")} for o in (info.get("companyOfficers") or [])[:3]]
             data |= {
                 "name": info.get("longName") or info.get("shortName"),
@@ -2148,11 +2157,11 @@ class Argus:
         q = (live_quotes or {}).get(sym) or self.market.get_quotes([sym])[0].get(sym)
         price = q.price if q else None
         hit = self._valuation.get(sym)
-        if hit and time.monotonic() - hit[0] < self.RESEARCH_TTL_S:
+        if hit and time.monotonic() - hit[0] < hit[2]:
             data = hit[1]
         else:
-            data = self._build_valuation(sym)
-            self._valuation[sym] = (time.monotonic(), data)
+            data, ttl = self._build_valuation(sym)
+            self._valuation[sym] = (time.monotonic(), data, ttl)
         with session_scope(self.engine) as s:
             row = s.get(ValuationModel, (access.owner(s), sym))
             saved = {"inputs": row.inputs, "updated_at": row.updated_at.isoformat()} if row else None
@@ -2160,7 +2169,8 @@ class Argus:
             data = data | {"market_cap": data["market_cap"] * price / data["price"]}
         return data | {"price": price or data["price"], "saved": saved}
 
-    def _build_valuation(self, sym: str) -> dict:
+    def _build_valuation(self, sym: str) -> tuple[dict, float]:
+        """The calculator's data and how long to keep it: briefly when Yahoo's company data failed."""
         yahoo, fh = self.market.profile_provider, self.market.directory
         metrics = self.symbol_fundamentals([sym], wait=True)["metrics"].get(sym, {})
         q = self.market.get_quotes([sym])[0].get(sym)
@@ -2186,9 +2196,10 @@ class Argus:
                 raise err
             raise ArgusError("NOT_FOUND", f"No reported financials for {sym}, so there is nothing to project.",
                              hint="The DCF calculator needs SEC filings; ETFs and funds have none.")
-        return valuation_mod.build(sym, q.price if q else None, metrics, got["quarterly"][0] or {}, got["annual"][0] or {},
+        data = valuation_mod.build(sym, q.price if q else None, metrics, got["quarterly"][0] or {}, got["annual"][0] or {},
                                    got["series"][0] or {}, got["analyst"][0] or {}, got["statements"][0] or {},
                                    got["info"][0] or {}, datetime.now(NY).date())
+        return data, self.RESEARCH_RETRY_S if yahoo and not got["info"][0] else self.RESEARCH_TTL_S
 
     def save_valuation(self, symbol: str, inputs: dict | None, actor: str = "cli") -> dict | None:
         """Save your DCF inputs for a symbol, or forget them (None)."""
