@@ -68,7 +68,12 @@ SEC_WINDOW_FIELDS = ("revenue_ttm", "eps_ttm", "revenue_growth_q_yoy_pct", "gros
                      "eps_growth_q_yoy_pct", "roe_pct", "roa_pct")
 SEC_NOT_MEANINGFUL = ("eps_growth_yoy_pct", "eps_growth_q_yoy_pct", "net_margin_pct", "roe_pct", "roa_pct")
 SEC_PERIOD_SLACK_DAYS = 7  # 52/53-week fiscal quarters end on slightly different dates
-FUNDAMENTALS_VERSION = 20  # bump to invalidate cached rows when merge rules change
+FUNDAMENTALS_VERSION = 21  # bump to invalidate cached rows when merge rules change
+
+# A fund's P/B is the average of the stocks it holds, a request of its own to Yahoo under this source name.
+# The `priceToBook` Yahoo gives a fund like a company's is wrong (SPY 1.72, B-288) and never used.
+FUND_PB_SOURCE = "fund_holdings"
+FUND_PB_RETRY_S = 15 * 60  # a row left without it by a failed request (a passing 401) is refetched after this
 
 log = logging.getLogger("argus.market")
 
@@ -144,6 +149,15 @@ def with_pe_forward(metrics: dict, sources: dict, price: float | None) -> tuple[
     if src := sources.get("eps_forward"):
         sources["pe_forward"] = src
     return metrics, sources
+
+
+def without_wrong_fund_pb(metrics: dict, sources: dict) -> tuple[dict, dict]:
+    """A row stored before B-288 without the wrong P/B Yahoo gives a fund. Only funds have an expense ratio
+    or net assets, so the row tells by itself, whether or not Yahoo answers now."""
+    fund = metrics.get("net_assets") is not None or metrics.get("expense_ratio_pct") is not None
+    if not fund or sources.get("pb") != "yahoo":
+        return metrics, sources
+    return ({k: v for k, v in metrics.items() if k != "pb"}, {k: v for k, v in sources.items() if k != "pb"})
 
 
 def with_range(metrics: dict, sources: dict, rng: tuple[float, float]) -> tuple[dict, dict]:
@@ -653,9 +667,12 @@ class MarketService:
         out: dict[str, dict] = {}
         with session_scope(self.engine) as s:
             for row in s.scalars(select(Fundamental).where(Fundamental.symbol.in_(symbols))):
-                fresh = row.sources.get("_version") == FUNDAMENTALS_VERSION and \
-                    now - row.as_of < timedelta(seconds=self.settings.fundamentals_max_age_s)
-                out[row.symbol] = {"metrics": row.metrics, "sources": row.sources, "as_of": row.as_of, "fresh": fresh}
+                metrics, sources = without_wrong_fund_pb(row.metrics, row.sources)
+                max_age = self.settings.fundamentals_max_age_s
+                if metrics.get("pb") is None and FUND_PB_SOURCE in (sources.get("_errors") or {}):
+                    max_age = min(max_age, FUND_PB_RETRY_S)
+                fresh = sources.get("_version") == FUNDAMENTALS_VERSION and now - row.as_of < timedelta(seconds=max_age)
+                out[row.symbol] = {"metrics": metrics, "sources": sources, "as_of": row.as_of, "fresh": fresh}
         return out
 
     def refresh_fundamentals(self, symbols: list[str], workers: int = 6) -> dict[str, str]:
@@ -745,6 +762,8 @@ class MarketService:
             sources["_sec"] = by_provider["sec"]["_sec"]
         if metrics:
             self._forward_eps_from_estimates(symbol, metrics, sources, errors)
+            if by_provider.get("yahoo", {}).get("_fund"):
+                self._fund_pb(symbol, metrics, sources, errors)
         return ((metrics, sources) if metrics else None), errors
 
     def _forward_eps_from_estimates(self, symbol: str, metrics: dict, sources: dict, errors: dict[str, str]) -> None:
@@ -772,6 +791,21 @@ class MarketService:
         else:
             metrics["eps_forward"], sources["eps_forward"] = eps, "estimates"
 
+    def _fund_pb(self, symbol: str, metrics: dict, sources: dict, errors: dict[str, str]) -> None:
+        """A fund's P/B from what it holds (FUND_PB_SOURCE), blank when Yahoo has none. Network only."""
+        metrics.pop("pb", None)
+        sources.pop("pb", None)
+        get = getattr(self.profile_provider, "get_fund_pb", None)
+        if get is None:
+            return
+        try:
+            pb = get(symbol)
+        except ProviderError as e:
+            errors[FUND_PB_SOURCE] = short_reason(e)
+            return
+        if pb is not None:
+            metrics["pb"], sources["pb"] = pb, FUND_PB_SOURCE
+
     def _store_fundamentals(self, symbol: str, metrics: dict, sources: dict, errors: dict[str, str] | None = None,
                             previous: dict | None = None) -> tuple[dict, dict, datetime]:
         """Store a fresh merge. Fields from a provider that failed this time keep their last values
@@ -788,7 +822,9 @@ class MarketService:
                     continue
                 # The estimate that failed this time beats the providers' fallback forward EPS (B-264).
                 wins = field not in metrics or src == "sec" or (src == "estimates" and sources.get(field) != src)
-                if src in errors and wins and previous["metrics"].get(field) is not None:
+                # Without Yahoo's company data a fund isn't known as one, so its P/B wasn't asked for.
+                failed = src in errors or (src == FUND_PB_SOURCE and "yahoo" in errors)
+                if failed and wins and previous["metrics"].get(field) is not None:
                     metrics[field], sources[field] = previous["metrics"][field], src
         if sources.get("eps_forward") == "estimates" and sources.get("pe_forward") != "estimates":
             # A provider's forward P/E is on its own forward EPS: worked out from the estimate on read.

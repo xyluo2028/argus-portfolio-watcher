@@ -1670,3 +1670,102 @@ def test_yahoo_empty_summary_is_an_error(monkeypatch):
         y.get_metrics("NVDA")
     monkeypatch.setattr(y, "get_info", lambda symbol: {"forwardPE": 8.3, "fiftyDayAverage": 177.9})
     assert y.get_metrics("NVDA")["pe_forward"] == 8.3
+
+
+def _yahoo_info(monkeypatch, infos, holdings):
+    """A YahooProvider on a fake yfinance: `infos` per symbol, and per symbol the fund's (P/E, P/B) as
+    Yahoo sends them (an exception is raised)."""
+    import pandas as pd
+
+    import argus.providers.yahoo as mod
+
+    class Funds:
+        def __init__(self, symbol):
+            self.symbol = symbol
+
+        @property
+        def equity_holdings(self):
+            got = holdings[self.symbol]
+            if isinstance(got, Exception):
+                raise got
+            return pd.DataFrame({"Average": ["Price/Earnings", "Price/Book"], self.symbol: got,
+                                 "Category Average": [pd.NA, pd.NA]}).set_index("Average")
+
+    class Ticker:
+        def __init__(self, symbol):
+            self.info, self.funds_data = infos.get(symbol, {}), Funds(symbol)
+
+    monkeypatch.setattr(mod, "_yf", lambda: type("yf", (), {"Ticker": Ticker}))
+    y = mod.YahooProvider()
+    y.get_analyst = lambda symbol, refresh=False: {}
+    y.get_extended = lambda symbols: {}
+    return y
+
+
+SPY_INFO = {"quoteType": "ETF", "maxAge": 86400, "priceToBook": 1.72, "netExpenseRatio": 0.09, "totalAssets": 7.8e11}
+CO_INFO = {"quoteType": "EQUITY", "maxAge": 86400, "priceToBook": 3.3, "trailingEps": 10.4}
+
+
+@pytest.mark.parametrize("averages, pb", [
+    ((0.04498, 0.2045), 1 / 0.2045),  # upside down, as Yahoo sends them
+    ((0.0, 0.0), None),               # bonds, gold
+    ((22.2, 4.9), None),              # not upside down after all: don't guess
+    ((None, 0.2045), None),
+])
+def test_fund_pb_is_its_holdings_average(monkeypatch, averages, pb):  # B-288
+    y = _yahoo_info(monkeypatch, {}, {"SPY": averages})
+    assert y.get_fund_pb("SPY") == (pytest.approx(pb) if pb else None)
+
+
+def test_a_funds_wrong_yahoo_pb_is_never_shown(make_argus, monkeypatch):  # B-288
+    infos = {"SPY": SPY_INFO, "GLD": SPY_INFO, "TMUS": CO_INFO}
+    y = _yahoo_info(monkeypatch, infos, {"SPY": (0.045, 0.2), "GLD": (0.0, 0.0)})
+    a = make_argus([FakeQuotes("q", dict.fromkeys(infos, (100, 99)))], fundamentals=[y])
+    a.market.profile_provider = y
+    a.watchlists.add(["SPY", "GLD", "TMUS"])
+    want = {"SPY": pytest.approx(5), "GLD": None, "TMUS": 3.3}  # the company's is Yahoo's own
+    assert {s: a.fundamentals(s)["metrics"]["pb"] for s in want} == want
+    assert a.fundamentals("SPY")["sources"]["pb"] == "fund_holdings"
+    assert {s: m.get("pb") for s, m in a.watchlist_fundamentals()["metrics"].items()} == want
+    assert {i["symbol"]: i["metrics"]["pb"] for i in a.watchlist()["items"]} == want
+    for full in (True, False):
+        assert {r["symbol"]: r.get("pb") for r in a.compare(list(want), full=full)["rows"]} == want
+
+
+def test_a_stored_wrong_fund_pb_does_not_survive_a_yahoo_failure(make_argus, monkeypatch):  # B-288
+    from argus.db import session_scope, upsert
+    from argus.models import Fundamental
+
+    infos, holdings = {}, {"SPY": RuntimeError("HTTP 401")}
+    y = _yahoo_info(monkeypatch, infos, holdings)
+    fh = _Fund("finnhub", {"beta": 1.0})
+    a = make_argus(fundamentals=[fh, y])
+    a.market.profile_provider = y
+    with session_scope(a.engine) as s:  # as stored before the fix
+        for sym, m in (("SPY", {"pb": 1.72, "expense_ratio_pct": 0.09, "net_assets": 7.8e11}),
+                       ("TMUS", {"pb": 3.3, "eps_ttm": 10.4})):
+            upsert(s, Fundamental, symbol=sym, as_of=datetime.now(UTC), metrics=m,
+                   sources=dict.fromkeys(m, "yahoo") | {"_version": 20})
+    stored = a.market.cached_fundamentals(["SPY", "TMUS"])  # read before any refresh
+    assert "pb" not in stored["SPY"]["metrics"] and stored["TMUS"]["metrics"]["pb"] == 3.3
+
+    # Yahoo's company data fails, so nothing says SPY is a fund: its other figures stay, the P/B doesn't.
+    out = a.fundamentals("SPY", refresh=True)
+    assert "yahoo" in out["errors"] and out["metrics"]["expense_ratio_pct"] == 0.09 and out["metrics"]["pb"] is None
+    assert a.fundamentals("TMUS", refresh=True)["metrics"]["pb"] == 3.3
+
+    infos["SPY"] = SPY_INFO  # company data back, holdings not: blank, and it says why
+    out = a.fundamentals("SPY", refresh=True)
+    assert out["metrics"]["pb"] is None and "fund_holdings" in out["errors"]
+
+    holdings["SPY"] = (0.045, 0.2)
+    assert a.fundamentals("SPY")["metrics"]["pb"] is None  # not asked again at once, but well within the day
+    with session_scope(a.engine) as s:
+        s.get(Fundamental, "SPY").as_of = datetime.now(UTC) - timedelta(minutes=16)
+    assert a.fundamentals("SPY")["metrics"]["pb"] == pytest.approx(5)
+    holdings["SPY"] = RuntimeError("HTTP 401")  # a good figure outlasts either failure
+    assert a.fundamentals("SPY", refresh=True)["metrics"]["pb"] == pytest.approx(5)
+    y._info.clear()
+    infos["SPY"] = {}
+    out = a.fundamentals("SPY", refresh=True)
+    assert "yahoo" in out["errors"] and out["metrics"]["pb"] == pytest.approx(5)

@@ -55,7 +55,7 @@ const DEFS: MetricDef[] = [
   { key: "peg_ttm", short: "PEG TTM", label: "PEG (trailing)", kind: "ratio2",
     title: "P/E ÷ the last 12 months' EPS growth vs a year earlier (Finnhub): historical, so it explodes when growth is near zero; blank when growth is zero or negative" },
   { key: "ps_ttm", short: "P/S", label: "P/S (TTM)", kind: "ratio1" },
-  { key: "pb", short: "P/B", label: "P/B", kind: "ratio1" },
+  { key: "pb", short: "P/B", label: "P/B", kind: "ratio1", title: "Price ÷ book value per share; for a fund, the average of the stocks it holds" },
   { key: "ev_ebitda", short: "EV/EBITDA", label: "EV/EBITDA", kind: "ratio1" },
   { key: "debt_to_equity", short: "Debt/Eq", label: "Debt / equity", kind: "ratio2" },
   { key: "fcf_ttm", short: "FCF", label: "Free cash flow (TTM)", kind: "big",

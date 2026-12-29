@@ -390,6 +390,19 @@ class YahooProvider:
                 out[key] = {}
         return out
 
+    def get_fund_pb(self, symbol: str) -> float | None:
+        """A fund's P/B: the weighted average of the stocks it holds (B-288). None for a fund of bonds or gold.
+        Yahoo sends these averages upside down (SPY's "Price/Book" 0.2045 is a P/B of 4.9, its
+        "Price/Earnings" 0.045 a P/E of 22), so the P/E beside it, never below 1 as a real multiple, has to
+        confirm that before the P/B is turned over; otherwise it's left blank."""
+        try:
+            table = _yf().Ticker(to_yahoo(symbol)).funds_data.equity_holdings
+            averages = table.iloc[:, 0]  # the fund's own column; the second is its category's
+            earnings, book = (_num(averages.get(k)) for k in ("Price/Earnings", "Price/Book"))
+        except Exception as e:  # noqa: BLE001 - yfinance raises on failed requests and missing fund data alike
+            raise ProviderError(f"yahoo fund holdings {symbol}: {e}") from e
+        return 1 / book if book and book > 0 and earnings and 0 < earnings < 1 else None
+
     def similar_etfs(self, category: str, limit: int = 20) -> list[str]:
         """US-listed ETFs in a Morningstar category (e.g. "Large Growth"), largest first."""
         yf = _yf()
@@ -411,10 +424,12 @@ class YahooProvider:
 def metrics_from_info(i: dict) -> dict[str, float | str | None]:
     """Map Yahoo `info` to normalized fields. Yahoo gives margins/growth as fractions."""
     d2e = _num(i.get("debtToEquity"))
+    fund = i.get("quoteType") in FUND_TYPES
     return {
         "pe_ttm": _num(i.get("trailingPE")),
         "pe_forward": _num(i.get("forwardPE")),
-        "pb": _num(i.get("priceToBook")),
+        # Wrong for funds (SPY 1.72, really near 5, B-288): theirs comes from get_fund_pb.
+        "pb": None if fund else _num(i.get("priceToBook")),
         "ps_ttm": _num(i.get("priceToSalesTrailing12Months")),
         "ev_ebitda": _num(i.get("enterpriseToEbitda")),
         # Despite the name, Yahoo's "PEG Ratio (5yr expected)": P/E ÷ analysts' expected EPS growth.
@@ -447,6 +462,7 @@ def metrics_from_info(i: dict) -> dict[str, float | str | None]:
         "return_5y_pct": _pct(i.get("fiveYearAverageReturn")),
         # The fiscal quarter Yahoo's trailing figures run through, to tell whether SEC's are as recent.
         "_period_end": _quarter_end(i.get("mostRecentQuarter")),
+        "_fund": fund,
     }
 
 
