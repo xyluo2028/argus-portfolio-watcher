@@ -21,8 +21,8 @@ from argus.db import make_engine, session_scope, upsert
 from argus.errors import ArgusError
 from argus import indicators as indicators_mod
 from argus.importers import investing
-from argus.market_calendar import (NY, market_status, session_before, session_date, sessions_between,
-                                   trade_session)
+from argus.market_calendar import (NY, market_status, session_before, session_date, session_hours,
+                                   sessions_between, trade_session)
 from argus.models import (AuditLog, CompanyProfile, ValuationModel, DividendHistory, FundProfile, Instrument, PeerList, SecurityMap,
                           Target, TxnType)
 from argus.providers.base import Bar, ProviderError, Quote, short_reason
@@ -1443,19 +1443,18 @@ class Argus:
         return out
 
     def _brief_market_news(self, positions: list[dict], last_session: date) -> list[dict]:
-        """The BRIEF_MARKET_NEWS most relevant market headlines (events.pick_market_news): index moves and
-        rally / sell-off wraps, oil / the Fed / rates / data, and the held companies and their sectors before
-        the newest (B-249), at most two per story. Only Markets' current list (/api/market-news) since the
-        close before the last completed session, less index-futures previews from before that session."""
-        prev = session_before(last_session)
+        """The BRIEF_MARKET_NEWS most relevant market headlines (events.pick_market_news): the last session's
+        wrap, then index moves, oil / the Fed / rates / data, and the held companies and their sectors before
+        the newest (B-249), at most two per story. From all of /api/market-news, not just the 10 Markets
+        shows: over a weekend the wrap is further down."""
         syms = list(dict.fromkeys(p["symbol"] for p in positions))
         with session_scope(self.engine) as s:
             sectors = list(s.scalars(select(Instrument.sector).where(Instrument.symbol.in_(syms))))
-        items = self.market_news()["items"]
+        opened, closed, reopens = session_hours(last_session)
         return events_mod.pick_market_news(
-            items, BRIEF_MARKET_NEWS, [self._news_about(x) for x in syms], sectors,
-            since=datetime(prev.year, prev.month, prev.day, 16, tzinfo=NY),
-            opened=datetime(last_session.year, last_session.month, last_session.day, 9, 30, tzinfo=NY))
+            self.market_news(MARKET_NEWS_LIMIT)["items"], BRIEF_MARKET_NEWS,
+            since=session_hours(session_before(last_session))[1], opened=opened, closed=closed, reopens=reopens,
+            about=[self._news_about(x) for x in syms], sectors=sectors)
 
     def macro_brief(self) -> dict:
         """The FOMC decision of the last week, the major US releases of the last session and the next two

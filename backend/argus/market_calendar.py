@@ -66,6 +66,11 @@ def market_status(now: datetime | None = None) -> dict:
     }
 
 
+def session_hours(d: date) -> tuple[datetime, datetime, datetime]:
+    """Trading day `d`'s open and close (13:00 on a half day), and the open of the session after it."""
+    cal, day = _cal(), pd.Timestamp(d)
+    return _py(cal.session_open(day)), _py(cal.session_close(day)), _py(cal.session_open(cal.next_session(day)))
+
 
 def session_date(ts: datetime) -> date:
     """The trading session a quote timestamp belongs to.

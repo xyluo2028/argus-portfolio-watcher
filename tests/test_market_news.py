@@ -244,8 +244,10 @@ def test_brief_ranks_market_news_by_relevance_before_recency(make_argus):
     with session_scope(a.engine) as s:
         s.merge(Instrument(symbol="LNG", name="CHENIERE ENERGY INC", type="Common Stock", sector="Energy"))
     got = [n["headline"] for n in a.daily_brief("p")["market_news"]]
-    assert got[:3] == [rows[5][0], rows[6][0], rows[7][0]]  # oil and the held company's news, newest first
-    assert got[3] == rows[8][0]  # an index move
+    wrap = rows[8][0]  # leads when now is after a close (r048), else ranks as an index move
+    assert wrap in got[:4]
+    # Oil and the held company's news, newest first.
+    assert [h for h in got if h != wrap][:3] == [rows[5][0], rows[6][0], rows[7][0]]
     assert not any("Cramer" in h for h in got) and old not in got
     # Markets' list stays newest first.
     assert [n["headline"] for n in a.market_news(3)["items"]] == [h for h, _ in rows[:3]]
@@ -256,7 +258,7 @@ def test_brief_market_news_one_story_twice_at_most_and_the_sessions_wrap(make_ar
     the session's wrap (a Cramer "stocks soared" piece) and Micron's beat were left out."""
     from argus.models import Instrument
     from argus.db import session_scope
-    from argus.market_calendar import market_status, session_before
+    from argus.market_calendar import market_status, session_before, session_hours
     from zoneinfo import ZoneInfo
     ny = ZoneInfo("America/New_York")
     last = datetime.fromisoformat(market_status()["last_session"]).date()
@@ -280,7 +282,8 @@ def test_brief_market_news_one_story_twice_at_most_and_the_sessions_wrap(make_ar
             (oil[0], "", at(last, 14, 45)), (oil[1], "", at(last, 13, 40)), (oil[2], "", at(last, 13, 39)),
             (oil[3], "", at(last, 11, 4)),
             (futures, "", at(prev, 19, 34)),  # after the previous close, but the session it previews is over
-            ("Stock Market Today: Dow falls as hot inflation lifts Treasury yields", "", at(prev, 15))]  # before it
+            ("Stock Market Today: Dow falls as hot inflation lifts Treasury yields", "",
+             int(session_hours(prev)[1].timestamp()) - 3600)]  # before it (13:00 on a half day)
     a = make_argus([FakeQuotes("fake", {"LNG": (200, 198), "NXPI": (220, 210), "SPY": (500, 495)})])
     a.events.finnhub = _General([{**_row(0, h, summary=s), "datetime": t, "url": f"https://x/{i}"}
                                  for i, (h, s, t) in enumerate(rows)])
@@ -305,3 +308,136 @@ def test_wrap_terms_score_as_an_index_move():
              {"ts": "2026-12-17T19:00:00+00:00", "headline": "Jim Cramer says stocks soared on relief"},
              {"ts": "2026-12-17T18:00:00+00:00", "headline": "Tech sell-off deepens into the close"}]
     assert [n["headline"] for n in rank_market_news(items)][:2] == [items[1]["headline"], items[2]["headline"]]
+
+
+# r047 / r048: the wrap is found by when it was published relative to the session's close, and its kind.
+def _pick(session, rows, limit=5, **kw):
+    """The brief's picks after `session`, from (UTC time, headline) rows."""
+    from datetime import date
+    from argus.market_calendar import session_before, session_hours
+    d = date.fromisoformat(session)
+    opened, closed, reopens = session_hours(d)
+    items = [{"ts": f"{t}:00+00:00", "headline": h, "source": "x", "url": None, "summary": None} for t, h in rows]
+    items.sort(key=lambda n: n["ts"], reverse=True)
+    return [n["headline"] for n in events_mod.pick_market_news(
+        items, limit, session_hours(session_before(d))[1], opened, closed, reopens, **kw)]
+
+
+WRAP_1228 = "World stocks under pressure, dollar gains after US strike on Cuba"
+OIL_1228 = "Oil prices settle lower, shaking off US strike on Cuba"
+R048 = [
+    ("2026-12-29T00:19", "S&P 500, Nasdaq Futures Slip As Geopolitics Take Centerstage — BE, NVDA In Focus"),
+    ("2026-12-28T22:43", "US stock bull market under pressure as 2027 kicks off"),
+    ("2026-12-28T21:58", WRAP_1228),
+    ("2026-12-28T20:40", OIL_1228),
+    ("2026-12-28T18:35", "The housing market is still struggling, but prices keep rising. Here's why"),
+    ("2026-12-28T16:39", "We’re starting positions in what Jim Cramer calls two generational stocks"),
+    ("2026-12-28T15:05", "US Stocks Fall In Morning Trade"),
+    ("2026-12-28T14:33", "Stock Market Today: Dow, S&P 500, and Nasdaq in Focus at the Opening Bell"),
+    ("2026-12-28T14:32", "Our top 10 things to watch in the stock market Monday"),
+    ("2026-12-28T13:38", "Gulf stocks mixed as investors weigh US-Iran breakthrough prospects"),
+    ("2026-12-28T13:00", "Trump could hike tariffs on Canadian vehicles and auto parts to 50% on Jan. 1"),
+    ("2026-12-28T09:37", "Stock Market Today: Dow Jones, S&P 500, Nasdaq 100 Futures Fall After US Strike on Cuba"),
+    ("2026-12-27T22:30", "2 big things we're watching in the stock market in the week ahead"),
+]
+WRAP_1224 = "Wall Street ends higher on Christmas Eve on trade optimism, megacap gains"
+R047 = [
+    ("2026-12-28T01:09", "Stocks hesitant as US bill to curb China's chip access casts shadow"),
+    ("2026-12-27T22:30", "2 big things we're watching in the stock market in the week ahead"),
+    ("2026-12-27T22:13", "Houthis, Yemeni government forces exchange blame over deadly Taiz market strike"),
+    ("2026-12-27T13:11", "Most Gulf markets fall as tanker attacks, Saudi-Houthi hostilities and Iran risks weigh"),
+    ("2026-12-27T09:00", "Russian oil plants hit by drones, output cut"),
+    ("2026-12-26T12:00", "Chilean copper mine halts output after accident"),
+    ("2026-12-25T11:00", "Nikkei rises, tracking Wall Street gains"),
+    ("2026-12-24T21:39", WRAP_1224),
+    ("2026-12-24T15:10", "Wall Street climbs in early trading before the holiday"),
+    ("2026-12-23T22:00", "S&P 500 closes lower as chipmakers slide"),
+]
+
+
+def test_r048_weekday_evening_leads_with_the_wrap_and_drops_the_days_previews():
+    got = _pick("2026-12-28", R048)
+    assert got[0] == WRAP_1228 and OIL_1228 in got and len(got) == 5
+    for h in got:
+        assert "Opening Bell" not in h and "Morning Trade" not in h and "Monday" not in h and "Futures Fall" not in h
+
+
+def test_r047_holiday_weekend_leads_with_the_last_sessions_wrap():
+    got = _pick("2026-12-24", R047)  # a half day: closed at 18:00 UTC
+    assert got[0] == WRAP_1224
+    assert "Stocks hesitant as US bill to curb China's chip access casts shadow" in got
+    assert not any("early trading" in h or "closes lower" in h for h in got)
+
+
+def test_before_and_during_the_next_session_its_previews_and_intraday_items_show():
+    pre = [("2026-12-29T12:30", "Stock futures slip ahead of the Fed minutes"),
+           ("2026-12-29T13:10", "5 things to watch before the opening bell")]
+    got = _pick("2026-12-28", R048[1:] + pre)
+    assert got[0] == WRAP_1228 and pre[0][1] in got
+    intraday = ("2026-12-29T16:00", "US Stocks Rise In Morning Trade")
+    got = _pick("2026-12-28", R048[1:] + pre[:1] + [intraday])
+    assert got[0] == WRAP_1228 and intraday[1] in got
+    # Once that session closes, its own wrap leads and Monday's no longer scores.
+    wrap = "Stocks close higher as Fed minutes soothe nerves"
+    got = _pick("2026-12-29", R048 + pre + [intraday, ("2026-12-29T21:10", wrap)])
+    assert got[0] == wrap and not {pre[0][1], pre[1][1], intraday[1]} & set(got)
+    assert OIL_1228 not in got  # from before the previous close
+
+
+def test_no_wrap_yet_or_a_busy_evening_of_them():
+    # Just after the close nothing has wrapped the session up: no preview takes its place.
+    early = [r for r in R048 if r[0] < "2026-12-28T21:00"]
+    got = _pick("2026-12-28", early)
+    assert got[0] == OIL_1228 and not any("Morning Trade" in h or "Opening Bell" in h for h in got)
+    # The first wrap after the close leads; later ones don't fill the list, nor do outlooks pass for one.
+    many = [("2026-12-28T21:05", "S&P 500 ends lower as chipmakers weigh"),
+            ("2026-12-28T21:20", "Dow drops 120 points, snapping a winning streak"),
+            ("2026-12-28T21:30", "Nasdaq slips with software names in retreat"),
+            ("2026-12-28T23:00", "Jim Cramer says stocks fell for the wrong reasons"),
+            ("2026-12-28T21:01", "Wall Street strategists see S&P 500 rising to 8,000 in 2027"),
+            ("2026-12-28T23:30", "Asian shares slip, tracking Wall Street lower")]
+    got = _pick("2026-12-28", early + many)
+    assert got[0] == many[0][1] and OIL_1228 in got
+    assert sum(h in [m for _, m in many[:4]] for h in got) == 2
+
+
+def test_the_two_per_story_limit_holds_with_a_wrap():
+    rows = [("2026-12-28T21:58", WRAP_1228), ("2026-12-28T20:40", OIL_1228),
+            ("2026-12-28T19:00", "Oil jumps as Cuba strike rattles traders"),
+            ("2026-12-28T18:00", "Cuba strike: what the Fed may do"), ("2026-12-28T17:00", "Payrolls preview")]
+    assert _pick("2026-12-28", rows) == [WRAP_1228, OIL_1228, rows[4][1]]
+
+
+def test_what_counts_as_the_sessions_wrap():
+    for h in ["Wall St ends mixed as yields climb", "S&P 500, Nasdaq close at record highs", "Wall Street ends flat",
+              "US STOCKS-S&P 500 ends 2026 lower, investors see gains in 2027", "GLOBAL MARKETS-Stocks slip, dollar firm",
+              "Global shares slide on tariff worries", "Oil jumps, stocks slide after strike on Cuba",
+              "How major US stock indexes fared Monday 12/28/2026", "Stock market tumbles as Fed holds rates",
+              "Wall Street ends higher on China trade hopes", WRAP_1228, WRAP_1224]:
+        assert events_mod._session_wrap(h), h
+    for h in ["Gulf stocks mixed", "European shares slip after Wall Street falls", "Nikkei rises, tracking Wall Street gains",
+              "Stock futures rise after the S&P 500 closes lower", "Stock Market Today: Wall Street Sinks at Midday",
+              "4 S&P 500 Financial Dividend Stocks That Struggled in 2026 and Can Rebound in 2027",
+              "S&P 500 Just Repeated a Pattern Seen in 2009 — Could Another 40% Rally be Coming?",
+              "US stock bull market under pressure as 2027 kicks off", "Meta stock falls after report",
+              "Stocks to buy as the market falls", "Gold rally stalls"]:
+        assert not events_mod._session_wrap(h), h
+
+
+def test_session_hours_on_a_half_day_before_a_holiday():
+    from datetime import date
+    from argus.market_calendar import session_hours
+    assert [t.isoformat() for t in session_hours(date(2026, 12, 24))] == [
+        "2026-12-24T14:30:00+00:00", "2026-12-24T18:00:00+00:00", "2026-12-28T14:30:00+00:00"]
+
+
+def test_brief_finds_a_wrap_below_the_ten_items_markets_shows(make_argus):
+    from argus.market_calendar import market_status
+    closed = int(datetime.fromisoformat(market_status()["last_close"]).timestamp())
+    a = make_argus([FakeQuotes("fake", {"AAA": (11, 10), "SPY": (500, 495)})])
+    a.events.finnhub = _General([{**_row(i, f"Oil story {i}"), "datetime": closed + 60 * i + 60} for i in range(20)]
+                                + [{**_row(99, WRAP_1224), "datetime": closed + 30}])
+    a.portfolios.create_portfolio("p")
+    a.portfolios.add_transactions("p", [TxnInput("BUY", "AAA", datetime.now(UTC) - timedelta(days=30), 10, 9)])
+    assert WRAP_1224 not in [n["headline"] for n in a.market_news()["items"]]
+    assert a.daily_brief("p")["market_news"][0]["headline"] == WRAP_1224

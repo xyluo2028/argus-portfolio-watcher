@@ -16,7 +16,7 @@ from typing import Callable
 from sqlalchemy import Engine, delete, select
 
 from argus.db import session_scope
-from argus.market_calendar import NY, session_before
+from argus.market_calendar import NY, market_status, session_before
 from argus.models import Event, RefreshLog
 from argus.providers.base import ProviderError
 from argus.services.earnings import (CONFIRM_AFTER_DAYS, CONFIRM_BEFORE_DAYS, LATE_DAYS, MATCH_DAYS, confirm_dates,
@@ -111,13 +111,18 @@ OFF_TOPIC = re.compile(r"\b(?:" + "|".join([
 ]) + r")\b", re.I)
 
 
-# A holding's company news often carries the session's market wrap ("Dow Dives 786 Points as American
-# Express, Visa Slide: Stock Market Today"): an index named, then how it moved. "(NASDAQ:META)", Dow
-# Inc. and "Meta Stocks Move Lower" aren't one: "stocks" counts only opening the headline.
+# A market wrap ("Dow Dives 786 Points as American Express, Visa Slide: Stock Market Today", "World stocks
+# under pressure, dollar gains"): an index or the market named, then how it moved. "(NASDAQ:META)", Dow
+# Inc. and "Meta Stocks Move Lower" aren't one: "stocks" counts only opening the headline or a clause.
+_STATE = (r"ends?|ended|finish\w*|mixed|flat|little changed|steady|steadies|under pressure|muted|subdued|"
+          r"hesita\w*|waver\w*|wobbl\w*|struggl\w*|stall\w*|edge[sd]?|advance[sd]?|decline[sd]?|eke[sd]?")
 MARKET_WRAP = re.compile(
-    r"stock market today|(?:\b(?:dow(?: jones)?(?! inc| chemical)|s&p 500|nasdaq(?! ?:)|wall street)|"
-    r"^(?:u\.?s\.? )?stock(?:s| futures))\b[^.:;]*?\b(?:points?|" + _MOVE + r")\b", re.I)
-WRAP_WINDOW = timedelta(days=2)
+    r"stock market today|\bhow (?:the )?major (?:u\.?s\.? )?stock indexes fared|"
+    r"(?:\b(?:dow(?: jones)?(?! inc| chemical)|s&p(?: 500)?|nasdaq(?! ?:|-listed)|wall st(?:reet)?|stock market)|"
+    r"(?:^|[-,:\u2013\u2014] ?|\bsays )(?:stocks(?! to\b)|stock futures|"
+    r"(?:u\.?s\.?|world|global) (?:stocks|shares(?! (?:of|in)\b)|equities|equity (?:indexes|markets)|markets)))"
+    r"(?![\w-])[^.:;]*?\b(?:points?|" + _MOVE + "|" + _STATE + r")\b", re.I)
+WRAP_WINDOW = timedelta(days=2)  # or since the last close, if that is longer ago
 
 
 def is_market_item(n: dict) -> bool:
@@ -155,8 +160,43 @@ SECTOR_WORDS = {
 # — and stocks soared", r041): it gets the index-move score too, and the opinion demotion doesn't apply.
 WRAP_TERMS = re.compile(r"\bstocks? (?:" + _MOVE + r"|end|finish\w*)\b|\b(?:rall(?:y|ies|ied)|sell-?offs?|rout)\b",
                         re.I)
-# An index-futures item from before the last session opened is that session's preview: stale once it closed.
+# Another country's market as the subject ("Gulf stocks mixed", "Nikkei slips, tracking Wall Street lower"):
+# looked for only before the wrap's own subject, as "Wall Street ends higher on China hopes" is a US wrap.
+FOREIGN = re.compile(r"\b(?:" + "|".join([
+    r"gulf", r"uae", r"dubai", r"abu dhabi", r"saudi", r"beirut", r"israel\w*", r"egypt\w*", r"tur(?:key|kish)",
+    r"asian?", r"asia-pacific", r"japan\w*", r"tokyo", r"nikkei", r"china", r"chinese", r"shanghai", r"hong kong",
+    r"hang seng", r"korea\w*", r"kospi", r"taiwan\w*", r"india\w*", r"sensex", r"nifty", r"australia\w*", r"asx",
+    r"europe\w*", r"stoxx", r"german\w*", r"dax", r"french", r"uk", r"british", r"london", r"ftse", r"russia\w*",
+    r"canad\w*", r"toronto", r"tsx", r"brazil\w*", r"mexic\w*", r"latin america\w*", r"south africa\w*",
+    r"emerging", r"foreign",
+]) + r")\b", re.I)
+# An opinion on where the market is going, or a list of picks, isn't how the session went ("Could Another 40%
+# Rally Be Coming?", "4 S&P 500 Stocks That ... Can Rebound"), unless it also says how the session ended.
+OUTLOOK = re.compile(r"^\d+ |\?|\b(?:could|can|will|would|should|might|sees?|expects?|forecasts?|predicts?|outlook|"
+                     r"targets?|strategists?|s&p 500 (?:\w+ )?stock)\b", re.I)
+ENDED = re.compile(r"\b(?:ends|ended|closes|closed|finishes|finished|settles|settled)\b", re.I)
 FUTURES = re.compile(r"\bfutures\b", re.I)
+# Written for a session's open or during it: stale once that session closed (r048: "...in Focus at the Opening
+# Bell", "US Stocks Fall In Morning Trade"). A list to watch in the week or year ahead isn't, nor are oil futures.
+PREVIEW = re.compile(
+    r"\bopening bell\b|\bpre-?market\b|\bintraday\b|\bmid-?day\b|\b(?:before|ahead of) the (?:open|bell)\b|"
+    r"\bat the open\b|\bopen(?:s|ed)? (?:higher|lower|mixed|flat)\b|"
+    r"\b(?:morning|early|afternoon) trad(?:e|ing)\b|"
+    r"\b(?:to watch|things we.re watching)\b(?!.*\b(?:week|month|year|20\d\d)\b)|"
+    r"(?:^|\b(?:stock|index|equity|dow(?: jones)?|nasdaq(?: 100)?|s&p(?: 500)?|u\.?s\.?|wall street) )futures\b", re.I)
+
+
+def _index_move(headline: str) -> bool:
+    """Whether a headline says how the US or the world market moved (not a foreign one, not an outlook)."""
+    m = MARKET_WRAP.search(headline) or WRAP_TERMS.search(headline)
+    return bool(m and not FOREIGN.search(headline[:m.start()])
+                and (ENDED.search(headline) or not OUTLOOK.search(headline)))
+
+
+def _session_wrap(headline: str) -> bool:
+    return bool(MARKET_WRAP.search(headline) and _index_move(headline) and not PREVIEW.search(headline))
+
+
 # Words that don't make two headlines one story (r041: four oil / tanker / Iran items filled the top 5).
 TOPIC_STOP = frozenset("""
     the and for with from into over amid after before about than that this what why how who are was were has have
@@ -166,70 +206,78 @@ TOPIC_STOP = frozenset("""
     market markets share shares price prices wall street investor investors trader traders trading jim cramer
     club investing mad money top things watch record high higher low lower up down percent point points
     earnings report reports quarter quarterly revenue profit profits analyst analysts buy sell sources source
+    under pressure world global
     two three four five six seven eight nine ten least first second big biggest best worst
 """.split())
+
+
+_MOVED = re.compile(_MOVE + "|" + _STATE)  # "stocks fall" and "yields fall" aren't one story
 
 
 def _topic_terms(headline: str) -> set[str]:
     words = re.findall(r"[a-z][a-z0-9&]*", headline.casefold().replace("\u2019", "'").replace("'s ", " "))
     stems = {w[:-1] if w.endswith("s") and not w.endswith("ss") and len(w) > 3 else w
              for w in words if len(w) >= 3 and w not in TOPIC_STOP}
-    return stems - TOPIC_STOP
+    return {w for w in stems - TOPIC_STOP if not _MOVED.fullmatch(w)}
 
 
 def rank_market_news(items: list[dict], about: list[Callable[[str], bool]] = (),
-                     sectors: list[str | None] = (), since: datetime | None = None) -> list[dict]:
+                     sectors: list[str | None] = (), moves_since: datetime | None = None) -> list[dict]:
     """Market news most relevant first (see MARKET_MOVING): `about` tests whether a text names a held
-    company, `sectors` are the held symbols' sectors. Items older than `since` (the previous session's
-    wraps) come after every newer one."""
+    company, `sectors` are the held symbols' sectors. An index move from before `moves_since` is out of
+    date and scores nothing for it."""
     words = [SECTOR_WORDS[x] for x in dict.fromkeys(sectors) if x in SECTOR_WORDS]
     sector_re = re.compile(r"\b(?:" + "|".join(words) + r")\b", re.I) if words else None
 
     def score(n: dict) -> int:
         text = f"{n['headline']} \n {n.get('summary') or ''}"
-        wrap = bool(MARKET_WRAP.search(n["headline"]) or WRAP_TERMS.search(n["headline"]))
-        return (2 * wrap + 2 * bool(MARKET_MOVING.search(text))
+        move = _index_move(n["headline"])
+        current = move and not (moves_since and datetime.fromisoformat(n["ts"]) < moves_since)
+        return (2 * current + 2 * bool(MARKET_MOVING.search(text))
                 + 2 * any(a(text) for a in about) + bool(sector_re and sector_re.search(text))
-                - (not wrap and bool(COMMENTARY.search(text))))
-    def key(n: dict) -> tuple:
-        ts = datetime.fromisoformat(n["ts"])
-        return since is not None and ts < since, -score(n), -ts.timestamp()
-    return sorted(items, key=key)
+                - (not move and bool(COMMENTARY.search(text))))
+    return sorted(items, key=lambda n: (-score(n), -datetime.fromisoformat(n["ts"]).timestamp()))
 
 
-def pick_market_news(items: list[dict], limit: int, about: list[Callable[[str], bool]] = (),
-                     sectors: list[str | None] = (), since: datetime | None = None,
-                     opened: datetime | None = None, per_topic: int = 2) -> list[dict]:
-    """The brief's `limit` market headlines (B-249, r041): `items` since `since` (the close before the last
-    session; older ones are dropped, not ranked last), less index-futures items from before `opened` (the
-    last session's open), ranked by `rank_market_news`, with at most `per_topic` items per story. Items
-    sharing a headline word other than TOPIC_STOP ("oil", "tanker", "Iran") are one story, transitively."""
-    def fresh(n: dict) -> bool:
-        ts = datetime.fromisoformat(n["ts"])
-        return (since is None or ts >= since) and not (opened and ts < opened and FUTURES.search(n["headline"]))
-    ranked = rank_market_news([n for n in items if fresh(n)], about, sectors, since)
-    terms = [_topic_terms(n["headline"]) for n in ranked]
-    parent = list(range(len(ranked)))
+def pick_market_news(items: list[dict], limit: int, since: datetime, opened: datetime, closed: datetime,
+                     reopens: datetime, about: list[Callable[[str], bool]] = (),
+                     sectors: list[str | None] = (), per_topic: int = 2) -> list[dict]:
+    """The brief's `limit` market headlines (B-249) after the session that ran from `opened` to `closed`;
+    `reopens` is the next session's open and `since` the close before (older items are dropped).
 
-    def root(i: int) -> int:
-        while parent[i] != i:
-            parent[i] = i = parent[parent[i]]
-        return i
-    owner: dict[str, int] = {}
-    for i, ts in enumerate(terms):
-        for w in ts:
-            if w in owner:
-                parent[root(i)] = root(owner[w])
-            else:
-                owner[w] = i
-    out, taken = [], {}
-    for i, n in enumerate(ranked):
-        r = root(i)
-        if taken.get(r, 0) < per_topic:
-            taken[r] = taken.get(r, 0) + 1
-            out.append(n)
-            if len(out) == limit:
-                break
+    Publication time decides what a headline is worth: a wrap published between `closed` and `reopens`
+    tells how the session went, so the one closest to the close comes first, whatever else is newer or
+    scores higher. Previews and intraday items (PREVIEW) from before the close are dropped, and index moves
+    from before it no longer score once there is a wrap (nor, without one, from before the open). The rest
+    follow by `rank_market_news`. At most `per_topic` items per story: the picks linked by a shared
+    headline word other than TOPIC_STOP ("oil", "tanker", "Iran") are one, and so are the session's wraps."""
+    def ts(n: dict) -> datetime:
+        return datetime.fromisoformat(n["ts"])
+
+    def stale(n: dict) -> bool:
+        return ts(n) < since or (ts(n) < opened and bool(FUTURES.search(n["headline"]))) \
+            or (ts(n) < closed and bool(PREVIEW.search(n["headline"])))
+    items = [n for n in items if not stale(n)]
+    wraps = [n for n in items if closed <= ts(n) < reopens and _session_wrap(n["headline"])]
+    ranked = rank_market_news(items, about, sectors, closed if wraps else opened)
+    if wraps:
+        lead = min(wraps, key=lambda n: (bool(COMMENTARY.search(n["headline"])), ts(n)))
+        ranked = [lead] + [n for n in ranked if n is not lead]
+    out: list[dict] = []
+    stories: list[tuple[set[str], int]] = []  # the picks' stories: their words, and how many picks
+    wraps_left = per_topic
+    for n in ranked:
+        if len(out) == limit:
+            break
+        is_wrap = any(n is w for w in wraps)
+        terms = _topic_terms(n["headline"])
+        same = [x for x in stories if x[0] & terms]
+        count = 1 + sum(c for _, c in same)
+        if count > per_topic or (is_wrap and not wraps_left):
+            continue
+        wraps_left -= is_wrap
+        stories = [x for x in stories if x not in same] + [(terms.union(*(w for w, _ in same)), count)]
+        out.append(n)
     return out
 
 
@@ -593,10 +641,10 @@ class EventsService:
         return items
 
     def with_market_wraps(self, items: list[dict]) -> list[dict]:
-        """`items` (market news) plus the market-wrap headlines (`MARKET_WRAP`) of the last WRAP_WINDOW in
-        company news already cached (the brief's and research's fetches): no request of its own. Newest
+        """`items` (market news) plus the market-wrap headlines (`MARKET_WRAP`) of the last WRAP_WINDOW
+        (since the last close over a long weekend) in company news already cached (the brief's and research's fetches): no request of its own. Newest
         first, one per headline."""
-        since = datetime.now(UTC) - WRAP_WINDOW
+        since = min(datetime.now(UTC) - WRAP_WINDOW, datetime.fromisoformat(market_status()["last_close"]))
         seen, out = {_headline_key(n["headline"]) for n in items}, list(items)
         for _, cached in list(self._news.values()):
             for n in cached:
