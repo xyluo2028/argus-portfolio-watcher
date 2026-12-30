@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-12-29T02:56:54.312310+00:00",
+ "created_at": "2026-12-30T02:53:32.890575+00:00",
  "tables": {
   "portfolio": [
    {
@@ -392,6 +392,12 @@
    }
   ],
   "watchlist_item": [
+   {
+    "watchlist_id": 1,
+    "symbol": "ALSN",
+    "note": "12-29 screen: fwd P/E 10.8, FY+1 EPS 11.60 (11.26 30d ago), above 50d/200d. Growth +121% is an acquisition: check debt and organic growth before any buy",
+    "added_at": "2026-12-30T02:28:06.057406+00:00"
+   },
    {
     "watchlist_id": 1,
     "symbol": "CRM",
@@ -1722,6 +1728,42 @@
     "created_by": "cli",
     "created_at": "2026-12-29T02:29:12.458688+00:00",
     "updated_at": "2026-12-29T02:29:12.458693+00:00"
+   },
+   {
+    "id": 71,
+    "account_id": 1,
+    "symbol": "INTU",
+    "kind": "note",
+    "text": "12-29 review, round 049: hold. 277.85 (-0.74%), 6% above the 262 exit; FY+1 EPS 25.88, above my 25 floor. The CFO sold 6,986 shares on 12-24 at 281-285 (~$1.98M) and kept 236 directly held shares (7,222 before), but he also sold nearly all vested shares in 12-2025 and 01-2026, so it looks like a habit, not a signal. 46 insider sales vs 2 buys in 12 months. No add below 300.",
+    "review_on": "2027-01-08",
+    "archived": false,
+    "created_by": "api",
+    "created_at": "2026-12-30T02:18:12.066678+00:00",
+    "updated_at": "2026-12-30T02:18:12.066682+00:00"
+   },
+   {
+    "id": 72,
+    "account_id": 1,
+    "symbol": "SPY",
+    "kind": "note",
+    "text": "12-29 review, round 049: SPY closed 736.27, back below its 200-day (737.77), three sessions after the 12-24 cross that made me re-add. Hold: the rule is a trim only on a close below 725 with under 50% of the top 500 above their 50-day (round 047 plan). A 0.2% break is inside the noise, and trimming on small breaks has cost me ~$93.",
+    "review_on": "2027-01-08",
+    "archived": false,
+    "created_by": "api",
+    "created_at": "2026-12-30T02:18:12.094021+00:00",
+    "updated_at": "2026-12-30T02:18:12.094024+00:00"
+   },
+   {
+    "id": 73,
+    "account_id": 1,
+    "symbol": "TEL",
+    "kind": "note",
+    "text": "12-29 candidate, round 049: 219.37, forward P/E 14.3, FY+1 EPS 15.35 (15.15 30d ago, 14.43 90d ago), Q revenue +11.9%, op margin 20.6%, above its 50d 213.6 and 200d 210.7. Not now: it reports 01-19 before the open and fell after each of the last four beats (-1.8%, -4.2%, -9.1%, -1.0%), beta 1.45, and XLK is below its 50d. Re-look after the report; want FY+1 EPS >= 15.3.",
+    "review_on": "2027-01-20",
+    "archived": false,
+    "created_by": "api",
+    "created_at": "2026-12-30T02:18:12.122387+00:00",
+    "updated_at": "2026-12-30T02:18:12.122390+00:00"
    }
   ],
   "peer_list": [],
@@ -1735,6 +1777,15 @@
     "sector": "Technology",
     "industry": "Software - Application",
     "updated_at": "2026-11-16T02:16:26.302046+00:00"
+   },
+   {
+    "symbol": "ALSN",
+    "name": null,
+    "exchange": null,
+    "type": null,
+    "sector": null,
+    "industry": null,
+    "updated_at": "2026-12-30T02:28:06.059688+00:00"
    },
    {
     "symbol": "CRM",

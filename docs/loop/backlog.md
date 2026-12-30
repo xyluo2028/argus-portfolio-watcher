@@ -25,7 +25,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-002 Check every page at phone width
 - kind: ux · severity: medium
-- reported by: seed (docs/deployment.md, "Should do" #12), macro r001, income r001, multibagger r001, macro r003, income r003, multibagger r003, macro r005, multibagger r005, income r006, macro r006, macro r008, multibagger r013, income r013, macro r013, income r014, macro r015, income r015, macro r016, income r016, trader r017, trader r035, trader r039
+- reported by: seed (docs/deployment.md, "Should do" #12), macro r001, income r001, multibagger r001, macro r003, income r003, multibagger r003, macro r005, multibagger r005, income r006, macro r006, macro r008, multibagger r013, income r013, macro r013, income r014, macro r015, income r015, macro r016, income r016, trader r017, trader r035, trader r039, trader r049
 - evidence: pages were mostly designed and checked at desktop width. r001 at 390 px: Markets is 5,418 px tall
   with one gauge per row and clips the sector and calendar tables; Analysis tables (stress, dividends) and the
   Screener results table clip after the first columns; yield-curve end labels overlap on desktop
@@ -47,6 +47,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r035: Markets calendar at 390 px shows Date, Time and Release only; the FOMC actual 4.25% is off-screen (rounds/035/trader.md #2)
 - r037: Dashboard Coming up clips the amount column at 390 px (split out as B-246)
 - r039: Markets at 390 px stacks the 9 gauge cards one per row (~1,200 px) before anything else (rounds/039/trader.md #5)
+- r049: `/compare` at 390 px with five symbols shows the indicator names, SPY and a sliver of the next column, so two companies can't be seen together (rounds/049/trader.md #5)
 - status: open
 
 ### B-003 Header badge says "no Finnhub key" when the stream is only switched off
@@ -356,10 +357,11 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-043 Two dividend yields for one stock (KO 2.74% Finnhub vs 2.27% Argus)
 - kind: ux · severity: low
-- reported by: income r002, income r003, macro r006, income r015
+- reported by: income r002, income r003, macro r006, income r015, trader r049
 - r003: KO 2.76% vs 2.29% (income r003); see B-063 (payout column)
 - r006: IEF 4.14% (/t/IEF, Peers) vs 4.04% (Analysis → Dividends) (macro r006 #6)
 - r015: KO 2.69% vs 2.17% on two pages (income #7)
+- r049: the stock page's "Dividend yield (TTM)" matches neither the trailing nor the forward yield: INTU 1.88% vs 1.79% trailing and 1.99% forward, SPY 1.03% vs 1.08% and 1.27%, TMUS 2.45% vs 2.47% and 2.73% (rounds/049/trader.md #3)
 - status: open
 
 ### B-044 "Where the risk comes from" card drops holdings without saying so (15 of 17)
@@ -2040,7 +2042,10 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - evidence: COST's latest quarter: Finnhub 4.93, SEC and Yahoo 5.66, shown as a miss that may be wrong. WMB Q1 2026: Finnhub 0.60, company 0.73; Q4 2025: 0.72 vs 0.55
 - r046: COST shows 4.93 for both the 2026-11-22 and 2026-05-10 quarters; SEC diluted EPS is 5.66 and 4.93, so November reads "miss −2.4%" (4.93 vs 5.05) (rounds/046/trader.md #3)
 - acceptance: when Finnhub's actual for a quarter contradicts the evidence (at least: it equals an earlier quarter's SEC diluted EPS but not its own quarter's, as COST does), the row uses Yahoo's estimate and actual, or shows no verdict if Yahoo has none; a legitimately adjusted (non-GAAP) figure that merely differs from GAAP is left alone, and two quarters that really earned the same EPS aren't flagged; the stock page, lists and brief agree; WMB Q1 2026 and Q4 2025 are fixed only if a rule can tell them from adjusted figures, otherwise say why not; tests for each case; compare before and after on about 50 varied symbols and explain every change
-- status: open (picked in r046, then put back: B-279 was more urgent)
+- r049: picked again, with the acceptance above
+- r049 (programmer): COST is not a bug, and r046's reading was wrong. Costco's release (8-K of 2026-12-10) gives GAAP EPS of 5.66 including 0.73 of one-off tax benefits and tariff refunds; without them it is 4.93, Finnhub's figure. May's 4.93 is a coincidence. The acceptance above would have shown a false beat. Over 71 symbols the withdrawn rule changed two rows: COST (worse) and WMB Q1 2026
+- r049: for WMB, EPS figures alone can't tell an error from an adjusted figure; that needs the company's own adjusted EPS (8-K exhibit 99). Follow-up: B-305
+- status: blocked: no reliable rule from the data Argus has (WMB); COST is correct as shown
 
 ### B-276 Partly empty Yahoo analyst answers are kept as complete: NXPI has no estimates or ratings history, with no error, and refresh doesn't help
 - kind: bug · severity: medium
@@ -2144,15 +2149,19 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-297 MCY, WMK and NGL have no market cap in the screener though the stock page has one
 - kind: bug · severity: medium
-- reported by: trader r048
+- reported by: trader r048, trader r049
 - evidence: `POST /api/screener {"symbols":["MCY","WMK","NGL"]}` gives `market_cap` and `pe_ttm` null; `/api/fundamentals` has $4.06B, $1.91B and $1.96B (Finnhub). 75 of 4,732 rows have no market cap, many of them preferred shares or OTC names (rounds/048/trader.md #3)
 - suggestion: fall back to SEC shares × price, or the stored Finnhub figure
-- status: open
+- r049: still broken for all three
+- acceptance: MCY, WMK and NGL show a market cap (and P/E TTM where the TTM net income is known) in the screener that agrees with the stock page to within a few percent; the cause is found and fixed for every row it affects, without per-symbol requests to Finnhub over the universe; preferred shares and secondary classes don't get the parent company's market cap; rows that already have a market cap don't change unless explained; list how many of the rows without one are filled and why the rest aren't; tests cover the fallback and a security that must stay blank
+- note: Yahoo sends a price without a market cap for these; the screener now uses SEC cover-page shares × price for a company's only common stock (`market_cap_source`). 21 of 195 blank rows filled, 174 stay blank (funds, no price, preferred shares, old counts); 5,119 existing caps identical. The "agrees with the stock page" criterion holds for MCY only: WMK is 5% below and NGL 12% above it, because the stock page's figure is off (B-306)
+- status: done (r049, bd60d79)
 
 ### B-298 Breadth fails for about a minute right after the screener build: one failed quote batch loses all five
 - kind: bug · severity: low
 - reported by: trader r048
 - evidence: 02:25:49 to 02:26:29 UTC every `/api/market-context` gave `breadth: "yahoo quote batch: unexpected answer (no 'quoteResponse')"`; all 500 were back by 02:26:50. `_quote_rows` tries each batch twice, 0.5 s apart (rounds/048/trader.md #5)
+- r049: did not recur in nine calls right after the build
 - status: open
 
 ### B-299 `sim.py report` closes the session to orders without saying so
@@ -2173,6 +2182,53 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - kind: bug · severity: low
 - reported by: programmer r048 (found during B-296)
 - evidence: Research names the failure since B-296 and asks again every 2 minutes; before, the failed answer hid it
+- status: open
+
+### B-302 Insider trades don't show how much the seller still holds, though Argus receives it
+- kind: feature · severity: medium
+- reported by: trader r049
+- evidence: Finnhub's `/stock/insider-transactions` returns `share`, the holding after each trade; `insider_summary` in `services/research.py` drops it. The brief says INTU's CFO sold 97% of his shares; the four sales on 12-24 are listed with no way to check that (7,222 to 236 shares, 96.7%) (rounds/049/trader.md #1)
+- acceptance: each listed insider trade carries the shares held after it, in the research API and MCP and in the Insiders table; sales and purchases show the change as a percentage of the holding, per person and day (INTU's CFO on 12-24: about −97%); derivative rows, and trades where the figure is missing or inconsistent (such as separate direct and indirect holdings), show no percentage rather than a wrong one; the label says what the figure covers; tests cover a multi-lot day, a derivative row and a missing figure; the table is readable at 390 px
+- note: the figure covers the one account traded, not the person: on 45 of 452 insider-days checked against the Form 4s, other holdings on the form move it by more than 5 points. It is the account's net change for the day, so an option exercise sold the same day reads 0.0%. Blank when the day's rows don't chain. Follow-up: B-308
+- status: done (r049, 9e097c0)
+
+### B-303 The brief's two market wraps can say the same thing and miss the day's main story
+- kind: ux · severity: low
+- reported by: trader r049 (follow-up to B-249)
+- evidence: on 12-29 both wraps were about yields and chipmakers; "US Equities Fall for Second Day as Alphabet Slides After Google Cyberattack" (21:55 UTC) was in `/api/market-news?limit=50` but not in the brief, while a Venezuela oil-contract item was. Likely cause, read from the code: `pick_market_news` allows two wraps (rounds/049/trader.md #2)
+- suggestion: for the second wrap, prefer one that names a company or cause the first doesn't
+- status: open
+
+### B-304 Nothing says when a fired moving-average signal has reversed
+- kind: feature · severity: low
+- reported by: trader r049 (related: B-256)
+- evidence: alert 19 (SPY closes above its 200-day) fired on 12-24 and the trader bought on it; SPY closed back below on 12-29. `/api/alerts` has `side: "below"`, `since: "2026-12-29"`, but the brief has `alerts_fired: []` and the Dashboard shows nothing (rounds/049/trader.md #4)
+- suggestion: list it once in the brief as no longer true
+- status: open
+
+### B-305 A stock page can show an adjusted EPS actual next to a very different GAAP EPS with no explanation (COST 4.93 vs 5.66)
+- kind: ux · severity: low
+- reported by: programmer r049 (from B-275)
+- evidence: COST's quarter to 2026-11-22 reads "miss" on 4.93 (adjusted) while the statements show 5.66 (GAAP, with 0.73 of one-off items); it was misreported as a bug in r045 and r046. The other way round, COST's 2025-11-23 "Beat +5.4%" uses 4.50, which includes a 0.16 tax benefit
+- suggestion: a short note when the actual used differs a lot from GAAP
+- status: open
+
+### B-306 The stock page's market cap uses the previous close and can carry a wrong share count or currency (NGL, WMK, YRD)
+- kind: bug · severity: medium
+- reported by: programmer r049 (from B-297)
+- evidence: NGL $1.92B on the stock page vs $2.16B from 124.81M units × the 17.29 close, after a 12% day; WMK $1.89B implies about 26.1M shares, SEC and Finnhub's own profile say 24.74M; YRD's $23.4M looks like CNY shown as dollars (not confirmed)
+- status: open
+
+### B-307 SVA shows a $6.47 price in the screener though no provider has a live quote for it
+- kind: bug · severity: low
+- reported by: programmer r049
+- evidence: Finnhub quotes 0 and Yahoo has no price history; possibly delisted (not checked)
+- status: open
+
+### B-308 Insider totals can cover less time than the page says, and count amended filings twice; no whole-person holding
+- kind: bug · severity: medium
+- reported by: programmer r049 (from B-302)
+- evidence: Finnhub returned exactly 2,000 rows for DELL, back to 2026-06-08 only, while the page says "since 2025-12-29" beside $1.61B of sales. DDOG 2025-12-08: a Form 4 and its amendment repeat three sales worth $8.3M (that day has just left the 12-month window); SNOW 2026-11-06 has 16 matching rows in two filings (not checked). A percentage for the whole person needs the Form 4's own XML
 - status: open
 
 ## Done
@@ -2512,6 +2568,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - reported by: trader r047
 - evidence: `/api/fundamentals/SPY` `pb` 1.72, IVV 1.72, QQQ 1.90; VOO and XLK have none. The 415 companies with a positive P/B among the screener's 500 largest combine to about 5.0. Suggested: hide P/B for ETFs and leave them out of the highlight (rounds/047/trader.md #5)
 - acceptance: a fund's P/B that Yahoo reports wrongly is no longer shown as fact or highlighted as best in Compare, on any surface (stock page, Compare, fundamentals API, CLI, MCP) from one definition; use a correct figure if a provider Argus already has gives one, otherwise leave it blank; companies' P/B is unchanged; tests cover a fund and a company
+- r049: confirmed: SPY 4.89, QQQ 7.51, VTV 3.07
 - status: done (r048, 82bf583)
 
 ### B-249 Market news is half off-topic; the session's market wrap is missing
@@ -2528,6 +2585,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r047: reopened. On a holiday weekend the brief's four items were Russian oil plants, a week-ahead preview, UAE markets and a Chilean copper mine; `/api/market-news?limit=30` also held the 12-24 wrap ("Wall Street ends higher on Christmas Eve…") and the chip export bill, neither picked nor in Markets' newest 10; "Deadly Taiz market strike" was kept (rounds/047/trader.md #3)
 - r048: an ordinary Monday after the close: the brief had an "at the Opening Bell" preview, a "things to watch Monday" list and later "US Stocks Fall In Morning Trade", but never Reuters' after-close wrap ("World stocks under pressure, dollar gains…", 21:58 UTC), which `/api/market-news` held throughout (rounds/048/trader.md #2)
 - acceptance (r048): once a session has closed, a wrap published after its close is in the brief's list when `/api/market-news` has one, and outranks previews and intraday items of that session ("opening bell", "to watch", "morning trade", "futures"); on a weekend or holiday the last session's wrap still qualifies (r047 case); before and during a session, previews and intraday items still show; the two-per-topic limit still holds; tests reproduce the r047 and r048 lists
+- r049: confirmed on a weekday: a 12-29 wrap leads the brief, no previews or morning items. The holiday-weekend case is still to be checked. Follow-up: B-303
 - status: done (r048, de8df59)
 
 ## Won't do
