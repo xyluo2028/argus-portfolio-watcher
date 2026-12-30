@@ -1,7 +1,9 @@
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
+from argus.providers.base import Bar, ProviderError, SymbolInfo
 from argus.services import screener as sc
 
 TICKERS = [{"cik": 1, "ticker": "AAA", "name": "Alpha"}, {"cik": 1, "ticker": "AAA-B", "name": "Alpha"},
@@ -1273,3 +1275,81 @@ def test_an_aged_quarters_revenue_goes_at_the_same_age(tmp_path):
                          "CY2025Q3": ("2025-06-15", "2025-09-15", 30.0)}}
     assert _year_build(tmp_path, companies, date(2026, 12, 23))[0]["JUN"]["latest_quarter"] == "Q3 2025"
     assert _year_build(tmp_path, companies, date(2026, 12, 28))[0]["JUN"]["latest_quarter"] is None
+
+
+def test_market_cap_from_sec_shares_where_yahoo_has_none(tmp_path):
+    """B-297: Yahoo quotes MCY, WMK and NGL without a market cap. SEC's share count fills it for a company's
+    own common shares only, never for a security that isn't the parent's common stock."""
+    types = {"MCY": "Common Stock", "NGL": "MLP", "HAS": "Common Stock", "YRD": "ADR", "TPTS": "PUBLIC", "UHAL": "Common Stock",
+             "UHAL.B": "Common Stock", "ASTI": "Common Stock", "OLD": "Common Stock", "NOSH": "Common Stock", "DOWN": "Common Stock",
+             "QUIET": "Common Stock", "FUND": "Common Stock", "TWOD": "", "MCYN": "PUBLIC"}
+    order = ["MCY", "NGL", "HAS", "YRD", "TPTS", "UHAL", "ASTI", "OLD", "NOSH", "DOWN", "QUIET", "FUND", "TWOD", "PCG-PE"]
+    cik = {s: i for i, s in enumerate(order, 1)}
+    today = datetime.now(UTC).date()
+    now = today.year * 4 + (today.month - 1) // 3
+    recent, old = (today - timedelta(days=40)).isoformat(), (today - timedelta(days=sc.STALE_QUARTER_DAYS + 1)).isoformat()
+
+    class Sec:
+        def company_tickers(self):
+            return [{"cik": c, "ticker": s, "name": s} for s, c in cik.items()] \
+                + [{"cik": cik["UHAL"], "ticker": "UHAL-B", "name": "UHAL"}, {"cik": cik["MCY"], "ticker": "MCYN", "name": "MCY"}]
+
+        def frame(self, concept, unit, period, taxonomy="us-gaap"):
+            assert (concept, unit, taxonomy) == ("EntityCommonStockSharesOutstanding", "shares", "dei")
+            if period == f"{sc._period(now - 1)}I":  # an earlier report's count gives way to the newer one
+                return {cik["MCY"]: {"val": 99.0, "end": old}}
+            return {c: {"val": 50.0, "end": old if s == "OLD" else recent} for s, c in cik.items() if s != "NOSH"} \
+                if period == f"{sc._period(now)}I" else {}
+
+    asked = []
+
+    class Yahoo:
+        def market_caps(self, symbols):
+            return {s: {"price": 10.0, "market_cap": 777.0 if s == "HAS" else None,
+                        "quote_type": "ETF" if s == "FUND" else "EQUITY"} for s in symbols}
+
+        def get_history(self, symbol, start, end, interval="1d"):
+            asked.append(symbol)
+            assert start.date().isoformat() == recent
+            if symbol == "DOWN":
+                raise ProviderError("yahoo history DOWN: 429")
+            split = 0.1 if symbol == "ASTI" else 0.0
+            return [] if symbol == "QUIET" else [Bar(start, 10, 10, 10, 10, 1, split), Bar(start, 10, 10, 10, 10, 1)]
+
+    class Directory:
+        def symbol_directory(self):
+            return {s: SymbolInfo(s, s, t) for s, t in types.items()}
+
+    def rows(directory):
+        svc = sc.ScreenerService(tmp_path, Sec(), Yahoo(), directory)
+        svc._save({"version": sc.UNIVERSE_VERSION, "fiscal_year": 2025, "fundamentals_at": "", "fundamentals_ts": 0, "rows": [
+            {"symbol": s, "cik": c, "revenue": 250.0, "net_income": 25.0, "net_income_ttm": 50.0, "equity": 100.0, "fcf": 5.0}
+            for s, c in cik.items()]})
+        svc.refresh_prices()
+        return {r["symbol"]: r for r in svc.load()["rows"]}
+
+    got = rows(Directory())
+    assert {s: r["market_cap"] for s, r in got.items() if r["market_cap"] is not None} == {"MCY": 500.0, "NGL": 500.0, "HAS": 777.0}
+    assert got["MCY"]["pe_ttm"] == 10 and got["MCY"]["pe"] == 20 and got["MCY"]["pb"] == 5 and got["MCY"]["ps"] == 2
+    assert [got[s]["market_cap_source"] for s in ("MCY", "HAS", "PCG-PE")] == ["sec shares x price", "yahoo", None]
+    # Only a common stock with a current count costs a request
+    assert asked == ["MCY", "NGL", "ASTI", "DOWN", "QUIET"]
+
+    class NoDirectory:
+        def symbol_directory(self):
+            raise ProviderError("finnhub /stock/symbol: rate limited")
+
+    for directory in (NoDirectory(), None):  # what a symbol is isn't known: Yahoo's figures stand alone
+        assert [s for s, r in rows(directory).items() if r["market_cap"] is not None] == ["HAS"]
+
+
+def test_market_cap_lookups_are_capped(tmp_path, monkeypatch):
+    """Yahoo leaving out every market cap must not become a request per company."""
+    monkeypatch.setattr(sc, "MAX_CAP_LOOKUPS", 2)
+    today = datetime.now(UTC).date()
+    sec = SimpleNamespace(company_tickers=lambda: [], frame=lambda *a: {c: {"val": 5.0, "end": today.isoformat()} for c in range(5)})
+    yahoo = SimpleNamespace(get_history=lambda s, start, end: [Bar(start, 1, 1, 1, 1, 1)])
+    directory = SimpleNamespace(symbol_directory=lambda: {f"S{c}": SymbolInfo(f"S{c}", None, "Common Stock") for c in range(5)})
+    svc = sc.ScreenerService(tmp_path, sec, yahoo, directory)
+    quotes = {f"S{c}": {"price": 1.0, "market_cap": None, "quote_type": "EQUITY"} for c in range(5)}
+    assert svc._shares_yahoo_lacks([{"symbol": f"S{c}", "cik": c} for c in range(5)], quotes, today) == {"S0": 5.0, "S1": 5.0}

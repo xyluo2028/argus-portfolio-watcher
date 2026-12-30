@@ -184,7 +184,7 @@ class Argus:
         self.accounts = AccountService(self.engine)
         self.factors = FrenchFactors(self.settings.cache_dir)
         self.macro = MacroProvider(cache_dir=self.settings.cache_dir)
-        self.screener = screener_mod.ScreenerService(self.settings.cache_dir, self.market.sec, self.market.profile_provider)
+        self.screener = screener_mod.ScreenerService(self.settings.cache_dir, self.market.sec, self.market.profile_provider, self.market.directory)
         self.screener_progress: str | None = None
         self.screener_started: float | None = None  # time.time() the running screener job started
         # The last screener job's failure, until one succeeds (B-257): (time.time(), message)

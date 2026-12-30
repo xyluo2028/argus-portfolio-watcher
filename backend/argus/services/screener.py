@@ -73,6 +73,8 @@ MAX_SKIPPED_FRAMES = 0.2  # share of a build's frames SEC may fail on before the
 PRICES_MAX_AGE_S = 4 * 3600
 UNIVERSE_VERSION = 5  # bump when a build's figures change, so a saved universe is rebuilt (B-265, B-270, B-274, B-279, B-282)
 TWELVE_WEEK_DAYS = range(80, 87)  # start to end; a 13-week quarter is 90, a calendar one 89-91
+COMMON_TYPES = {"Common Stock", "REIT", "MLP"}  # Finnhub's types for a company's own shares or units (ADRs are a ratio of them)
+MAX_CAP_LOOKUPS = 100  # companies per price refresh whose splits are read for a market cap Yahoo lacks (about 25 need it)
 MAX_FACT_LOOKUPS = 100  # companies per build whose own facts are read for a TTM (about 60 need it)
 
 # Fields a screen can filter or sort on, with a label and unit for the UI.
@@ -611,12 +613,15 @@ def build_rows(tickers: list[dict], annual: dict[str, dict[int, float]], prior: 
     return rows
 
 
-def add_prices(rows: list[dict], quotes: dict[str, dict]) -> list[dict]:
-    """Price, market cap, exchange and the valuation ratios that need them."""
+def add_prices(rows: list[dict], quotes: dict[str, dict], sec_shares: dict[str, float] | None = None) -> list[dict]:
+    """Price, market cap, exchange and the valuation ratios that need them. `sec_shares` are the shares
+    outstanding of the companies Yahoo gives no market cap for (ScreenerService._shares_yahoo_lacks)."""
     out = []
     for r in rows:
         q = quotes.get(r["symbol"]) or {}
-        mcap = q.get("market_cap")
+        mcap, source = q.get("market_cap"), "yahoo"
+        if mcap is None and q.get("price") and r["symbol"] in (sec_shares or {}):
+            mcap, source = q["price"] * sec_shares[r["symbol"]], "sec shares x price"
         # No P/E on a loss per share either (B-192: ESRT's -0.01 TTM diluted EPS; B-195: LYV's profit
         # is the parent's, but redeemable NCI accretion leaves common shareholders a loss)
         pe = _div(mcap, r["net_income"]) if (r.get("net_income") or 0) > 0 \
@@ -628,7 +633,8 @@ def add_prices(rows: list[dict], quotes: dict[str, dict]) -> list[dict]:
         # under 1 misleads either way, and topped every P/E sort.
         pe = None if pe is not None and pe < 1 and r.get("revenue") is None else pe
         pe_ttm = None if pe_ttm is not None and pe_ttm < 1 and r.get("revenue_ttm") is None else pe_ttm
-        r = r | {"price": q.get("price"), "market_cap": mcap, "exchange": q.get("exchange"),
+        r = r | {"price": q.get("price"), "market_cap": mcap,
+                 "market_cap_source": source if mcap is not None else None, "exchange": q.get("exchange"),
                  "otc": q.get("exchange_code") in OTC_CODES, "quote_type": q.get("quote_type"),
                  "pe": pe, "pe_ttm": pe_ttm,
                  "ps": _div(mcap, r["revenue"]) if (r.get("revenue") or 0) > 0 else None,
@@ -695,9 +701,10 @@ def screen(rows: list[dict], filters: dict[str, list], sort: str = "market_cap",
 class ScreenerService:
     """Builds and caches the universe (JSON under the cache dir); `screen` filters it."""
 
-    def __init__(self, cache_dir: Path, sec, yahoo):
+    def __init__(self, cache_dir: Path, sec, yahoo, directory=None):
         self.path = cache_dir / "screener_universe.json"
         self.sec, self.yahoo = sec, yahoo
+        self.directory = directory  # FinnhubProvider (symbol_directory) or None
         self._mem: dict | None = None
 
     def load(self) -> dict | None:
@@ -1048,9 +1055,57 @@ class ScreenerService:
             raise RuntimeError("Build the universe first.")
         progress(f"prices for {len(u['rows'])} companies")
         quotes = self.yahoo.market_caps([r["symbol"] for r in u["rows"]])
-        u = u | {"rows": add_prices(u["rows"], quotes), "prices_at": datetime.now(UTC).isoformat(), "prices_ts": time.time()}
+        shares = self._shares_yahoo_lacks(u["rows"], quotes, datetime.now(UTC).date())
+        u = u | {"rows": add_prices(u["rows"], quotes, shares), "prices_at": datetime.now(UTC).isoformat(), "prices_ts": time.time()}
         self._save(u)
         return self.status()
+
+    def _shares_yahoo_lacks(self, rows: list[dict], quotes: dict[str, dict], today: date) -> dict[str, float]:
+        """{symbol: shares outstanding}, from the cover of the company's latest SEC report, where Yahoo quotes a
+        stock without a market cap (B-297: MCY, WMK, NGL). SEC counts the common shares, so only for a symbol
+        Finnhub's directory calls one, and the company's only one: a preferred share, a note, a warrant or a
+        second class would get the parent's market cap, an ADR a multiple of its own. A count older than a
+        quarterly report's age is left out, and so is one from before a split (or whose splits Yahoo can't
+        say), until the next report."""
+        lacking = [r for r in rows if (q := quotes.get(r["symbol"])) and q.get("price") and q.get("market_cap") is None
+                   and q.get("quote_type") == "EQUITY"]
+        if not lacking or self.directory is None:
+            return {}
+        try:
+            directory = self.directory.symbol_directory()
+            tickers: dict[int, list[str]] = {}
+            for t in self.sec.company_tickers():
+                tickers.setdefault(t["cik"], []).append(t["ticker"])
+            now = today.year * 4 + (today.month - 1) // 3
+            counts: dict[int, dict] = {}
+            for p in (_period(now - i) for i in range(3)):  # a count up to STALE_QUARTER_DAYS old is in one of these
+                for cik, f in self.sec.frame("EntityCommonStockSharesOutstanding", "shares", f"{p}I", "dei").items():
+                    if f["val"] and f["end"] and not misdated(f, today) and (cik not in counts or f["end"] > counts[cik]["end"]):
+                        counts[cik] = f
+        except ProviderError as e:
+            log.warning("screener: no SEC share counts for the %s stocks Yahoo gives no market cap: %s", len(lacking), e)
+            return {}
+
+        def common(symbol: str) -> bool:
+            info = directory.get(symbol.replace("-", "."))  # Finnhub writes share classes with a dot
+            return info is not None and info.type in COMMON_TYPES
+
+        oldest = (today - timedelta(days=STALE_QUARTER_DAYS)).isoformat()
+        wanted = [r for r in lacking if r["cik"] in counts and counts[r["cik"]]["end"] >= oldest and common(r["symbol"])
+                  and not any(common(s) for s in tickers.get(r["cik"], []) if s != r["symbol"])]
+        if len(wanted) > MAX_CAP_LOOKUPS:
+            log.warning("screener: Yahoo gives %s stocks no market cap, filling %s", len(wanted), MAX_CAP_LOOKUPS)
+        out = {}
+        for r in wanted[:MAX_CAP_LOOKUPS]:
+            f = counts[r["cik"]]
+            try:
+                bars = self.yahoo.get_history(r["symbol"], datetime.fromisoformat(f["end"]).replace(tzinfo=UTC), None)
+            except ProviderError as e:
+                log.info("screener market cap for %s: %s", r["symbol"], e)
+                continue
+            if bars and not any(b.split for b in bars):
+                out[r["symbol"]] = f["val"]
+        return out
 
     def _save(self, universe: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

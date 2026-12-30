@@ -420,6 +420,7 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
         revenue, revenue_growth_pct, revenue_growth_q_yoy_pct, revenue_q, net_income, earnings_growth_pct,
         gross_margin_pct, operating_margin_pct, operating_margin_ttm_pct, net_margin_pct, fcf_margin_pct,
         fcf_yield_pct, pe, pe_ttm, ps, pb, roe_pct, roe_ttm_pct, roa_pct, debt_to_equity, current_ratio.
+        market_cap is Yahoo's, or the latest SEC share count x price where Yahoo has none (row market_cap_source).
         At most 500 rows per call: matches is the full count, and truncated=true means more lie beyond
         this page; pass offset (with the same filters and sort) for the next one. symbols: only these
         companies (share classes as BRK.B or BRK-B); symbols_not_matched lists the ones not returned
