@@ -292,19 +292,23 @@ function Insiders({ r }: { r: Research }) {
       </div>
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Date</th><th>Insider</th><th>Type</th><th>Shares</th><th>Price</th><th>Value</th></tr></thead>
+          <thead><tr><th>Date</th><th className="left symbol-col">Insider</th><th>Type</th><th>Shares</th><th>Left in account</th><th>Account, full day</th><th>Price</th><th>Value</th></tr></thead>
           <tbody>
             {i.recent.map((t, k) => (
               <tr key={k} style={{ cursor: "default" }} className={t.code === "P" || t.code === "S" ? undefined : "muted"}>
-                <td>{t.date}</td><td style={{ textAlign: "left" }}>{t.name}</td>
+                <td>{t.date}</td><td className="left symbol-col wrap">{t.name}</td>
                 <td className={t.code === "P" ? "up" : t.code === "S" ? "down" : undefined}>{t.kind}{t.derivative ? " (derivative)" : ""}</td>
-                <td>{t.shares?.toLocaleString("en-US")}</td><td>{t.price ? price(t.price) : "–"}</td><td>{t.value ? money(t.value, { whole: true }) : "–"}</td>
+                <td>{t.shares?.toLocaleString("en-US")}</td>
+                <td>{t.held_after?.toLocaleString("en-US") ?? "–"}</td><td>{pct(t.day_change_pct, 1)}</td>
+                <td>{t.price ? price(t.price) : "–"}</td><td>{t.value ? money(t.value, { whole: true }) : "–"}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <p className="small muted" style={{ margin: 0 }}>SEC Form 4 filings via Finnhub. Only open-market buys and sales count above; awards, option exercises, tax withholding and gifts are routine (greyed).</p>
+      <p className="small muted" style={{ margin: 0 }}>SEC Form 4 filings via Finnhub. Only open-market buys and sales count above; awards, option exercises, tax withholding and gifts are routine (greyed).
+        “Left in account” is what the traded account held after the trade (options left, on derivative rows). “Account, full day”, on buys and sales, is how much that account changed over the day,
+        exercises, awards and tax withholding included; “–” there means it held nothing before, or the day's trades span several accounts or don't add up. The insider may hold more in other accounts, such as a trust.</p>
     </div>
   );
 }

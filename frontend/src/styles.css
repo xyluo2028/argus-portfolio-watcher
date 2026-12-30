@@ -531,6 +531,7 @@ td.pick input, th.pick input { cursor: pointer; }
   th, td { padding: 10px 8px; }
   .table-wrap .symbol-col { position: sticky; left: 0; z-index: 1; background: var(--surface); border-right: 1px solid var(--grid); }
   .table-wrap th.symbol-col { z-index: 2; }
+  .table-wrap td.symbol-col.wrap { white-space: normal; max-width: 120px; }
   td.symbol-col .name { display: block; max-width: 110px; margin-left: 0; overflow: hidden; text-overflow: ellipsis; }
   .compare-table th:first-child, .compare-table td:first-child { position: sticky; left: 0; z-index: 1;
     background: var(--surface); white-space: normal; min-width: 120px; max-width: 160px; }

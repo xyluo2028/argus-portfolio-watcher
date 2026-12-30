@@ -556,7 +556,9 @@ export interface Research {
               trend: { period: string; strongBuy: number; buy: number; hold: number; sell: number; strongSell: number }[] } | null;
   estimates: { trend: Record<string, Record<string, number | null>> | null; revisions: Record<string, Record<string, number | null> & { revisions_consistent?: boolean; revisions_note?: string | null }> | null } | null;
   insiders: { since: string; buy_count: number; buy_value: number; buyers: number; sell_count: number; sell_value: number; sellers: number;
-              recent: { date: string; name: string; code: string; kind: string; shares: number; price: number | null; value: number | null; derivative: boolean }[] } | null;
+              recent: { date: string; name: string; code: string; kind: string; shares: number; price: number | null; value: number | null; derivative: boolean;
+                        /** Shares left in the traded account (options left for a derivative), and that account's change over the whole day. */
+                        held_after?: number | null; day_change_pct?: number | null }[] } | null;
   ownership: { institutions_pct: number | null; insiders_pct: number | null;
                top: { Holder: string; pctHeld: number | null; Shares: number | null; Value: number | null; pctChange: number | null; "Date Reported": string }[] };
   short_interest: { shares_short: number | null; prior_month: number | null; pct_float: number | null; days_to_cover: number | null; as_of: string | null; change_pct?: number };

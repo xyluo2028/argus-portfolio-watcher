@@ -369,7 +369,10 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
     @_tool
     def get_research(symbol: str) -> dict:
         """Research on one company: analyst consensus (rating, mean and analyst count derived from the
-        current month's rating counts), price targets and monthly rating counts; EPS estimate trend and revisions; insider trades (SEC Form 4, open-market buys/sales summarized);
+        current month's rating counts), price targets and monthly rating counts; EPS estimate trend and revisions; insider trades (SEC Form 4, open-market buys/sales summarized;
+        `held_after` is the shares left in the traded account, or the options left on a derivative row; on buys and sales `day_change_pct` is that account's
+        change over the whole day, exercises, awards and withholding included, repeated on each lot; null when it held nothing before, or the day's rows mix accounts or don't add up;
+        the insider may hold more in other accounts, such as trusts, which aren't shown);
         institutional and insider ownership, top 13F holders; short interest; 5-year valuation bands
         (P/E, P/S, P/B, EV/EBITDA with today's percentile); Piotroski F-score and Altman Z; growth (quarterly
         revenue and net income YoY from SEC filings, revenue/EPS/price CAGR 3Y and 5Y, analysts' forward

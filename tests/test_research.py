@@ -66,6 +66,44 @@ def test_insider_summary_counts_only_open_market_trades():
     assert [x["kind"] for x in s["recent"]] == ["Sale", "Buy", "Award"]
 
 
+def _trade(name, change, share, code="S", day="2026-09-01", **kw):
+    return {"name": name, "change": change, "share": share, "transactionCode": code, "transactionPrice": 50,
+            "transactionDate": day, "filingDate": "2026-09-03", "isDerivative": False} | kw
+
+
+def _insider_rows(*rows):
+    """Finnhub lists the newest row first."""
+    return r.insider_summary(list(rows), today=date(2026, 10, 9))["recent"]
+
+
+def test_insider_day_change_covers_all_the_days_lots():
+    got = _insider_rows(_trade("A", -494, 236), _trade("A", -3023, 730), _trade("A", -2222, 3752), _trade("A", -1247, 5974),
+                        _trade("A", -779, 7221, day="2026-08-01"))  # 730: Finnhub rounds fractions, off by one is the same holding
+    assert [x["held_after"] for x in got] == [236, 730, 3752, 5974, 7221]
+    assert [x["day_change_pct"] for x in got[:4]] == [pytest.approx((236 / 7221 - 1) * 100)] * 4
+    assert got[4]["day_change_pct"] == pytest.approx(-779 / 8000 * 100)  # another day stands alone
+    assert _insider_rows(_trade("B", 200, 1000, "P"))[0]["day_change_pct"] == pytest.approx(25)
+
+
+def test_insider_day_change_counts_an_exercise_sold_the_same_day():
+    """The option row counts units of the option, not shares: it has no percentage and stays out of the sum."""
+    option, sale, exercised = _insider_rows(_trade("A", -2000, 39000, "M", isDerivative=True), _trade("A", -2000, 25000),
+                                            _trade("A", 2000, 27000, "M"))
+    assert (option["held_after"], option["day_change_pct"]) == (39000, None)
+    assert sale["day_change_pct"] == 0 and exercised["day_change_pct"] is None
+
+
+@pytest.mark.parametrize("rows", [
+    [_trade("A", -400, 72000), _trade("A", -80, 4900)],  # two accounts
+    [_trade("A", -100, 800), _trade("A", -100, 900), _trade("A", -100, 800), _trade("A", -100, 900)],  # filing and its amendment
+    [_trade("A", -100, None)], [_trade("A", -100, 800), _trade("A", -100, None)], [_trade("A", None, 800)],  # missing figure
+    [_trade("A", 500, 500, "P")],  # nothing held before
+    [_trade("A", -100, 0), _trade("A", 100, 101, "M")],  # a rounding remainder isn't a holding
+])
+def test_insider_day_change_is_blank_when_the_rows_dont_add_up(rows):
+    assert {x["day_change_pct"] for x in _insider_rows(*rows)} == {None}
+
+
 def test_valuation_bands_percentile_and_losses_left_out():
     hist = [{"period": f"{y}-{m:02d}-28", "v": v} for (y, m), v in zip(
         [(2022, 3), (2022, 6), (2022, 9), (2023, 3), (2024, 3), (2025, 3), (2026, 3)], [40, 30, -5, 20, 50, 60, 10])]

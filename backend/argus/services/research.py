@@ -175,9 +175,33 @@ CODES = {"P": "Buy", "S": "Sale", "A": "Award", "M": "Option exercise", "F": "Ta
          "D": "Disposition to issuer", "C": "Conversion", "X": "Option exercise", "J": "Other"}
 
 
+def _day_change_pct(rows: list[dict]) -> float | None:
+    """How much one insider's account changed over a day, from that day's non-derivative rows (newest
+    first, as Finnhub lists them): 7,222 shares down to 236 is -96.7%.
+
+    Finnhub drops the form's direct/indirect flag and share class, so the rows must chain, each one
+    starting where the one before it ended (within a share: fractions are rounded). Rows that don't
+    chain mix accounts or repeat an amended filing: None rather than a wrong figure."""
+    held = opening = None
+    for r in reversed(rows):
+        after, change = r.get("share"), r.get("change")
+        if after is None or change is None or (held is not None and abs(after - change - held) > 1):
+            return None
+        if opening is None:
+            opening = after - change
+        held = after
+    if opening is None or opening <= 1:  # nothing held before, or only a rounding remainder
+        return None
+    return (held / opening - 1) * 100
+
+
 def insider_summary(rows: list[dict], months: int = 12, today: date | None = None) -> dict:
     """Open-market buys and sales (codes P and S) over the window; awards, exercises, tax withholding
-    and gifts are listed but don't count as conviction."""
+    and gifts are listed but don't count as conviction.
+
+    `held_after` is what the traded account held after each trade (for a derivative, the options or
+    units left). On buys and sales `day_change_pct` is that account's change over the whole day, the
+    same on each of the day's lots; other accounts of the same person aren't in Finnhub's rows."""
     from argus.services.dividends import add_months
 
     cutoff = add_months(today or date.today(), -months)
@@ -186,6 +210,14 @@ def insider_summary(rows: list[dict], months: int = 12, today: date | None = Non
         return abs(r.get("change") or 0) * (r.get("transactionPrice") or 0)
     buys = [r for r in recent if r.get("transactionCode") == "P"]
     sells = [r for r in recent if r.get("transactionCode") == "S"]
+    days: dict[tuple, list[dict]] = {}
+    for r in recent:
+        if not r.get("isDerivative"):
+            days.setdefault((r.get("name"), r["transactionDate"]), []).append(r)
+    changes = {k: _day_change_pct(v) for k, v in days.items()}
+    def day_change(r):
+        traded = r.get("transactionCode") in ("P", "S") and not r.get("isDerivative")
+        return changes[(r.get("name"), r["transactionDate"])] if traded else None
     latest = sorted(recent, key=lambda r: (r.get("transactionDate") or "", r.get("filingDate") or ""), reverse=True)[:15]
     return {
         "since": cutoff.isoformat(),
@@ -194,6 +226,7 @@ def insider_summary(rows: list[dict], months: int = 12, today: date | None = Non
         "recent": [{"date": r.get("transactionDate"), "name": r.get("name"), "code": r.get("transactionCode"),
                     "kind": CODES.get(r.get("transactionCode") or "", r.get("transactionCode")),
                     "shares": r.get("change"), "price": r.get("transactionPrice"), "value": value(r) or None,
+                    "held_after": r.get("share"), "day_change_pct": day_change(r),
                     "derivative": bool(r.get("isDerivative"))} for r in latest],
     }
 
