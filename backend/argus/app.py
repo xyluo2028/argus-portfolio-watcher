@@ -9,6 +9,7 @@ import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Callable
@@ -177,7 +178,8 @@ class Argus:
         self.watchlists = WatchlistService(self.engine, resolve=lambda syms: self.market.get_quotes(syms)[1])
         self.market = (market_factory or self._default_market)(self.engine, self.settings)
         self.events = EventsService(self.engine, self.market.directory, self.market.profile_provider, self.market.sec)
-        self.alerts = AlertService(self.engine, sma_state=self.close_vs_sma, closes=self.session_closes)
+        self.alerts = AlertService(self.engine, sma_state=self.close_vs_sma, closes=self.session_closes,
+                                   splits=self.alert_splits, confirm=self.confirm_splits)
         self.notes = NoteService(self.engine)
         self.snapshots = SnapshotService(self.engine)
         self.account_snapshots = AccountSnapshots(self.engine, on_change=self._records_replaced)
@@ -1019,6 +1021,7 @@ class Argus:
             "earnings": lambda: self.earnings_overview(ALL),
             "fund_profiles": lambda: self.fund_profiles(held),
             "history": self._warm_history,
+            "alerts": self.alerts.list,  # every alert's symbol, held or not: that history says if it split (B-311)
             "risk": lambda: self.risk(ALL),  # long history for stress windows, and the factor data
             "market_context": self.market_context,
         }
@@ -1355,6 +1358,33 @@ class Argus:
             "recent": recent,
             "refresh_failed": refreshed["failed"],
         } | ({} if symbols else {"macro": self.macro_brief()})  # the Dashboard's Coming up shows it (B-038)
+
+    def alert_splits(self, symbols: list[str], quotes: dict[str, Quote] | None = None) -> tuple[dict, dict, dict]:
+        """What price alerts need to know about splits (alerts.split_basis): the ones Yahoo reported, the
+        ones only the quotes suggest, and the quotes used (`quotes`, or the latest). Never downloads history."""
+        if quotes is None:
+            try:
+                quotes = self.market.get_quotes(symbols)[0]
+            except Exception as e:  # noqa: BLE001 - Yahoo's reported splits still count
+                log.warning("quotes for the split check: %s", e)
+                quotes = {}
+        return self.market.splits(symbols), self.market.split_suspects(quotes), quotes
+
+    def confirm_splits(self, symbol: str, quote: Quote, since: date) -> tuple[Quote, str | None]:
+        """Before a price alert set on `since` fires: bring the daily history from then on up to date, which
+        is where splits are learned (a restored instance has none). Returns the quote and why the history
+        couldn't be had, if so. After a split-like move the history is asked for at once and the previous
+        close taken from a provider: the stream carries over yesterday's last price, on the old basis."""
+        if quote.prev_close is None or splits_mod.rebased(quote.price, quote.prev_close):
+            self.market.recheck_daily(symbol)
+            fresh = self.market.get_quotes([symbol], max_age_s=0)[0].get(symbol)
+            if fresh and fresh.prev_close and session_date(fresh.as_of) == session_date(quote.as_of):
+                quote = replace(quote, prev_close=fresh.prev_close)
+        try:
+            self.market.daily_closes_many([symbol], since)
+        except ArgusError as e:
+            return quote, e.message
+        return quote, None
 
     def evaluate_alerts(self, live_quotes: dict[str, Quote] | None = None) -> list[dict]:
         """Check active alerts now; returns the ones that newly fired this session."""

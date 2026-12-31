@@ -23,7 +23,7 @@ from sqlalchemy.dialects.sqlite import insert
 from argus.config import Settings
 from argus.db import session_scope, upsert
 from argus.errors import ArgusError
-from argus.market_calendar import NY, market_status, session_before, session_date
+from argus.market_calendar import NY, market_status, session_before, session_date, session_on_or_after
 from argus.models import (DividendHistory, Event, ExtQuote, Fundamental, Instrument, PriceBar, QuoteCache, RefreshLog,
                           StockSplit)
 from argus.providers.base import Bar, ProviderError, Quote, short_reason
@@ -470,6 +470,10 @@ class MarketService:
         """Close per New York trading date from `start` on (cached daily bars)."""
         return self.daily_closes_many([symbol], start).get(symbol, {})
 
+    def recheck_daily(self, symbol: str) -> None:
+        """Let the next history read ask Yahoo again now, not after BEHIND_RETRY_S."""
+        self._behind.pop(symbol, None)
+
     def daily_closes_many(self, symbols: list[str], start: date) -> dict[str, dict[date, float]]:
         """Closes for many symbols at once: missing history downloads in parallel, then one query
         reads everything. (SQLite reads stay on this thread: Python's sqlite3 hands the GIL back and
@@ -606,7 +610,9 @@ class MarketService:
     def split_suspects(self, quotes: dict[str, Quote]) -> dict[str, tuple[date, float]]:
         """Symbols whose quote's previous close disagrees with the stored close of that same session by a
         split-like factor: a split Yahoo's history hasn't caught up with (its quotes adjust first).
-        Maps symbol -> (the quote's session, likely ratio). Reads the cache only."""
+        Maps symbol -> (the quote's session, likely ratio). When the quote's own session is stored on the
+        old basis too, the split comes after it (a pre-market quote is still the last session's close,
+        already adjusted), so the date is the next session. Reads the cache only."""
         prev = {sym: session_before(session_date(q.as_of)) for sym, q in quotes.items() if q.prev_close}
         closes = self._closes_on(prev)
         out = {}
@@ -614,6 +620,10 @@ class MarketService:
             c, pc = closes.get(sym), quotes[sym].prev_close
             if c and rebased(c, pc):
                 out[sym] = (session_date(quotes[sym].as_of), clean_ratio(c / pc))
+        own = self._closes_on({sym: d for sym, (d, _) in out.items()})
+        for sym, c in own.items():
+            if rebased(c, quotes[sym].price):
+                out[sym] = (session_on_or_after(out[sym][0] + timedelta(days=1)), out[sym][1])
         return out
 
     # -- fundamentals ---------------------------------------------------------

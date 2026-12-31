@@ -419,6 +419,10 @@ export interface AlertRule {
     reason?: string; session?: string; close?: number; level?: number; distance_pct?: number | null;
     side?: "below" | "above" | "at"; period?: number; since?: string | null; sma?: number; text?: string;
   } | null;
+  /** A price alert set before a stock split: judged on `level` ("adjusted"; `threshold` stays as set), or not
+   * judged until the split is confirmed ("held"). */
+  split?: { status: "adjusted" | "held"; threshold: number; level: number; factor: number; text: string;
+    splits: { date: string; ratio: number; label: string; source: "yahoo" | "quote" }[] };
 }
 
 export type AlertKinds = Record<string, { label: string; unit: string; choices?: number[] }>;

@@ -86,6 +86,16 @@ def unrecorded(txns: Iterable[TxnLike], splits: dict[str, list[tuple[date, float
     return out
 
 
+def since(created: date, known: list[tuple[date, float]]) -> list[tuple[date, float]]:
+    """The splits dated after `created`, each once: Yahoo moving a split's date by a few days leaves two
+    rows for it, which would otherwise count twice."""
+    out: list[tuple[date, float]] = []
+    for d, r in sorted(known):
+        if not any((d - d0).days <= MATCH_DAYS and not rebased(r, r0) for d0, r0 in out):
+            out.append((d, r))
+    return [(d, r) for d, r in out if created < d]
+
+
 def unadjusted(series: dict[date, float], d: date, ratio: float) -> bool:
     """True when `series` (closes by date) still jumps by about `ratio` across `d`: the stored closes
     before the split are on the old basis (Yahoo hadn't adjusted them when they were downloaded)."""

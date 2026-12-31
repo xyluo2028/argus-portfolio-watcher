@@ -336,7 +336,9 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
         """Alert rules (with the last time each fired) and alerts fired since fired_since
         (YYYY-MM-DD; default: the last trading session). Each active price or moving-average rule has
         `now`: the last completed session's close, its level (the price or the average), distance_pct
-        (the close's signed distance from the level) and side; null for other kinds."""
+        (the close's signed distance from the level) and side; null for other kinds. A price rule set
+        before a stock split has `split`: status "adjusted" (judged on split.level; `threshold` stays as
+        set) or "held" (not judged until the split is confirmed), with the splits and a text."""
         since = date.fromisoformat(fired_since) if fired_since else date.fromisoformat(
             argus.market_status()["last_session"])
         argus.evaluate_alerts(quotes_now())

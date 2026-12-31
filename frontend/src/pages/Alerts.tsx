@@ -86,7 +86,8 @@ function AlertRow({ a, onToggle, showSymbol }: { a: AlertRule; onToggle: (a: Ale
       {showSymbol && <Link to={`/t/${a.symbol}`} className="sym">{a.symbol}</Link>}
       <div className="alert-body">
         {a.label}{a.note ? <span className="muted"> · {a.note}</span> : null}
-        {a.active && a.now && <div className="small text-2 num"><LevelNow a={a} /></div>}
+        {a.split && (a.active || a.split.status === "adjusted") && <div className="small text-2">{a.split.text}</div>}
+        {a.active && a.now && a.split?.status !== "held" && <div className="small text-2 num"><LevelNow a={a} /></div>}
       </div>
       <div className="alert-actions">
         <span className="small text-2">{a.last_fired ? `last fired ${a.last_fired.session_date}` : "not fired yet"}</span>

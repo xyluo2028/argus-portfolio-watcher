@@ -7,8 +7,9 @@ notifications by design. Each account has its own alerts; cost alerts compare wi
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Callable
 
 import pandas as pd
@@ -19,9 +20,10 @@ from argus import access
 from argus.db import session_scope
 from argus.errors import ArgusError
 from argus.indicators import sma
-from argus.market_calendar import trade_session
+from argus.market_calendar import NY, session_date, trade_session
 from argus.models import Alert, AlertEvent, AuditLog
 from argus.providers.base import Quote
+from argus.services import splits as splits_mod
 from argus.symbols import is_plausible_symbol, normalize_symbol
 
 
@@ -117,6 +119,41 @@ def level_now(kind: str, threshold: float, closes: tuple[list[date], list[float]
             "distance_pct": round((close / level - 1) * 100, 2) if level else None, "side": side} | extra
 
 
+def split_basis(symbol: str, threshold: float, created: datetime, known: list[tuple[date, float]],
+                possible: tuple[date, float] | None = None, quote_session: date | None = None) -> dict | None:
+    """What splits since a price alert was set (a New York date after `created`'s) do to its level, None
+    when there are none. The stored threshold never changes: the level is worked out from it each time.
+
+    `status` "adjusted": judge the alert on `level`, the threshold on today's share basis. "held": don't
+    judge it, because the split shows only in the quote (`possible`, MarketService.split_suspects), or the
+    quote (of `quote_session`) predates a `known` one; `level` is then what it would be."""
+    day = created.astimezone(NY).date()
+    after = splits_mod.since(day, known)
+    guess = None
+    if possible and day < possible[0] and not any(
+            abs((possible[0] - d).days) <= splits_mod.MATCH_DAYS for d, _ in known):
+        guess = possible
+    if not after and not guess:
+        return None
+    stale = quote_session is not None and bool(after) and quote_session < after[-1][0]
+    factor = math.prod(r for _, r in [*after, *([guess] if guess else [])])
+    level = round(threshold / factor, 4)
+    names = " and ".join(f"the {splits_mod.ratio_label(r)} split on {d.isoformat()}" for d, r in after)
+    if guess:
+        label = splits_mod.ratio_label(guess[1])
+        text = (f"Held: {symbol}'s quote looks like a {label} split on {guess[0].isoformat()} that Yahoo hasn't "
+                f"reported yet. Set at ${threshold:,.2f}; the level would be ${level:,.2f}.")
+    elif stale:
+        text = (f"Held: {symbol}'s latest quote is from before {names}. Set at ${threshold:,.2f}; "
+                f"the level is ${level:,.2f} from then on.")
+    else:
+        text = f"Set at ${threshold:,.2f} before {names}; adjusted to ${level:,.2f}."
+    return {"status": "held" if guess or stale else "adjusted", "threshold": threshold, "level": level, "factor": factor,
+            "splits": [{"date": d.isoformat(), "ratio": r, "label": splits_mod.ratio_label(r), "source": src}
+                       for d, r, src in [*((d, r, "yahoo") for d, r in after), *([(*guess, "quote")] if guess else [])]],
+            "text": text}
+
+
 def check(kind: str, t: float, q: Quote | None, m: dict, cost: float | None,
           next_earnings: date | None, today: date) -> tuple[bool, float | None, str] | None:
     """Return (fired, observed value, message) or None if the data isn't available."""
@@ -171,12 +208,18 @@ def check(kind: str, t: float, q: Quote | None, m: dict, cost: float | None,
 
 class AlertService:
     def __init__(self, engine: Engine, sma_state: Callable[[str, int], dict] | None = None,
-                 closes: Callable[[list[str]], dict[str, tuple[list[date], list[float]]]] | None = None):
+                 closes: Callable[[list[str]], dict[str, tuple[list[date], list[float]]]] | None = None,
+                 splits: Callable[..., tuple[dict, dict, dict]] | None = None,
+                 confirm: Callable[[str, Quote, date], tuple[Quote, str | None]] | None = None):
         self.engine = engine
         # (symbol, period) -> sma_state() for the last completed session (Argus.close_vs_sma)
         self.sma_state = sma_state
         # symbols -> (sessions, closes) up to the last completed session (Argus.session_closes)
         self.closes = closes
+        # (symbols, quotes or None) -> (reported splits, splits only quotes show, quotes) (Argus.alert_splits)
+        self.splits = splits
+        # Brings a symbol's split knowledge up to date before its price alert fires (Argus.confirm_splits)
+        self.confirm = confirm
 
     def create(self, symbol: str, kind: str, threshold: float, note: str | None = None, actor: str = "cli") -> dict:
         if kind not in KINDS:
@@ -209,7 +252,7 @@ class AlertService:
                 raise ArgusError("NOT_FOUND", f"No alert {alert_id}.")
             a.active = active
             s.add(AuditLog(actor=actor, action="enable" if active else "disable", entity="alert", entity_id=str(a.id)))
-            return self._row(a)
+        return self._row(a, self._split_for(a, self._known_splits([a])))
 
     def close_position(self, symbol: str, actor: str = "cli", dry_run: bool = False) -> list[int]:
         """Switch off your active alerts tied to holding `symbol` (CLOSES_WITH_POSITION) once you've sold
@@ -227,14 +270,48 @@ class AlertService:
 
     def list(self, include_inactive: bool = False, now: bool = True) -> list[dict]:
         """Your alerts; with `now`, each active price or moving-average alert carries where the last
-        completed session's close stands against its level (level_now), other kinds `now: null`."""
-        rows = self._list(include_inactive)
+        completed session's close stands against its level (level_now), other kinds `now: null`. A price
+        alert set before a split also has `split` (split_basis), and its label and `now` use the level on
+        today's share basis; a held one's `now` gives the reason instead."""
+        found = self._list(include_inactive)
         if not now:
-            return rows
-        syms = sorted({r["symbol"] for r in rows if r["active"] and KINDS[r["kind"]].needs in ("sma", "level")})
-        closes = self._closes_for(syms)
-        return [r | {"now": level_now(r["kind"], r["threshold"], closes[r["symbol"]])
-                     if r["active"] and r["symbol"] in closes else None} for r in rows]
+            return [self._row(a) | fired for a, fired in found]
+        alerts = [a for a, _ in found]
+        closes = self._closes_for(sorted({a.symbol for a in alerts
+                                          if a.active and KINDS[a.kind].needs in ("sma", "level")}))
+        known = self._known_splits(alerts)  # after the closes: downloading those is how Argus learns of splits
+        out = []
+        for a, fired in found:
+            split = self._split_for(a, known)
+            at = None
+            if split and split["status"] == "held":
+                at = {"reason": split["text"]}
+            elif a.active and a.symbol in closes:
+                at = level_now(a.kind, split["level"] if split else a.threshold, closes[a.symbol])
+            out.append(self._row(a, split) | fired | {"now": at})
+        return out
+
+    def _known_splits(self, alerts: list[Alert], quotes: dict[str, Quote] | None = None) -> tuple[dict, dict, dict]:
+        """What self.splits says about the symbols of the price-level alerts among `alerts`. Without
+        `quotes` it asks for those of the active ones; alerts that are off aren't judged, so need none."""
+        level = [a for a in alerts if KINDS[a.kind].needs == "level"]
+        if not level or not self.splits:
+            return {}, {}, {}
+        if quotes is None:
+            active = sorted({a.symbol for a in level if a.active})
+            quotes = self.splits(active)[2] if active else {}
+        syms = sorted({a.symbol for a in level})
+        return self.splits(syms, {s: quotes[s] for s in syms if s in quotes})
+
+    @staticmethod
+    def _split_for(a: Alert, known: tuple[dict, dict, dict]) -> dict | None:
+        """split_basis for one alert; None for kinds that aren't a price level."""
+        if KINDS[a.kind].needs != "level":
+            return None
+        reported, possible, quotes = known
+        q = quotes.get(a.symbol) if a.active else None
+        return split_basis(a.symbol, a.threshold, a.created_at, reported.get(a.symbol, []),
+                           possible.get(a.symbol) if q else None, session_date(q.as_of) if q else None)
 
     def _closes_for(self, symbols: list[str]) -> dict[str, tuple[list[date], list[float]] | str]:
         """Closes per symbol in one batch (cached bars, one download per symbol at most); a symbol whose
@@ -252,7 +329,8 @@ class AlertService:
                     got[sym] = e.message
         return {s: got.get(s) or "no daily closes" for s in symbols}
 
-    def _list(self, include_inactive: bool) -> list[dict]:
+    def _list(self, include_inactive: bool) -> list[tuple[Alert, dict]]:
+        """Your alerts, each with {"last_fired": ...} once it has fired."""
         with session_scope(self.engine) as s:
             q = select(Alert).where(access.owned(s, Alert.account_id)).order_by(Alert.symbol, Alert.id)
             if not include_inactive:
@@ -262,8 +340,8 @@ class AlertService:
             for ev in s.scalars(select(AlertEvent).where(AlertEvent.alert_id.in_([a.id for a in alerts]))
                                 .order_by(AlertEvent.ts)):
                 last[ev.alert_id] = ev
-            return [self._row(a) | ({"last_fired": {"session_date": last[a.id].session_date.isoformat(),
-                                                    "message": last[a.id].message}} if a.id in last else {})
+            return [(a, {"last_fired": {"session_date": last[a.id].session_date.isoformat(),
+                                            "message": last[a.id].message}} if a.id in last else {})
                     for a in alerts]
 
     def fired(self, since: date) -> list[dict]:
@@ -288,6 +366,7 @@ class AlertService:
                 AlertEvent.alert_id.in_([a.id for a in alerts if KINDS[a.kind].needs == "sma"]))
                 .group_by(AlertEvent.alert_id)).all())
         states: dict[tuple[str, int], dict] = {}
+        known = self._known_splits(alerts, quotes)
         for a in alerts:
             if a.id in done:
                 continue
@@ -305,6 +384,10 @@ class AlertService:
                 new += self._record(a, session_date, value, msg,
                                     {k: m[k] for k in ("period", "session", "close", "sma", "since")})
                 continue
+            if KINDS[a.kind].needs == "level":
+                if a.symbol in quotes:
+                    new += self._evaluate_level(a, quotes[a.symbol], known, session_date)
+                continue
             m = metrics(a.symbol) if KINDS[a.kind].needs == "fundamentals" else {}
             cost = costs(a.account_id).get(a.symbol) if KINDS[a.kind].needs == "cost" else None
             res = check(a.kind, a.threshold, quotes.get(a.symbol), m, cost,
@@ -314,6 +397,31 @@ class AlertService:
             _, value, msg = res
             new += self._record(a, session_date, value, msg)
         return new
+
+    def _evaluate_level(self, a: Alert, q: Quote, known: tuple[dict, dict, dict], session: date) -> list[dict]:
+        """Judge a price-level alert on today's share basis (split_basis) and record it if it fires; a held
+        one doesn't. Before it fires, or while it's held, its split knowledge is brought up to date."""
+        def judge() -> tuple[dict | None, tuple | None]:
+            split = self._split_for(a, known)
+            if split and split["status"] == "held":
+                return split, None
+            return split, check(a.kind, split["level"] if split else a.threshold, q, {}, None, None, session)
+        split, res = judge()
+        if res and not res[0]:
+            return []
+        unchecked = None
+        if self.confirm:
+            q, unchecked = self.confirm(a.symbol, q, a.created_at.astimezone(NY).date())
+            known = self._known_splits([a], {a.symbol: q})
+            split, res = judge()
+        if not res or not res[0]:
+            return []
+        _, value, msg = res
+        if split:
+            msg += f". {split['text']}"
+        if unchecked:
+            msg += f". Couldn't check for a split since it was set: {unchecked}"
+        return self._record(a, session, value, msg, {"split": split} if split else None)
 
     def _sma_for(self, states: dict, symbol: str, period: int) -> dict:
         if (symbol, period) not in states:
@@ -334,9 +442,11 @@ class AlertService:
                  "note": a.note} | ({"detail": detail} if detail else {})]
 
     @staticmethod
-    def _row(a: Alert) -> dict:
+    def _row(a: Alert, split: dict | None = None) -> dict:
+        """`threshold` is as set; the label says the level in force, adjusted for a `split` unless held."""
         k = KINDS[a.kind]
-        t = a.threshold
+        t = split["level"] if split and split["status"] == "adjusted" else a.threshold
         shown = {"$": f"${t:,.2f}", "%": f"{t:g}%", "x": f"{t:g}x", "days": f"{t:g} days", "sma": f"{t:g}-day"}[k.unit]
-        return {"id": a.id, "symbol": a.symbol, "kind": a.kind, "threshold": t, "unit": k.unit,
-                "label": k.label.format(t=shown), "note": a.note, "active": a.active, "created_by": a.created_by}
+        return {"id": a.id, "symbol": a.symbol, "kind": a.kind, "threshold": a.threshold, "unit": k.unit,
+                "label": k.label.format(t=shown), "note": a.note, "active": a.active,
+                "created_by": a.created_by} | ({"split": split} if split else {})

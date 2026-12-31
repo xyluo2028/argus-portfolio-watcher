@@ -443,6 +443,8 @@ def alert_list(all_: Annotated[bool, typer.Option("--all")] = False, as_json: Js
             n = a.get("now") or {}
             now = ("" if not n else n["reason"] if "reason" in n else
                    f"{n['close']:,.2f} · " + ("at the level" if n["side"] == "at" else f"{abs(n['distance_pct'] or 0):.1f}% {n['side']}"))
+            if (a.get("split") or {}).get("status") == "adjusted":
+                now = " · ".join(filter(None, (now, a["split"]["text"])))
             t.add_row(str(a["id"]), a["symbol"], a["label"] + ("" if a["active"] else " (off)"), now,
                       (a.get("last_fired") or {}).get("session_date", ""), a["note"] or "")
         console.print(t)

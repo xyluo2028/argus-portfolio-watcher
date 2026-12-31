@@ -228,7 +228,8 @@ class AlertEvent(Base):
     ts: Mapped[datetime] = mapped_column(default=utcnow)
     value: Mapped[float | None] = mapped_column(Float)
     message: Mapped[str] = mapped_column(Text)
-    # What a moving-average alert compared: {period, session, close, sma, since}; None for other kinds
+    # What a moving-average alert compared: {period, session, close, sma, since}; {split} for a price alert
+    # judged on a level adjusted for a split (alerts.split_basis); None otherwise
     detail: Mapped[dict | None] = mapped_column(JSON)
 
 
