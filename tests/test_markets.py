@@ -1321,3 +1321,49 @@ def test_brief_and_market_context_carry_the_futures_settle_and_overnight(make_ar
     assert m["errors"] == {} and m["fetched_at"]
     g = a.market_context()["gauges"][0]
     assert (g["returns"]["1D"], g["extended"]) == (oil["change_pct"], oil["extended"])
+
+
+def test_breadth_is_never_the_500_largest_when_large_companies_have_no_price(make_argus, monkeypatch):
+    """B-309: after a build that lost the first quote batches, breadth covered the next 500 companies."""
+    import time
+
+    a = make_argus()
+    asked, no_answer = [], set()
+
+    def quote_rows(symbols, fields, *_a):
+        if fields == mc.QUOTE_FIELDS:
+            return []
+        asked.append(symbols)
+        return [_row(s, 10, 9, 10, 9, 8, 7, 20, 5) for s in symbols if s not in no_answer]
+    monkeypatch.setattr(a.macro, "quote_rows", quote_rows)
+    for name in ("closes", "treasury_curve", "fomc_meetings", "economic_calendar"):
+        monkeypatch.setattr(a.macro, name, lambda *_a, **_k: None)
+
+    def universe(lost):
+        rows = [{"symbol": f"S{i}", "market_cap": None if i in lost else 1e12 - i, "price": None if i in lost else 10.0,
+                 "otc": False, "quote_type": "EQUITY"} for i in range(1000)]
+        a.screener._mem = {"rows": rows, "prices_failed": [f"S{i}" for i in lost], "prices_ts": time.time(),
+                           "fundamentals_ts": time.time(), "fundamentals_at": "x", "fiscal_year": 2025}
+
+    universe(range(400))
+    out = a.market_context()
+    assert out["breadth"]["stocks"] is None and out["fear_greed"] is None and not asked
+    assert "no price for about 400 of the 500 largest" in out["errors"]["breadth"]
+
+    for lost in (range(1000), range(600, 700)):  # none at all; only companies beyond the 500 largest
+        universe(lost)
+        out = a.market_context()
+        assert ("breadth" in out["errors"]) == (len(lost) == 1000)
+    assert out["breadth"]["stocks"]["count"] == out["breadth"]["stocks"]["universe"] == 500
+    assert out["fear_greed"]["components"][1]["detail"] == "100% of the 500 largest stocks above their 50-day average"
+
+    no_answer.update(f"S{i}" for i in range(100))  # one batch of the breadth quotes themselves (B-298)
+    out = a.market_context()
+    s, parts = out["breadth"]["stocks"], out["fear_greed"]["components"]
+    assert (s["count"], s["universe"], s["pct_above_50d"]) == (400, 500, 100)
+    assert "no price for 100 of the 500 largest" in out["errors"]["breadth"]
+    assert [("the 400 stocks with a price among the 500 largest" in p["detail"]) for p in parts] == [True, True]
+
+    no_answer.update(f"S{i}" for i in range(300))
+    out = a.market_context()
+    assert out["breadth"]["stocks"] is None and "only 200 of the 500 largest" in out["errors"]["breadth"]

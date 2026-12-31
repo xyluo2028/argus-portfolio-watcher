@@ -156,7 +156,7 @@ export function Markets() {
         <div className="card">
           <h2>Breadth <span className="muted small">· is the rally broad or narrow?</span></h2>
           {b.stocks ? <StockCounts s={b.stocks} /> : (
-            <p className="muted small">Counts over the 500 largest US stocks appear once the screener's universe is built (Screener page).</p>
+            <p className="muted small">No counts over the 500 largest US stocks: {m.errors.breadth ?? "the screener's universe isn't built yet (Screener page)"}.</p>
           )}
           <h3 className="sub">Proxies</h3>
           <div className="table-wrap">
@@ -376,7 +376,7 @@ function StockCounts({ s }: { s: StockBreadth }) {
   );
   return (
     <>
-      <p className="small muted" style={{ marginTop: 0 }}>{s.count} largest US-listed stocks{s.as_of ? ` · ${nyTime(s.as_of)}` : ""}</p>
+      <p className="small muted" style={{ marginTop: 0 }}>{s.count < s.universe ? `${s.count} of the ${s.universe}` : s.count} largest US-listed stocks{s.as_of ? ` · ${nyTime(s.as_of)}` : ""}</p>
       <Split label="Advancers vs decliners" left={s.advancers} right={s.decliners} mid={s.unchanged}
              leftLabel={`${s.advancers} up`} rightLabel={`${s.decliners} down${s.unchanged ? ` (${s.unchanged} flat)` : ""}`} />
       <Split label="vs 50-day average" left={s.above_50d} right={s.below_50d}

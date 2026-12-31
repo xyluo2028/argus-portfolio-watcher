@@ -71,6 +71,7 @@ QUARTERLY = ("revenue", "operating_income", "net_income", "eps_diluted")
 FUNDAMENTALS_MAX_AGE_S = 7 * 24 * 3600
 MAX_SKIPPED_FRAMES = 0.2  # share of a build's frames SEC may fail on before the build counts as failed
 PRICES_MAX_AGE_S = 4 * 3600
+PRICES_RETRY_S = 5 * 60  # after a refresh in which some of Yahoo's quote batches failed (B-309)
 UNIVERSE_VERSION = 5  # bump when a build's figures change, so a saved universe is rebuilt (B-265, B-270, B-274, B-279, B-282)
 TWELVE_WEEK_DAYS = range(80, 87)  # start to end; a 13-week quarter is 90, a calendar one 89-91
 COMMON_TYPES = {"Common Stock", "REIT", "MLP"}  # Finnhub's types for a company's own shares or units (ADRs are a ratio of them)
@@ -613,13 +614,21 @@ def build_rows(tickers: list[dict], annual: dict[str, dict[int, float]], prior: 
     return rows
 
 
+def kept_quotes(rows: list[dict], priced_at: str | None) -> dict[str, dict]:
+    """{symbol: quote} for add_prices from rows that already have a price, for when Yahoo doesn't answer.
+    `price_at` is when that price was fetched."""
+    return {r["symbol"]: {k: r.get(k) for k in ("price", "market_cap", "market_cap_source", "exchange", "otc", "quote_type")}
+            | {"price_at": r.get("price_at") or priced_at} for r in rows if r.get("price") is not None}
+
+
 def add_prices(rows: list[dict], quotes: dict[str, dict], sec_shares: dict[str, float] | None = None) -> list[dict]:
     """Price, market cap, exchange and the valuation ratios that need them. `sec_shares` are the shares
-    outstanding of the companies Yahoo gives no market cap for (ScreenerService._shares_yahoo_lacks)."""
+    outstanding of the companies Yahoo gives no market cap for (ScreenerService._shares_yahoo_lacks).
+    A row whose price is an earlier one (kept_quotes) has `price_at`."""
     out = []
     for r in rows:
         q = quotes.get(r["symbol"]) or {}
-        mcap, source = q.get("market_cap"), "yahoo"
+        mcap, source = q.get("market_cap"), q.get("market_cap_source") or "yahoo"
         if mcap is None and q.get("price") and r["symbol"] in (sec_shares or {}):
             mcap, source = q["price"] * sec_shares[r["symbol"]], "sec shares x price"
         # No P/E on a loss per share either (B-192: ESRT's -0.01 TTM diluted EPS; B-195: LYV's profit
@@ -635,11 +644,14 @@ def add_prices(rows: list[dict], quotes: dict[str, dict], sec_shares: dict[str, 
         pe_ttm = None if pe_ttm is not None and pe_ttm < 1 and r.get("revenue_ttm") is None else pe_ttm
         r = r | {"price": q.get("price"), "market_cap": mcap,
                  "market_cap_source": source if mcap is not None else None, "exchange": q.get("exchange"),
-                 "otc": q.get("exchange_code") in OTC_CODES, "quote_type": q.get("quote_type"),
+                 "otc": q["otc"] if "otc" in q else q.get("exchange_code") in OTC_CODES, "quote_type": q.get("quote_type"),
                  "pe": pe, "pe_ttm": pe_ttm,
                  "ps": _div(mcap, r["revenue"]) if (r.get("revenue") or 0) > 0 else None,
                  "pb": _div(mcap, r["equity"]) if (r.get("equity") or 0) > 0 else None,
                  "fcf_yield_pct": _pct(r.get("fcf"), mcap)}
+        r.pop("price_at", None)
+        if q.get("price_at"):
+            r["price_at"] = q["price_at"]
         out.append(r)
     return out
 
@@ -720,14 +732,43 @@ class ScreenerService:
         rows = [r for r in u["rows"] if r.get("market_cap") and not r.get("otc") and r.get("quote_type") == "EQUITY"]
         return [r["symbol"] for r in sorted(rows, key=lambda r: -r["market_cap"])[:n]]
 
-    def status(self) -> dict:
+    def largest_unpriced(self, n: int) -> int:
+        """About how many of the n largest companies `largest` leaves out because their quotes failed and
+        there's no earlier price. Their size isn't known, so they count by their place in SEC's list, which
+        runs from the largest company down."""
         u = self.load()
-        if not u:
+        failed = set((u or {}).get("prices_failed", []))
+        if not failed:
+            return 0
+        seen = unpriced = 0
+        for r in u["rows"]:
+            unknown = r["symbol"] in failed and r.get("price") is None
+            unpriced += unknown
+            seen += unknown or bool(r.get("market_cap") and not r.get("otc") and r.get("quote_type") == "EQUITY")
+            if seen == n:
+                break
+        return unpriced
+
+    def prices_due(self) -> bool:
+        """Whether to fetch prices again: they are old, or the last refresh lost some and that's a while ago."""
+        u = self.load() or {}
+        age = time.time() - u.get("prices_ts", 0)
+        return age > (PRICES_RETRY_S if u.get("prices_failed") else PRICES_MAX_AGE_S)
+
+    def status(self) -> dict:
+        """`built` once prices have been fetched too: until then every market-cap screen has 0 matches (B-272).
+        `prices_not_current` counts the companies whose quotes failed at the last refresh, `prices_missing`
+        those of them with no earlier price either; `prices_stale` while there are any."""
+        u = self.load()
+        if not u or "prices_ts" not in u:
             return {"built": False}
+        failed = set(u.get("prices_failed", []))
         return {"built": True, "fundamentals_at": u["fundamentals_at"], "prices_at": u.get("prices_at"),
                 "fiscal_year": u["fiscal_year"], "fiscal_years": u.get("fiscal_years", [u["fiscal_year"]]), "companies": len(u["rows"]),
                 "stale": u.get("version") != UNIVERSE_VERSION or time.time() - u["fundamentals_ts"] > FUNDAMENTALS_MAX_AGE_S,
-                "prices_stale": time.time() - u.get("prices_ts", 0) > PRICES_MAX_AGE_S,
+                "prices_stale": bool(failed) or time.time() - u["prices_ts"] > PRICES_MAX_AGE_S,
+                "prices_not_current": len(failed),
+                "prices_missing": sum(r["symbol"] in failed and r.get("price") is None for r in u["rows"]) if failed else 0,
                 "skipped_frames": u.get("skipped_frames", [])}
 
     def build(self, progress: Callable[[str], None] = lambda _: None, today: date | None = None) -> dict:
@@ -972,6 +1013,12 @@ class ScreenerService:
         universe = {"version": UNIVERSE_VERSION, "fiscal_year": years_used.most_common(1)[0][0],  # most companies' year
                     "fiscal_years": sorted(years_used), "fundamentals_at": datetime.now(UTC).isoformat(),
                     "fundamentals_ts": time.time(), "rows": rows, "skipped_frames": skipped}
+        old = self.load()
+        if old and "prices_ts" in old:  # the earlier prices stand until the new ones are in, and where those fail
+            ciks = {r["symbol"]: r["cik"] for r in rows}
+            same = [r for r in old["rows"] if ciks.get(r["symbol"]) == r.get("cik")]
+            universe |= {"rows": add_prices(rows, kept_quotes(same, old.get("prices_at"))),
+                         "prices_at": old.get("prices_at"), "prices_ts": 0}
         self._save(universe)
         return self.refresh_prices(progress)
 
@@ -1054,9 +1101,15 @@ class ScreenerService:
         if not u:
             raise RuntimeError("Build the universe first.")
         progress(f"prices for {len(u['rows'])} companies")
-        quotes = self.yahoo.market_caps([r["symbol"] for r in u["rows"]])
+        quotes, failed = self.yahoo.market_caps([r["symbol"] for r in u["rows"]])
         shares = self._shares_yahoo_lacks(u["rows"], quotes, datetime.now(UTC).date())
-        u = u | {"rows": add_prices(u["rows"], quotes, shares), "prices_at": datetime.now(UTC).isoformat(), "prices_ts": time.time()}
+        if failed:
+            kept = kept_quotes([r for r in u["rows"] if r["symbol"] in failed], u.get("prices_at"))
+            log.warning("screener: no current price for %s of %s companies, %s keep an earlier one; asking again in %s minutes",
+                        len(failed), len(u["rows"]), len(kept), PRICES_RETRY_S // 60)
+            quotes = kept | quotes
+        u = u | {"rows": add_prices(u["rows"], quotes, shares), "prices_failed": sorted(failed), "prices_ts": time.time(),
+                 "prices_at": datetime.now(UTC).isoformat() if len(failed) < len(u["rows"]) else u.get("prices_at")}
         self._save(u)
         return self.status()
 

@@ -1041,7 +1041,12 @@ class Argus:
         st = self.screener.status()
         if not st["built"] or st["stale"]:
             self._screener_job()
-        elif st["prices_stale"]:
+        elif self.screener.prices_due():
+            self._screener_job(prices_only=True)
+
+    def retry_screener_prices(self) -> None:
+        """Fetch the screener's prices again a few minutes after a refresh that lost some (B-309)."""
+        if self.screener.status().get("prices_not_current") and self.screener.prices_due():
             self._screener_job(prices_only=True)
 
     def _warm_history(self) -> None:
@@ -1921,7 +1926,7 @@ class Argus:
                     "rows": []}
         if status["stale"] and retry:
             self._screener_job()
-        elif status["prices_stale"] and retry:
+        elif self.screener.prices_due() and retry:
             self._screener_job(prices_only=True)
         try:
             result = screener_mod.screen(self.screener.load()["rows"], filters or {}, sort, descending,
@@ -1939,10 +1944,17 @@ class Argus:
         over the 500 largest US stocks plus proxies; the Treasury yield curve; FOMC meetings and major
         US economic releases. Sources fetch in parallel and fail independently (`errors`)."""
         def stocks():
-            universe = self.screener.largest(context_mod.BREADTH_UNIVERSE)
+            n = context_mod.BREADTH_UNIVERSE
+            if context_mod.breadth_gap(unpriced := self.screener.largest_unpriced(n), n):
+                raise RuntimeError(f"the screener has no price for about {unpriced} of the {n} largest companies "
+                                   "(Yahoo's quotes failed), asked for again every few minutes")
+            universe = self.screener.largest(n)
             if not universe:
                 raise RuntimeError(self.screener_waiting_note())
-            return context_mod.stock_breadth(self.macro.quote_rows(universe, context_mod.BREADTH_FIELDS))
+            got = context_mod.stock_breadth(self.macro.quote_rows(universe, context_mod.BREADTH_FIELDS), len(universe))
+            if got and got["count"] < len(universe) * context_mod.MIN_BREADTH_SHARE:
+                raise RuntimeError(f"Yahoo gave prices for only {got['count']} of the {len(universe)} largest stocks")
+            return got
         got = self._market_fetch({"curve": self.macro.treasury_curve, "fomc": self.macro.fomc_meetings,
                                   "events": lambda: self.macro.economic_calendar(21), "breadth": stocks})
         # The calendar comes back with a note when some of its days failed: shown, but not as a total loss (B-156).
@@ -1955,6 +1967,10 @@ class Argus:
         details = {k: str(e) for k, (_, e) in got.items() if e and str(e) != errors[k]}
         if events_note and "events" not in errors:
             errors["events"] = events_note
+        counts = got["breadth"][0]
+        if counts and context_mod.breadth_gap(gap := counts["universe"] - counts["count"], counts["universe"]):
+            errors["breadth"] = (f"Yahoo gave no price for {gap} of the {counts['universe']} largest stocks, so the counts "
+                                 f"and the fear & greed parts that use them cover the other {counts['count']}")
         if out.get("calendar") is not None:  # shown on the calendar card itself, by the days it's about (B-135)
             out["calendar"]["warning"] = events_note
         return out | {"errors": errors, "error_details": details}

@@ -583,7 +583,8 @@ export interface MacroBrief {
 }
 
 export interface StockBreadth {
-  count: number; as_of: string | null; advancers: number; decliners: number; unchanged: number;
+  /** Stocks counted, of the `universe` largest asked for: fewer when Yahoo gave no price for some (B-309). */
+  count: number; universe: number; as_of: string | null; advancers: number; decliners: number; unchanged: number;
   above_50d: number; below_50d: number; pct_above_50d: number | null;
   above_200d: number; below_200d: number; pct_above_200d: number | null;
   new_highs: number; new_lows: number; pct_new_highs: number | null; pct_new_lows: number | null;
@@ -636,7 +637,9 @@ export interface ScreenerStatus {
   started_at?: string | null; waiting?: string | null;
   // the last build's failure and when, until one succeeds (B-257); skipped_frames: SEC frames a build went without
   last_error?: string | null; last_error_at?: string | null; skipped_frames?: string[];
-  fundamentals_at?: string; prices_at?: string; fields: Record<string, { label: string; unit: "$" | "%" | "x"; period: "fy" | "quarter" | "ttm" | "mrq" | null }>;
+  // companies whose last price fetch failed, and those of them without an earlier price either (B-309)
+  prices_not_current?: number; prices_missing?: number;
+  fundamentals_at?: string; prices_at?: string | null; fields: Record<string, { label: string; unit: "$" | "%" | "x"; period: "fy" | "quarter" | "ttm" | "mrq" | null }>;
 }
 export type ScreenRow = Record<string, number | string | boolean | null> & { symbol: string; name: string | null; exchange: string | null };
 // excluded_no_ttm: rows dropped only for a quarter/TTM figure they lack (stale latest quarter or no TTM)

@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 from argus.providers.base import Bar, ProviderError, Quote
@@ -61,6 +62,11 @@ YAHOO_FUND_SECTORS = {
 
 QUOTE_URL = "https://query1.finance.yahoo.com/v7/finance/quote"
 QUOTE_BATCH = 100  # symbols per request on Yahoo's quote endpoint
+# Pauses before failed quote batches are asked for again: once where a page waits, longer in the screener's
+# background build. When Yahoo rate-limits the auth crumb, every request gets a 401 for up to a minute (B-298).
+PAGE_RETRY_PAUSES_S = (2.0,)
+BUILD_RETRY_PAUSES_S = (2.0, 10.0, 30.0)
+MAX_BATCH_RETRY_FAILURES = 3  # in a row, and Yahoo is down or refusing us: stop asking
 INFO_TTL_S = 6 * 3600
 FUND_TYPES = ("ETF", "MUTUALFUND")
 
@@ -113,13 +119,55 @@ class YahooProvider:
             params = {"symbols": ",".join(symbols[i:i + QUOTE_BATCH]), "fields": fields}
             for attempt in (1, 2):  # once more: the first requests of a process can race for the auth crumb
                 try:
-                    rows += YfData().get(QUOTE_URL, params=params).json()["quoteResponse"]["result"]
+                    r = YfData().get(QUOTE_URL, params=params)
+                    if r.status_code >= 400:  # its JSON says no more than KeyError('quoteResponse') would
+                        raise RuntimeError(f"HTTP {r.status_code} from Yahoo")
+                    rows += r.json()["quoteResponse"]["result"]
                     break
                 except Exception as e:  # noqa: BLE001 - network, auth crumb, or a changed payload
                     if attempt == 2:
                         raise ProviderError(f"yahoo quote batch: {e}") from e
                     time.sleep(0.5)
         return rows
+
+    @classmethod
+    def quote_batches(cls, symbols: list[str], fields: str, workers: int = 1,
+                      pauses: tuple[float, ...] = PAGE_RETRY_PAUSES_S) -> tuple[list[dict], dict[str, ProviderError]]:
+        """The quote rows of the batches that answered, and {symbol: error} for those that didn't (a symbol
+        Yahoo doesn't know is in neither). The first batch goes alone: parallel first requests race for the
+        auth crumb, and each 401 makes yfinance drop the crumb the others are using (B-309: the 400 largest
+        companies lost). Failed batches are asked for again, one at a time, once the others are done, after each
+        of `pauses`."""
+        chunks = [symbols[i:i + QUOTE_BATCH] for i in range(0, len(symbols), QUOTE_BATCH)]
+        got: dict[int, list[dict]] = {}
+        errors: dict[int, ProviderError] = {}
+
+        def one(i: int) -> bool:
+            try:
+                got[i] = cls._quote_rows(chunks[i], fields)
+            except ProviderError as e:
+                errors[i] = e
+                return False
+            errors.pop(i, None)
+            return True
+
+        if chunks:
+            one(0)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(one, range(1, len(chunks))))
+        for pause in pauses:
+            if not errors:
+                break
+            log.warning("%s of %s quote batches failed, asking again: %s", len(errors), len(chunks), errors[min(errors)])
+            time.sleep(pause)
+            in_a_row = 0
+            for i in sorted(errors):
+                in_a_row = 0 if one(i) else in_a_row + 1
+                if in_a_row == MAX_BATCH_RETRY_FAILURES:
+                    break
+        if errors:
+            log.warning("%s of %s quote batches still failed: %s", len(errors), len(chunks), errors[min(errors)])
+        return [r for i in sorted(got) for r in got[i]], {s: e for i, e in errors.items() for s in chunks[i]}
 
     def get_quotes(self, symbols: list[str], native: bool = False) -> dict[str, Quote]:
         """`native` takes Yahoo's own symbols as given (e.g. foreign listings like 2330.TW).
@@ -145,26 +193,15 @@ class YahooProvider:
                              source=self.name, delayed=False)
         return out
 
-    def market_caps(self, symbols: list[str]) -> dict[str, dict]:
-        """Price, market cap, exchange and quote type for Yahoo symbols as given, 100 per request.
-        Batches run 4 at a time; a failed batch just leaves its symbols out."""
+    def market_caps(self, symbols: list[str]) -> tuple[dict[str, dict], set[str]]:
+        """Price, market cap, exchange and quote type for Yahoo symbols as given, 100 per request, 4 at a
+        time; and the symbols whose batch failed (see quote_batches)."""
         fields = "regularMarketPrice,marketCap,exchange,fullExchangeName,quoteType,currency"
-        chunks = [symbols[i:i + QUOTE_BATCH] for i in range(0, len(symbols), QUOTE_BATCH)]
-
-        def one(chunk):
-            try:
-                return self._quote_rows(chunk, fields)
-            except ProviderError as e:
-                log.info("%s", e)
-                return []
-        from concurrent.futures import ThreadPoolExecutor
-
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            rows = [r for batch in pool.map(one, chunks) for r in batch]
+        rows, failed = self.quote_batches(symbols, fields, workers=4, pauses=BUILD_RETRY_PAUSES_S)
         return {r["symbol"]: {"price": _px(r.get("regularMarketPrice")), "market_cap": _num(r.get("marketCap")),
                               "exchange": r.get("fullExchangeName") or r.get("exchange"), "exchange_code": r.get("exchange"),
                               "quote_type": r.get("quoteType"), "currency": r.get("currency")}
-                for r in rows if r.get("symbol")}
+                for r in rows if r.get("symbol")}, set(failed)
 
     def _quotes_one_by_one(self, symbols: list[str], native: bool) -> dict[str, Quote]:
         yf = _yf()

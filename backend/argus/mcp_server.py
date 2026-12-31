@@ -428,7 +428,10 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
         this page; pass offset (with the same filters and sort) for the next one. symbols: only these
         companies (share classes as BRK.B or BRK-B); symbols_not_matched lists the ones not returned
         (not in the universe, OTC without include_otc, or failing a filter).
-        The first call may start building the universe (status.building); call again in a minute."""
+        The first call may start building the universe (status.building); call again in a minute.
+        status.prices_not_current counts the companies whose latest price fetch failed (retried within minutes): they
+        show an earlier price (row price_at says from when), or none (status.prices_missing) and then fail
+        every price, market cap and valuation filter."""
         return argus.screen_stocks(filters, sort, descending, limit, include_otc, offset, symbols)
 
     @mcp.tool(annotations=READ)

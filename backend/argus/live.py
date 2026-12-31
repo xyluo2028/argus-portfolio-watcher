@@ -39,6 +39,7 @@ REST_INTERVAL_S = 60
 SESSION_CHECK_S = 30
 FLUSH_INTERVAL_S = 10
 EVENTS_REFRESH_S = 6 * 3600
+SCREENER_CHECK_S = 60  # whether a price refresh that lost some companies is due again (B-309)
 WARM_CHECK_S = 15 * 60
 WARM_START_DELAY_S = 60  # let the first quotes and page loads go first
 
@@ -66,6 +67,7 @@ class LiveHub:
         self._tasks = [asyncio.create_task(self._session_loop(), name="argus-session"),
                        asyncio.create_task(self._flush_loop(), name="argus-flush"),
                        asyncio.create_task(self._events_loop(), name="argus-events"),
+                       asyncio.create_task(self._screener_loop(), name="argus-screener"),
                        asyncio.create_task(self._warm_loop(), name="argus-warm")]
 
     async def stop(self) -> None:
@@ -188,6 +190,15 @@ class LiveHub:
             except Exception:  # noqa: BLE001 - provider hiccups: try again next cycle
                 log.exception("events refresh failed")
             await asyncio.sleep(EVENTS_REFRESH_S)
+
+    async def _screener_loop(self) -> None:
+        """Ask again for the prices a screener refresh lost, whether or not anyone opens a screen (B-309)."""
+        while True:
+            await asyncio.sleep(SCREENER_CHECK_S)
+            try:
+                await asyncio.to_thread(access.as_(access.SYSTEM, self.argus.retry_screener_prices))
+            except Exception:  # noqa: BLE001 - try again next cycle
+                log.exception("screener price retry failed")
 
     async def _warm_loop(self) -> None:
         """Warm the caches once at startup, then once after each session closes."""

@@ -271,7 +271,7 @@ class _FakeSec:
 
 class _FakeYahoo:
     def market_caps(self, symbols):
-        return {"AAA": {"price": 10.0, "market_cap": 4000.0, "quote_type": "EQUITY"}}
+        return {"AAA": {"price": 10.0, "market_cap": 4000.0, "quote_type": "EQUITY"}}, set()
 
 
 def test_net_income_is_the_parents_share():
@@ -1306,7 +1306,7 @@ def test_market_cap_from_sec_shares_where_yahoo_has_none(tmp_path):
     class Yahoo:
         def market_caps(self, symbols):
             return {s: {"price": 10.0, "market_cap": 777.0 if s == "HAS" else None,
-                        "quote_type": "ETF" if s == "FUND" else "EQUITY"} for s in symbols}
+                        "quote_type": "ETF" if s == "FUND" else "EQUITY"} for s in symbols}, set()
 
         def get_history(self, symbol, start, end, interval="1d"):
             asked.append(symbol)
@@ -1353,3 +1353,93 @@ def test_market_cap_lookups_are_capped(tmp_path, monkeypatch):
     svc = sc.ScreenerService(tmp_path, sec, yahoo, directory)
     quotes = {f"S{c}": {"price": 1.0, "market_cap": None, "quote_type": "EQUITY"} for c in range(5)}
     assert svc._shares_yahoo_lacks([{"symbol": f"S{c}", "cik": c} for c in range(5)], quotes, today) == {"S0": 5.0, "S1": 5.0}
+
+
+# -- quote batches that fail during a refresh (B-309) -----------------------------------
+class _FlakyYahoo:
+    """Quotes for every symbol but those in `failed`."""
+    def __init__(self):
+        self.failed, self.price = set(), 10.0
+
+    def market_caps(self, symbols):
+        return {s: {"price": self.price, "market_cap": self.price * 100, "exchange": "NasdaqGS", "exchange_code": "NMS",
+                    "quote_type": "EQUITY"} for s in symbols if s not in self.failed}, self.failed & set(symbols)
+
+
+def _bare_universe(svc, symbols=("BIG", "MID", "NEW")):
+    svc._save({"version": sc.UNIVERSE_VERSION, "fiscal_year": 2025, "fundamentals_at": "", "fundamentals_ts": 1e12, "rows": [
+        {"symbol": s, "cik": i, "revenue": 500.0, "net_income": 100.0, "equity": 100.0, "fcf": 5.0} for i, s in enumerate(symbols)]})
+
+
+def test_failed_prices_keep_the_previous_ones_and_are_due_again_soon(tmp_path, monkeypatch):
+    yahoo = _FlakyYahoo()
+    svc = sc.ScreenerService(tmp_path, None, yahoo)
+    _bare_universe(svc)
+    assert svc.status() == {"built": False}  # no prices yet: not ready to screen (B-272)
+    yahoo.failed = {"NEW"}
+    svc.refresh_prices()
+    first_at = svc.status()["prices_at"]
+    yahoo.failed, yahoo.price = {"BIG", "NEW"}, 20.0
+    st = svc.refresh_prices()
+    rows = {r["symbol"]: r for r in svc.load()["rows"]}
+    assert (rows["BIG"]["price"], rows["BIG"]["pe"], rows["BIG"]["price_at"], rows["BIG"]["otc"]) == (10.0, 10.0, first_at, False)
+    assert rows["MID"]["price"] == 20.0 and "price_at" not in rows["MID"] and rows["NEW"]["price"] is None
+    assert (st["prices_not_current"], st["prices_missing"], st["prices_stale"]) == (2, 1, True)
+
+    assert not svc.prices_due()  # not at once, but long before the usual 4 hours
+    now = sc.time.time()
+    monkeypatch.setattr(sc.time, "time", lambda: now + sc.PRICES_RETRY_S + 1)
+    assert svc.prices_due()
+    yahoo.failed = {"BIG", "MID", "NEW"}  # nothing answers: the prices are as old as they were
+    before = st["prices_at"]
+    st = svc.refresh_prices()
+    assert st["prices_at"] == before and st["prices_not_current"] == 3
+    assert {r["symbol"]: r.get("price_at") for r in svc.load()["rows"]} == {"BIG": first_at, "MID": before, "NEW": None}
+
+    yahoo.failed = set()
+    st = svc.refresh_prices()
+    assert (st["prices_not_current"], st["prices_missing"], st["prices_stale"]) == (0, 0, False) and not svc.prices_due()
+    recovered = svc.load()["rows"]
+    _bare_universe(svc)
+    svc.refresh_prices()
+    assert recovered == svc.load()["rows"]  # exactly the rows of a refresh that never failed
+
+
+def test_a_rebuild_keeps_the_previous_prices_until_new_ones_are_in(tmp_path):
+    class Yahoo(_FakeYahoo):
+        seen = None
+
+        def market_caps(self, symbols):
+            self.seen = svc.status()["built"] and [r["price"] for r in svc.load()["rows"]]
+            return super().market_caps(symbols) if not self.down else ({}, set(symbols))
+
+    yahoo = Yahoo()
+    yahoo.down = False
+    svc = sc.ScreenerService(tmp_path, _FakeSec(), yahoo)
+    svc.build(today=date(2026, 10, 24))
+    assert yahoo.seen is False  # a first build isn't built until its prices are in
+    yahoo.down = True
+    st = svc.build(today=date(2026, 10, 24))
+    assert yahoo.seen == [10.0]
+    row = svc.load()["rows"][0]
+    assert row["price"] == 10.0 and row["market_cap"] == 4000.0 and row["pe"] == 20 and row["price_at"] == st["prices_at"]
+    assert (st["built"], st["prices_not_current"], st["prices_missing"]) == (True, 1, 0)
+
+
+def test_lost_prices_are_fetched_again_without_a_screen(make_argus, monkeypatch):
+    a = make_argus()
+    a.screener.yahoo = yahoo = _FlakyYahoo()
+    _bare_universe(a.screener)
+    yahoo.failed = {"BIG"}
+    a.screener.refresh_prices()
+    assert a.screen_stocks()["status"]["prices_missing"] == 1
+    a.retry_screener_prices()
+    assert not a.job_running("screener")  # a few minutes first
+    yahoo.failed = set()
+    a.screener._mem["prices_ts"] -= sc.PRICES_RETRY_S + 1
+    a.retry_screener_prices()
+    _wait(lambda: not a.job_running("screener"))
+    assert a.screener_status()["prices_not_current"] == 0 and a.screen_stocks()["matches"] == 3
+    a.screener._mem["prices_ts"] = 1  # merely old: the next screen refreshes them, not the retry
+    a.retry_screener_prices()
+    assert not a.job_running("screener")

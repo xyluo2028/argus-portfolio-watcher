@@ -27,6 +27,7 @@ log = logging.getLogger("argus.macro")
 
 # Treasury retired its `daily-treasury-rates.csv/{year}/all` export in late 2026 (404, B-219); its rate pages
 # now read static files: one CSV per year and one for the current month, same columns as before.
+PARTIAL_TTL_S = 30  # quote rows some batches are missing from
 TREASURY_BASE = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
 TREASURY_YEAR_URL = TREASURY_BASE + "daily-treasury-rate-archives/par-yield-curve-rates-{year}.csv"
 TREASURY_MONTH_URL = TREASURY_BASE + "current-month/par-yield-curve/csv/current-month.csv"
@@ -139,11 +140,18 @@ class MacroProvider:
         return self._memo(f"intraday:{','.join(symbols)}:{period}:{interval}", 5 * 60, fetch)
 
     def quote_rows(self, symbols: list[str], fields: str, ttl: float = 5 * 60) -> list[dict]:
-        """Yahoo batch quote rows (100 symbols per request) for a fixed list, e.g. the breadth universe."""
+        """Yahoo batch quote rows (100 symbols per request) for a fixed list, e.g. the breadth universe.
+        When some batches fail (B-298) the rows of the others come back, kept only briefly; an error when all do."""
         from argus.providers.yahoo import YahooProvider
 
-        return self._memo(f"quotes:{len(symbols)}:{hash(tuple(symbols))}:{fields}", ttl,
-                          lambda: YahooProvider._quote_rows(symbols, fields))
+        def fetch():
+            rows, failed = YahooProvider.quote_batches(symbols, fields)
+            if failed and not rows:
+                raise next(iter(failed.values()))
+            return rows, failed
+
+        return self._memo(f"quotes:{len(symbols)}:{hash(tuple(symbols))}:{fields}",
+                          lambda got: min(ttl, PARTIAL_TTL_S) if got[1] else ttl, fetch)[0]
 
     # -- Treasury curve ----------------------------------------------------------------------
     def treasury_curve(self) -> dict[date, dict[str, float]]:

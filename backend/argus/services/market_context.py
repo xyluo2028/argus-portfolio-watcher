@@ -56,6 +56,10 @@ LIVE_FROM = time(9, 30)  # from the US open to the settle a futures quote is the
 FG_COMPONENTS = {"momentum": "Market momentum", "strength": "Price strength", "breadth": "Price breadth",
                  "volatility": "Volatility", "term": "Volatility term structure",
                  "safe_haven": "Safe-haven demand", "junk": "Junk bond demand"}
+# Breadth over the largest stocks says it's incomplete once more than this share of them has no price, and
+# isn't given at all below MIN_BREADTH_SHARE (B-309).
+MAX_BREADTH_GAP = 0.05
+MIN_BREADTH_SHARE = 0.5
 # Price strength reaches 0 or 100 when net new highs (highs minus lows) are this share of the universe.
 STRENGTH_FULL = 0.10
 FG_LABELS = [(25, "Extreme fear"), (45, "Fear"), (55, "Neutral"), (75, "Greed"), (101, "Extreme greed")]
@@ -288,8 +292,13 @@ def _num(v) -> float | None:
     return float(v) if isinstance(v, (int, float)) and v == v and v > 0 else None
 
 
-def stock_breadth(rows: list[dict]) -> dict | None:
-    """Counts over Yahoo quote rows (largest company first). A new 52-week high is a session high at
+def breadth_gap(missing: int, universe: int) -> bool:
+    """Whether so many of the largest stocks have no price that breadth isn't theirs any more."""
+    return missing > universe * MAX_BREADTH_GAP
+
+
+def stock_breadth(rows: list[dict], universe: int | None = None) -> dict | None:
+    """Counts over Yahoo quote rows (largest company first), of the `universe` stocks asked for. A new 52-week high is a session high at
     the 52-week high; the averages are Yahoo's 50- and 200-day averages of the close."""
     n = adv = dec = 0
     above = {50: 0, 200: 0}
@@ -324,7 +333,7 @@ def stock_breadth(rows: list[dict]) -> dict | None:
         return None
     share = lambda k, of: k / of * 100 if of else None  # noqa: E731
     return {
-        "count": n,
+        "count": n, "universe": universe or n,
         "as_of": datetime.fromtimestamp(last_t, UTC).isoformat() if last_t else None,
         "advancers": adv, "decliners": dec, "unchanged": n - adv - dec,
         "above_50d": above[50], "below_50d": have[50] - above[50], "pct_above_50d": share(above[50], have[50]),
@@ -373,6 +382,12 @@ def fg_label(score: float) -> str:
     return next(label for top, label in FG_LABELS if score < top)
 
 
+def _largest(breadth: dict) -> str:
+    """Which stocks the counts cover: the largest ones asked for, less those without a price."""
+    n, of = breadth["count"], breadth.get("universe") or breadth["count"]
+    return f"the {n} largest stocks" if n >= of else f"the {n} stocks with a price among the {of} largest"
+
+
 def fear_greed(closes: dict[str, dict[date, float]], breadth: dict | None) -> dict | None:
     parts: list[dict] = []
 
@@ -392,10 +407,11 @@ def fear_greed(closes: dict[str, dict[date, float]], breadth: dict | None) -> di
         h, lo, n = breadth["new_highs"], breadth["new_lows"], breadth["count"]
         net = (h - lo) / n
         add("strength", min(100.0, max(0.0, 50 + 50 * net / STRENGTH_FULL)),
-            f"{h} new 52-week highs vs {lo} new lows (net {'+' if net >= 0 else '−'}{abs(net) * 100:.1f}% of {n})")
+            f"{h} new 52-week highs vs {lo} new lows (net {'+' if net >= 0 else '−'}{abs(net) * 100:.1f}% of "
+            f"{n if n >= (breadth.get('universe') or n) else _largest(breadth)})")
     if breadth and breadth["pct_above_50d"] is not None:
         add("breadth", breadth["pct_above_50d"],
-            f"{breadth['pct_above_50d']:.0f}% of the {breadth['count']} largest stocks above their 50-day average")
+            f"{breadth['pct_above_50d']:.0f}% of {_largest(breadth)} above their 50-day average")
     vix = closes.get("^VIX") or {}
     if vix:
         dev = _vs_average(_series(vix)[1], 50)

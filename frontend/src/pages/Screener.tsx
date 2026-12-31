@@ -63,6 +63,16 @@ function show(field: string, v: unknown, unit: string | undefined) {
   return v.toFixed(field === "debt_to_equity" || field === "current_ratio" ? 2 : 1);
 }
 
+// Yahoo's quotes failed for some companies: say how many, and what that does to the matches (B-309).
+function missingPrices(status: ScreenerStatus) {
+  const failed = status.prices_not_current ?? 0, none = status.prices_missing ?? 0, kept = failed - none;
+  const n = (v: number) => v.toLocaleString("en-US");
+  return [`${n(failed)} ${failed === 1 ? "company has" : "companies have"} no current price: Yahoo didn't answer.`,
+    kept > 0 && `${n(kept)} ${kept === 1 ? "shows" : "show"} an earlier price.`,
+    none > 0 && `${n(none)} ${none === 1 ? "has" : "have"} none, so market cap and valuation filters leave ${none === 1 ? "it" : "them"} out.`,
+    "Argus asks again within a few minutes."].filter(Boolean).join(" ");
+}
+
 const capitalize = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 export function Screener() {
@@ -217,6 +227,9 @@ export function Screener() {
                 The last rebuild failed ({res.status.last_error}); these figures are from the build of {res.status.fundamentals_at?.slice(0, 10)}.
               </p>
             )}
+            {(res.status.prices_not_current ?? 0) > 0 && (
+              <p className="warn-box small" role="status" style={{ margin: "0 0 8px" }}>{missingPrices(res.status)}</p>
+            )}
             {(res.excluded_no_ttm ?? 0) > 0 && (
               <p className="small muted" style={{ margin: "0 0 8px" }}
                  title="Their latest quarter in SEC's data is over 135 days old (a newer 10-Q isn't in SEC's XBRL frames yet) or they have no trailing-twelve-month figures, so quarter and TTM filters can't test them">
@@ -248,7 +261,7 @@ export function Screener() {
                     <tr key={r.symbol} style={{ cursor: "default" }}>
                       <td><Link to={`/t/${r.symbol.replace("-", ".")}`} className="sym">{r.symbol}</Link>
                         {r.quarter_stale && <span className="tag stale-qtr" title={staleNote(r)}>{r.latest_quarter}</span>}<span className="name" title={`${r.name ?? ""} · ${r.exchange ?? ""}`}>{r.name}</span></td>
-                      <td>{show("price", r.price, "$")}</td>
+                      <td title={typeof r.price_at === "string" ? `Price from ${nyTime(r.price_at)}: Yahoo didn't answer since` : undefined}>{show("price", r.price, "$")}</td>
                       {columns.map((c) => (
                         <td key={c} className={c.endsWith("growth_pct") || c === "revenue_growth_q_yoy_pct" ? tone(r[c] as number) : undefined}
                             title={cellTitle(fields[c]?.period, r)}>{show(c, r[c], fields[c]?.unit)}</td>

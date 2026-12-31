@@ -333,3 +333,74 @@ def test_single_symbol_fundamentals_add_price_cagr_and_fcf_margin(make_argus, fr
     assert m["cagr_3y_pct"] == pytest.approx((1.0002 ** 365.25 - 1) * 100, rel=0.02)  # ~7.6% a year
     assert m["cagr_5y_pct"] is None  # only 4 years of history
     assert set(a.fundamentals("x", ["cagr_3y_pct"])["metrics"]) == {"cagr_3y_pct"}
+
+
+# -- Yahoo quote batches that fail (B-309, B-298) ---------------------------------------
+def _batches(monkeypatch, fails):
+    """`_quote_rows` answers every symbol of a batch, unless fails(first symbol, nth call for it)."""
+    calls = []
+
+    def rows(symbols, fields):
+        calls.append(symbols[0])
+        if fails(symbols[0], calls.count(symbols[0])):
+            raise ProviderError("yahoo quote batch: HTTP 401 from Yahoo")
+        return [{"symbol": s, "regularMarketPrice": 10.0, "marketCap": 1e9} for s in symbols]
+
+    monkeypatch.setattr(YahooProvider, "_quote_rows", staticmethod(rows))
+    monkeypatch.setattr("argus.providers.yahoo.time.sleep", lambda s: None)
+    return calls
+
+
+SYMBOLS = [f"S{i:04}" for i in range(1000)]
+
+
+def test_failed_quote_batches_are_retried_after_the_others(monkeypatch, caplog):
+    first_four = {"S0000", "S0100", "S0200", "S0300"}
+    calls = _batches(monkeypatch, lambda s, nth: s in first_four and nth == 1)
+    quotes, failed = YahooProvider().market_caps(SYMBOLS)
+    assert list(quotes) == SYMBOLS and failed == set()     # in the order asked, as with no failure
+    assert calls[0] == "S0000" and calls[10:] == sorted(first_four)  # the first alone; the retries last
+    assert [r.levelname for r in caplog.records if "HTTP 401" in r.message] == ["WARNING"]
+
+    calls = _batches(monkeypatch, lambda s, nth: False)
+    assert YahooProvider().market_caps(SYMBOLS) == (quotes, set()) and len(calls) == 10
+
+
+def test_quote_batches_that_keep_failing_are_named(monkeypatch):
+    _batches(monkeypatch, lambda s, nth: s in ("S0000", "S0500"))
+    quotes, failed = YahooProvider().market_caps(SYMBOLS)
+    assert failed == {*SYMBOLS[:100], *SYMBOLS[500:600]} and len(quotes) == 800
+
+    calls = _batches(monkeypatch, lambda s, nth: True)  # Yahoo down: the retries stop early
+    assert YahooProvider().market_caps(SYMBOLS) == ({}, set(SYMBOLS)) and len(calls) == 10 + 3 * 3
+
+
+def test_an_http_error_from_yahoo_is_named(monkeypatch):
+    class YfData:
+        def get(self, url, params):
+            return type("R", (), {"status_code": 401, "json": lambda self: {"finance": {"error": {}}}})()
+
+    monkeypatch.setattr("argus.providers.yahoo._yf", lambda: type("yf", (), {"data": type("d", (), {"YfData": YfData})}))
+    monkeypatch.setattr("argus.providers.yahoo.time.sleep", lambda s: None)
+    with pytest.raises(ProviderError, match="yahoo quote batch: HTTP 401 from Yahoo"):
+        YahooProvider._quote_rows(["AAPL"], "regularMarketPrice")
+
+
+def test_macro_quote_rows_survive_a_failed_batch(monkeypatch):
+    from argus.providers.macro import PARTIAL_TTL_S, MacroProvider
+
+    down = {"S0100"}
+    calls = _batches(monkeypatch, lambda s, nth: s in down)
+    macro = MacroProvider(client=object())
+    assert len(macro.quote_rows(SYMBOLS[:500], "f")) == 400
+    assert [hit[2] for hit in macro._cache.values()] == [PARTIAL_TTL_S]  # asked again soon
+    macro._cache.clear()
+    down.clear()
+    assert len(macro.quote_rows(SYMBOLS[:500], "f")) == 500
+    n = len(calls)
+    macro.quote_rows(SYMBOLS[:500], "f")
+    assert len(calls) == n and [hit[2] for hit in macro._cache.values()] == [300]
+    macro._cache.clear()
+    _batches(monkeypatch, lambda s, nth: True)
+    with pytest.raises(ProviderError, match="HTTP 401"):
+        macro.quote_rows(SYMBOLS[:500], "f")
