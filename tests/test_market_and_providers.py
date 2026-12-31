@@ -1442,7 +1442,7 @@ class _Analyst:
         self.year = year
 
     def get_analyst(self, symbol):
-        return {"eps_trend": {"+1y": self.year} if self.year else None}
+        return {"eps_trend": {"+1y": self.year} if self.year else {}}
 
 
 class _Bars:
@@ -1531,7 +1531,7 @@ def test_batch_fundamentals_share_the_fallbacks_and_their_errors(settings):
 
         def get_analyst(self, symbol):
             Counting.calls += 1
-            return {"eps_trend": {"+1y": {"current": 33.7, "currency": "USD"}} if symbol == "META" else None}
+            return {"eps_trend": {"+1y": {"current": 33.7, "currency": "USD"}} if symbol == "META" else {}}
 
     closes = [100.0 + i for i in range(400)]
     session, done = _Bars(closes).through_session()
@@ -1732,6 +1732,17 @@ def test_a_funds_wrong_yahoo_pb_is_never_shown(make_argus, monkeypatch):  # B-28
         assert {r["symbol"]: r.get("pb") for r in a.compare(list(want), full=full)["rows"]} == want
 
 
+def _due(a, symbol):
+    """The wait after a failure is over: the row's next read may ask again."""
+    from argus.db import session_scope
+    from argus.models import Fundamental
+
+    with session_scope(a.engine) as s:
+        row = s.get(Fundamental, symbol)
+        past = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
+        row.sources = row.sources | {"_retry": row.sources["_retry"] | {"at": past}}
+
+
 def test_a_stored_wrong_fund_pb_does_not_survive_a_yahoo_failure(make_argus, monkeypatch):  # B-288
     from argus.db import session_scope, upsert
     from argus.models import Fundamental
@@ -1760,8 +1771,7 @@ def test_a_stored_wrong_fund_pb_does_not_survive_a_yahoo_failure(make_argus, mon
 
     holdings["SPY"] = (0.045, 0.2)
     assert a.fundamentals("SPY")["metrics"]["pb"] is None  # not asked again at once, but well within the day
-    with session_scope(a.engine) as s:
-        s.get(Fundamental, "SPY").as_of = datetime.now(UTC) - timedelta(minutes=16)
+    _due(a, "SPY")
     assert a.fundamentals("SPY")["metrics"]["pb"] == pytest.approx(5)
     holdings["SPY"] = RuntimeError("HTTP 401")  # a good figure outlasts either failure
     assert a.fundamentals("SPY", refresh=True)["metrics"]["pb"] == pytest.approx(5)
@@ -1769,3 +1779,189 @@ def test_a_stored_wrong_fund_pb_does_not_survive_a_yahoo_failure(make_argus, mon
     infos["SPY"] = {}
     out = a.fundamentals("SPY", refresh=True)
     assert "yahoo" in out["errors"] and out["metrics"]["pb"] == pytest.approx(5)
+
+
+# -- B-310: a row some provider failed for is asked for again soon ------------------------------
+
+class _FlakyYahoo:
+    """Yahoo's company figures and analyst answers, each of which can fail; counts its requests."""
+
+    name = "yahoo"
+
+    def __init__(self):
+        self.metrics: dict | None = {"ps_ttm": 9.0, "eps_forward": 35.0, "pe_forward": 20.0}
+        self.trend: dict | None = {"+1y": {"current": 33.69, "currency": "USD"}}  # None: the request failed
+        self.calls = 0
+
+    def get_metrics(self, symbol):
+        from argus.providers.base import ProviderError
+
+        self.calls += 1
+        if self.metrics is None:
+            raise ProviderError(f"yahoo: returned no data for {symbol}")
+        return self.metrics
+
+    def get_analyst(self, symbol, refresh=False):
+        return {"eps_trend": self.trend}
+
+    def get_info(self, symbol, refresh=False):
+        return {"quoteType": "EQUITY", "maxAge": 86400}
+
+    def get_statements(self, symbol):
+        return {}
+
+
+def _flaky_argus(settings):
+    from argus.app import Argus
+    from argus.services.market import MarketService
+
+    y, fh = _FlakyYahoo(), _Fund("finnhub", {"beta": 1.2})
+    a = Argus(settings, market_factory=lambda engine, s: MarketService(
+        engine, s, [FakeQuotes("q", {"META": (700.0, 690.0)})], _Bars([700.0] * 10), [fh, y], profile_provider=y))
+    a.watchlists.add(["META"])
+    return a, y, fh
+
+
+def _wait_s(a, symbol="META"):
+    """How long until the stored row may be asked for again."""
+    from argus.db import session_scope
+    from argus.models import Fundamental
+
+    with session_scope(a.engine) as s:
+        return (datetime.fromisoformat(s.get(Fundamental, symbol).sources["_retry"]["at"]) - datetime.now(UTC)).total_seconds()
+
+
+def test_failed_fundamentals_are_asked_for_again_after_two_minutes(settings):
+    a, y, _ = _flaky_argus(settings)
+    y.metrics = y.trend = None
+    out = a.fundamentals("META")
+    assert out["metrics"]["eps_forward"] is None and out["metrics"]["ps_ttm"] is None
+    assert set(out["errors"]) >= {"yahoo", "estimates"} and "returned no" not in out["errors"]["estimates"]
+    y.metrics, y.trend = {"ps_ttm": 9.0}, {"+1y": {"current": 33.69, "currency": "USD"}}
+    assert a.fundamentals("META")["metrics"]["ps_ttm"] is None and y.calls == 1  # not at once
+    assert 110 < _wait_s(a) <= 120
+
+    _due(a, "META")
+    out = a.fundamentals("META")
+    assert out["metrics"]["ps_ttm"] == 9.0 and out["metrics"]["eps_forward"] == 33.69 and y.calls == 2
+    assert not {"yahoo", "estimates"} & set(out["errors"])
+    # A good row is kept for the day again.
+    row = a.market._cached_rows(["META"])["META"]
+    assert row["fresh"] and "_retry" not in row["sources"]
+    a.fundamentals("META")
+    assert y.calls == 2
+
+
+def test_repeated_failures_wait_longer_each_time(settings):
+    a, y, fh = _flaky_argus(settings)
+    y.metrics = None
+    waits = []
+    for calls in range(1, 9):
+        for _ in range(3):
+            a.fundamentals("META")  # only the first read asks
+        assert y.calls == calls
+        waits.append(round(_wait_s(a) / 60))
+        _due(a, "META")
+    assert waits == [2, 4, 8, 16, 32, 60, 60, 60]
+    a.fundamentals("META")
+    a.fundamentals("META", refresh=True)  # forced before the wait is over: the wait doesn't grow
+    assert a.market._cached_rows(["META"])["META"]["sources"]["_retry"]["n"] == 9
+
+    y.metrics = {"ps_ttm": 9.0}
+    a.fundamentals("META", refresh=True)
+    y.metrics = None
+    a.fundamentals("META", refresh=True)
+    assert 110 < _wait_s(a) <= 120  # counted afresh after an answer
+
+
+def test_a_total_outage_keeps_the_row_and_waits_too(settings):
+    from argus.providers.base import ProviderError
+
+    a, y, fh = _flaky_argus(settings)
+    before = a.fundamentals("META")
+
+    def down(symbol):
+        y.calls += 1
+        raise ProviderError("down")
+    fh.get_metrics, y.get_metrics = down, down
+    out = a.fundamentals("META", refresh=True)
+    assert out["as_of"] == before["as_of"] and out["metrics"]["eps_forward"] == 33.69
+    assert {"yahoo", "finnhub"} <= set(out["errors"])
+    calls = y.calls
+    a.fundamentals("META")
+    assert y.calls == calls and 110 < _wait_s(a) <= 120
+
+
+def test_the_portfolio_views_retry_a_failed_row_as_soon(settings):
+    import time
+
+    a, y, _ = _flaky_argus(settings)
+    y.metrics = None
+    a.market.refresh_fundamentals(["META"])
+    assert a.watchlist_fundamentals()["pending"] == []
+    y.metrics = {"ps_ttm": 9.0}
+    a._fund_attempted["META"] = time.monotonic() - 125  # the last try, two minutes ago: not the 15 of a symbol without a row
+    _due(a, "META")
+    assert a.watchlist_fundamentals()["pending"] == ["META"]
+    while a.job_running("fundamentals"):
+        time.sleep(0.01)
+    out = a.watchlist_fundamentals()
+    assert out["pending"] == [] and out["metrics"]["META"]["ps_ttm"] == 9.0 and "yahoo" not in out["errors"].get("META", {})
+
+
+def test_a_failed_estimate_request_uses_researchs(settings):
+    a, y, _ = _flaky_argus(settings)
+    y.trend = None
+    out = a.fundamentals("META")
+    assert out["metrics"]["eps_forward"] == 35.0 and out["sources"]["eps_forward"] == "yahoo"  # Yahoo's other figure
+    assert "estimates" in out["errors"]
+
+    y.trend = {"+1y": {"current": 33.69, "currency": "USD"}}
+    assert a.research("META")["estimates"]["trend"]["+1y"]["current"] == 33.69
+    y.trend = None
+    for out in (a.fundamentals("META"), a.fundamentals("META", refresh=True)):  # the stored row, and another failure
+        assert out["metrics"]["eps_forward"] == 33.69 and out["sources"]["eps_forward"] == "estimates"
+        assert out["metrics"]["pe_forward"] == pytest.approx(700 / 33.69) and out["sources"]["pe_forward"] == "estimates"
+        assert "estimates" not in out["errors"]
+    batch = a.watchlist_fundamentals()
+    assert batch["metrics"]["META"]["eps_forward"] == 33.69 and "estimates" not in batch["errors"].get("META", {})
+    assert _wait_s(a) <= 120  # still asked for again
+    assert y.calls == 2
+
+
+def test_research_and_fundamentals_racing_for_the_estimate(settings):
+    """META on 12-31: Research got the estimate while the fundamentals it fetched alongside didn't."""
+    a, y, _ = _flaky_argus(settings)
+    good = y.trend  # only Research says whether to refresh
+    y.get_analyst = lambda symbol, refresh=None: {"eps_trend": None if refresh is None else good}
+    a._build_research("META")
+    out = a.fundamentals("META")
+    assert out["metrics"]["eps_forward"] == 33.69 and "estimates" not in out["errors"]
+
+
+def test_an_old_research_estimate_is_not_used(settings):
+    import time
+
+    from argus.services.market import HELD_ESTIMATE_MAX_AGE_S
+
+    a, y, _ = _flaky_argus(settings)
+    y.trend = None
+    a.fundamentals("META")
+    a.market._held_estimates["META"] = (time.monotonic() - HELD_ESTIMATE_MAX_AGE_S - 1, 33.69)
+    assert a.fundamentals("META")["sources"]["eps_forward"] == "yahoo"
+
+
+@pytest.mark.parametrize("trend, fund, why", [
+    ({}, False, "Yahoo returned no next-year EPS estimate"),  # uncovered: Yahoo's periods without figures
+    ({"+1y": {"current": 80.0, "currency": "TWD"}}, False, "next-year EPS estimate is in TWD, not USD"),
+    (None, True, "Yahoo returned no next-year EPS estimate"),  # a fund has none to ask for
+])
+def test_no_estimate_is_an_answer_kept_for_the_day(settings, trend, fund, why):
+    a, y, _ = _flaky_argus(settings)
+    a.fundamentals("META")  # an estimate from when it was covered
+    y.trend, y.metrics = trend, {"ps_ttm": 9.0, "_fund": fund}
+    out = a.fundamentals("META", refresh=True)
+    assert out["errors"]["estimates"] == why
+    assert out["metrics"]["eps_forward"] is None
+    row = a.market._cached_rows(["META"])["META"]
+    assert row["fresh"] and "_retry" not in row["sources"]

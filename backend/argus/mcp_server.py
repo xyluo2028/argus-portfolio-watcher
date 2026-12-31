@@ -225,7 +225,9 @@ def create_mcp(argus: Argus | None = None, live_quotes: Callable[[], dict] | Non
         null with source "sec". pe_ttm is the current price ÷ that eps_ttm, with its source (null when EPS ≤ 0); the provider's
         P/E only when there's no EPS. A fund's pb is the average of the stocks it holds (source "fund_holdings"),
         null when that isn't available. beta is the provider's (5 years of monthly returns vs the S&P 500;
-        `beta_basis` names source and window), not get_risk's 1-year daily beta vs SPY. Cached 24h; `sources` says which provider supplied each value. `sec` gives SEC's coverage:
+        `beta_basis` names source and window), not get_risk's 1-year daily beta vs SPY. eps_forward is the analysts' next-fiscal-year
+        consensus (source "estimates", get_research's +1y) and pe_forward the price ÷ it, else Yahoo's own figures.
+        Cached 24h, but asked for again within minutes when a source failed (named in `errors`); `sources` says which provider supplied each value. `sec` gives SEC's coverage:
         `latest_period` (newest quarter in SEC's XBRL data), its age, `stale` (older than ~135 days:
         SEC's data lacks a newer 10-Q, so SEC figures lag the providers'), `fcf_ttm_quarters` and
         `ttm_quarters` (behind the SEC revenue/EPS/growth/margin figures)."""

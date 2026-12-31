@@ -243,7 +243,7 @@ function Growth({ r }: { r: Research }) {
 
 function Estimates({ r }: { r: Research }) {
   const t = r.estimates?.trend, rev = r.estimates?.revisions;
-  if (!t) return <p className="muted">No estimates.</p>;
+  if (!t) return <p className="muted">{r.errors.analyst ? "Yahoo's estimates couldn't be loaded. Try again in a few minutes." : "No estimates."}</p>;
   const hs = Object.keys(HORIZONS).filter((h) => t[h]);
   const chg = (h: string) => { const now = t[h]?.current, then = t[h]?.["30daysAgo"]; return now != null && then ? (now / then - 1) * 100 : null; };
   return (

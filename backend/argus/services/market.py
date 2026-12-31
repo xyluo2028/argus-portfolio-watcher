@@ -6,7 +6,7 @@ Freshness rules:
 - Daily bars: cached permanently; only bars after the last cached one are fetched. When Yahoo's
   fresh bars disagree with cached ones for the same session by a split-like factor (it re-based the
   history after a split), the symbol's cached bars are replaced with Yahoo's whole adjusted history.
-- Fundamentals: cached for `fundamentals_max_age_s` (default 24h).
+- Fundamentals: cached for `fundamentals_max_age_s` (default 24h), or minutes when a source failed (_next_try).
 """
 
 from __future__ import annotations
@@ -68,12 +68,20 @@ SEC_WINDOW_FIELDS = ("revenue_ttm", "eps_ttm", "revenue_growth_q_yoy_pct", "gros
                      "eps_growth_q_yoy_pct", "roe_pct", "roa_pct")
 SEC_NOT_MEANINGFUL = ("eps_growth_yoy_pct", "eps_growth_q_yoy_pct", "net_margin_pct", "roe_pct", "roa_pct")
 SEC_PERIOD_SLACK_DAYS = 7  # 52/53-week fiscal quarters end on slightly different dates
-FUNDAMENTALS_VERSION = 21  # bump to invalidate cached rows when merge rules change
+FUNDAMENTALS_VERSION = 22  # bump to invalidate cached rows when merge rules change
 
 # A fund's P/B is the average of the stocks it holds, a request of its own to Yahoo under this source name.
 # The `priceToBook` Yahoo gives a fund like a company's is wrong (SPY 1.72, B-288) and never used.
 FUND_PB_SOURCE = "fund_holdings"
-FUND_PB_RETRY_S = 15 * 60  # a row left without it by a failed request (a passing 401) is refetched after this
+
+# A row some provider failed for (a passing 401, a rate limit) is asked for again after this long instead of a day,
+# doubling with each failure in a row, so an outage isn't hammered (B-310).
+FUNDAMENTALS_RETRY_S = 120
+FUNDAMENTALS_RETRY_MAX_S = 3600
+# Yahoo's own answers about the estimate, as opposed to requests that failed: asking again won't change them.
+NO_ESTIMATE = "Yahoo returned no next-year EPS estimate"
+FOREIGN_ESTIMATE = "next-year EPS estimate is in "
+HELD_ESTIMATE_MAX_AGE_S = 6 * 3600  # as long as Yahoo's analyst answers are kept in memory
 
 log = logging.getLogger("argus.market")
 
@@ -151,6 +159,32 @@ def with_pe_forward(metrics: dict, sources: dict, price: float | None) -> tuple[
     return metrics, sources
 
 
+def next_year_eps(trend: dict) -> tuple[float | None, str | None]:
+    """(the analysts' consensus EPS for the next fiscal year, why there is none) from Yahoo's estimate trend."""
+    year = trend.get("+1y") or {}
+    eps = year.get("current")
+    if not isinstance(eps, (int, float)):
+        return None, NO_ESTIMATE
+    if year.get("currency") not in (None, "USD"):
+        return None, f"{FOREIGN_ESTIMATE}{year['currency']}, not USD"
+    return eps, None
+
+
+def failed_sources(errors: dict[str, str] | None) -> set[str]:
+    """The sources whose request failed, so it's worth asking again and keeping their last values."""
+    return {src for src, e in (errors or {}).items()
+            if not (src == "estimates" and e.startswith((NO_ESTIMATE, FOREIGN_ESTIMATE)))}
+
+
+def _next_try(previous: dict | None) -> dict:
+    """When to ask again after a failure, kept with the row as `_retry`. `n` counts failures in a row; one that
+    comes before the last wait is over (views fetching at once, a forced refresh) doesn't lengthen the wait."""
+    now, last = datetime.now(UTC), ((previous or {}).get("sources") or {}).get("_retry")
+    n = last["n"] + (datetime.fromisoformat(last["at"]) <= now) if last else 1
+    wait = min(FUNDAMENTALS_RETRY_S * 2 ** (min(n, 10) - 1), FUNDAMENTALS_RETRY_MAX_S)
+    return {"n": n, "at": (now + timedelta(seconds=wait)).isoformat(), "version": FUNDAMENTALS_VERSION}
+
+
 def without_wrong_fund_pb(metrics: dict, sources: dict) -> tuple[dict, dict]:
     """A row stored before B-288 without the wrong P/B Yahoo gives a fund. Only funds have an expense ratio
     or net assets, so the row tells by itself, whether or not Yahoo answers now."""
@@ -220,6 +254,8 @@ class MarketService:
         self.directory = directory  # FinnhubProvider (symbol_directory) or None
         self.profile_provider = profile_provider  # YahooProvider (get_info) or None
         self.figi = figi  # OpenFigiProvider (ISIN/CUSIP -> ticker) or None
+        # symbol -> (monotonic time, next-year EPS) of the last estimate trend Yahoo sent, for Research or here
+        self._held_estimates: dict[str, tuple[float, float]] = {}
         self._behind: dict[str, float] = {}  # symbol -> monotonic time bars last came back short of the last session
 
     # -- quotes ---------------------------------------------------------------
@@ -589,16 +625,14 @@ class MarketService:
         if unknown:
             raise ArgusError("INVALID_ARG", f"Unknown fields: {', '.join(unknown)}", hint=f"Valid: {', '.join(METRIC_FIELDS)}")
         cached = self._cached_rows([symbol]).get(symbol)
-        if cached and cached["fresh"] and not refresh:
-            metrics, sources, as_of = cached["metrics"], cached["sources"], cached["as_of"]
-        else:
+        if not cached or not cached["fresh"] or refresh:
             fetched, errors = self._fetch_fundamentals(symbol)
-            if fetched:
-                metrics, sources, as_of = self._store_fundamentals(symbol, *fetched, errors, cached)
-            elif cached:
-                metrics, sources, as_of = cached["metrics"], cached["sources"], cached["as_of"]  # stale beats nothing
-            else:
+            # Read again: another view may have stored a better answer meanwhile.
+            self._store_answer(symbol, fetched, errors, self._cached_rows([symbol]).get(symbol))
+            cached = self._cached_rows([symbol]).get(symbol)  # a stale row beats nothing
+            if not cached:
                 raise ArgusError("PROVIDER_ERROR", f"No fundamentals for {symbol}.", hint="; ".join(errors.values()) or None)
+        metrics, sources, as_of = cached["metrics"], cached["sources"], cached["as_of"]
         price = price or self.last_prices([symbol]).get(symbol)
         metrics, sources = with_pe_forward(*with_pe(metrics, sources, price), price)
         if rng := self.post_split_ranges([symbol]).get(symbol):
@@ -662,16 +696,20 @@ class MarketService:
         return {sym: price for sym, (_, price) in latest.items()}
 
     def _cached_rows(self, symbols: list[str]) -> dict[str, dict]:
-        """The stored rows as merged (the provider's P/E, before with_pe)."""
+        """The stored rows as merged (the provider's P/E, before with_pe). `fresh` lasts a day, or until the
+        next try when a source failed (_next_try)."""
         now = datetime.now(UTC)
         out: dict[str, dict] = {}
         with session_scope(self.engine) as s:
             for row in s.scalars(select(Fundamental).where(Fundamental.symbol.in_(symbols))):
-                metrics, sources = without_wrong_fund_pb(row.metrics, row.sources)
-                max_age = self.settings.fundamentals_max_age_s
-                if metrics.get("pb") is None and FUND_PB_SOURCE in (sources.get("_errors") or {}):
-                    max_age = min(max_age, FUND_PB_RETRY_S)
-                fresh = sources.get("_version") == FUNDAMENTALS_VERSION and now - row.as_of < timedelta(seconds=max_age)
+                metrics, sources = self._with_held_estimate(
+                    row.symbol, *without_wrong_fund_pb(row.metrics, row.sources))
+                retry = sources.get("_retry")
+                if retry and retry["version"] == FUNDAMENTALS_VERSION:
+                    fresh = now < datetime.fromisoformat(retry["at"])
+                else:
+                    fresh = (sources.get("_version") == FUNDAMENTALS_VERSION
+                             and now - row.as_of < timedelta(seconds=self.settings.fundamentals_max_age_s))
                 out[row.symbol] = {"metrics": metrics, "sources": sources, "as_of": row.as_of, "fresh": fresh}
         return out
 
@@ -685,9 +723,8 @@ class MarketService:
         cached = self._cached_rows(symbols)
         failed = {}
         for sym, (fetched, errors) in results.items():
-            if fetched:
-                self._store_fundamentals(sym, *fetched, errors, cached.get(sym))
-            else:
+            self._store_answer(sym, fetched, errors, cached.get(sym))
+            if not fetched:
                 failed[sym] = "; ".join(errors.values()) or "no data"
         return failed
 
@@ -698,9 +735,7 @@ class MarketService:
 
     def save_fundamentals(self, symbol: str, result: tuple[tuple[dict, dict] | None, dict[str, str]]) -> dict | None:
         """Store what fetch_fundamentals got; returns the cached entry (stale if the fetch got nothing)."""
-        fetched, errors = result
-        if fetched:
-            self._store_fundamentals(symbol, *fetched, errors, self._cached_rows([symbol]).get(symbol))
+        self._store_answer(symbol, *result, self._cached_rows([symbol]).get(symbol))
         return self.cached_fundamentals([symbol]).get(symbol)
 
     def _sec_metrics(self, symbol: str) -> dict:
@@ -761,35 +796,61 @@ class MarketService:
         if metrics and by_provider.get("sec", {}).get("_sec"):
             sources["_sec"] = by_provider["sec"]["_sec"]
         if metrics:
-            self._forward_eps_from_estimates(symbol, metrics, sources, errors)
+            self._forward_eps_from_estimates(symbol, metrics, sources, errors,
+                                             fund=bool(by_provider.get("yahoo", {}).get("_fund")))
             if by_provider.get("yahoo", {}).get("_fund"):
                 self._fund_pb(symbol, metrics, sources, errors)
         return ((metrics, sources) if metrics else None), errors
 
-    def _forward_eps_from_estimates(self, symbol: str, metrics: dict, sources: dict, errors: dict[str, str]) -> None:
+    def _forward_eps_from_estimates(self, symbol: str, metrics: dict, sources: dict, errors: dict[str, str],
+                                    fund: bool) -> None:
         """Forward EPS as the analysts' next-fiscal-year consensus from the estimate trend, the figure
         Research → Estimates shows as +1y. It wins over the providers' forward EPS: Yahoo's `forwardEps`
         is on another horizon/basis (META 35.56 vs +1y 33.71, B-264), so which one showed used to depend
         on whether Yahoo's summary answered. The providers' figure stays only as the fallback, under its
-        own source, when the trend has none; `errors["estimates"]` then says why. Stored with the row,
+        own source, when the trend has none; `errors["estimates"]` then says why: Yahoo has no estimate, or the
+        request failed (get_analyst's `eps_trend` is None; a fund has none to ask for). Stored with the row,
         so every view (one symbol, portfolio, watchlist, Compare) shows the same figure (B-258); forward
         P/E follows on read (with_pe_forward). Network only: runs on the fetch's worker thread."""
         get = getattr(self.profile_provider, "get_analyst", None)
         if get is None:
             return
         try:
-            trend = (get(symbol) or {}).get("eps_trend") or {}
+            trend = (get(symbol) or {}).get("eps_trend")
         except Exception as e:  # noqa: BLE001 - the rest of the fundamentals still stand
             errors["estimates"] = short_reason(e)
             return
-        year = trend.get("+1y") or {}
-        eps = year.get("current")
-        if not isinstance(eps, (int, float)):
-            errors["estimates"] = "Yahoo returned no next-year EPS estimate"
-        elif year.get("currency") not in (None, "USD"):
-            errors["estimates"] = f"next-year EPS estimate is in {year['currency']}, not USD"
+        if trend is None and not fund:
+            errors["estimates"] = "the request for Yahoo's EPS estimates failed"
+            return
+        self.hold_estimate(symbol, trend)
+        eps, why = next_year_eps(trend or {})
+        if why:
+            errors["estimates"] = why
         else:
             metrics["eps_forward"], sources["eps_forward"] = eps, "estimates"
+
+    def hold_estimate(self, symbol: str, trend: dict | None) -> None:
+        """Remember the next-year EPS of an estimate trend Yahoo just sent, here or for Research, in case the
+        next request for it fails (B-310). None, a failed request, leaves the last one."""
+        if trend is None:
+            return
+        eps, _ = next_year_eps(trend)
+        if eps is None:
+            self._held_estimates.pop(symbol, None)
+        else:
+            self._held_estimates[symbol] = (time.monotonic(), eps)
+
+    def _with_held_estimate(self, symbol: str, metrics: dict, sources: dict) -> tuple[dict, dict]:
+        """A row whose estimate request failed, with the one Argus holds (Research shows the same figure), under
+        the same source. The row is still due for another try."""
+        errors, held = sources.get("_errors") or {}, self._held_estimates.get(symbol)
+        if "estimates" not in failed_sources(errors) or not held or time.monotonic() - held[0] > HELD_ESTIMATE_MAX_AGE_S:
+            return metrics, sources
+        metrics = {k: v for k, v in metrics.items() if k != "pe_forward"} | {"eps_forward": held[1]}
+        sources = {k: v for k, v in sources.items() if k != "pe_forward"} | {
+            "eps_forward": "estimates", "_errors": {k: v for k, v in errors.items() if k != "estimates"}}
+        return metrics, sources
 
     def _fund_pb(self, symbol: str, metrics: dict, sources: dict, errors: dict[str, str]) -> None:
         """A fund's P/B from what it holds (FUND_PB_SOURCE), blank when Yahoo has none. Network only."""
@@ -806,16 +867,30 @@ class MarketService:
         if pb is not None:
             metrics["pb"], sources["pb"] = pb, FUND_PB_SOURCE
 
+    def _store_answer(self, symbol: str, fetched: tuple[dict, dict] | None, errors: dict[str, str],
+                      previous: dict | None) -> None:
+        """Store what a fetch got. With nothing at all the row stays as it was, but says so and waits for its
+        next try like any other failure."""
+        if fetched:
+            self._store_fundamentals(symbol, *fetched, errors, previous)
+        elif previous:
+            sources = previous["sources"] | {"_retry": _next_try(previous),
+                                             "_errors": (previous["sources"].get("_errors") or {}) | errors}
+            with session_scope(self.engine) as s:
+                upsert(s, Fundamental, symbol=symbol, as_of=previous["as_of"], metrics=previous["metrics"], sources=sources)
+
     def _store_fundamentals(self, symbol: str, metrics: dict, sources: dict, errors: dict[str, str] | None = None,
-                            previous: dict | None = None) -> tuple[dict, dict, datetime]:
+                            previous: dict | None = None) -> None:
         """Store a fresh merge. Fields from a provider that failed this time keep their last values
         (a Finnhub rate-limit hiccup shouldn't blank growth and momentum for a day). SEC's figures also
-        beat the fallback a provider supplied this time. The failures are kept too (`_errors`)."""
-        if errors and previous:
+        beat the fallback a provider supplied this time. The failures are kept too (`_errors`), with when
+        to ask again (`_retry`)."""
+        broken = failed_sources(errors)
+        if broken and previous:
             metrics, sources = dict(metrics), dict(sources)
             for field, src in previous["sources"].items():
                 if field == "_sec":  # SEC's coverage goes with its kept figures
-                    if "sec" in errors:
+                    if "sec" in broken:
                         sources.setdefault(field, src)
                     continue
                 if field.startswith("_"):
@@ -823,7 +898,7 @@ class MarketService:
                 # The estimate that failed this time beats the providers' fallback forward EPS (B-264).
                 wins = field not in metrics or src == "sec" or (src == "estimates" and sources.get(field) != src)
                 # Without Yahoo's company data a fund isn't known as one, so its P/B wasn't asked for.
-                failed = src in errors or (src == FUND_PB_SOURCE and "yahoo" in errors)
+                failed = src in broken or (src == FUND_PB_SOURCE and "yahoo" in broken)
                 if failed and wins and previous["metrics"].get(field) is not None:
                     metrics[field], sources[field] = previous["metrics"][field], src
         if sources.get("eps_forward") == "estimates" and sources.get("pe_forward") != "estimates":
@@ -832,12 +907,11 @@ class MarketService:
             metrics.pop("pe_forward", None)
             sources.pop("pe_forward", None)
         metrics, sources = with_fcf_margin(metrics, sources)
-        as_of = datetime.now(UTC)
         # The sources that failed or answered with nothing, so a cached read still says why a field is empty.
-        sources = sources | {"_version": FUNDAMENTALS_VERSION} | ({"_errors": dict(errors)} if errors else {})
+        sources = sources | {"_version": FUNDAMENTALS_VERSION} | ({"_errors": dict(errors)} if errors else {}) \
+            | ({"_retry": _next_try(previous)} if broken else {})
         with session_scope(self.engine) as s:
-            upsert(s, Fundamental, symbol=symbol, as_of=as_of, metrics=metrics, sources=sources)
-        return metrics, sources, as_of
+            upsert(s, Fundamental, symbol=symbol, as_of=datetime.now(UTC), metrics=metrics, sources=sources)
 
     def get_financials(self, symbol: str, period: str = "quarterly", limit: int = 8, filing_status: bool = True) -> dict:
         """SEC's statements; with `filing_status` (one more cached EDGAR request), when the next report

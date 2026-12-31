@@ -47,8 +47,8 @@ from argus.services import events as events_mod
 from argus.services.events import EventsService
 from argus.services.lots import build_positions
 from argus.services import performance as performance_mod
-from argus.services.market import (MarketService, beta_basis, provisional_session_bar, session_close_from_quote,
-                                   with_pe)
+from argus.services.market import (FUNDAMENTALS_RETRY_S, MarketService, beta_basis, provisional_session_bar,
+                                   session_close_from_quote, with_pe)
 from argus.services.notes import NoteService
 from argus.services.portfolio import ALL, PortfolioService, TxnInput, position_to_dict
 from argus.services.snapshot import AccountSnapshots, SnapshotService
@@ -1217,9 +1217,11 @@ class Argus:
         elif self.job_running("fundamentals"):
             todo = stale  # still being fetched
         else:
-            # Symbols tried in the last 15 minutes failed (no provider has them): don't retry or wait on them.
+            # Symbols without a row 15 minutes after a try have failed (no provider has them): don't retry or
+            # wait on them. A row keeps its own time for the next try (market._next_try).
             now = time.monotonic()
-            todo = [s for s in stale if now - self._fund_attempted.get(s, -1e9) > FUND_RETRY_S]
+            todo = [s for s in stale if now - self._fund_attempted.get(s, -1e9)
+                    > (FUNDAMENTALS_RETRY_S if s in cached else FUND_RETRY_S)]
             if todo:
                 self._fund_attempted |= {s: now for s in todo}
                 self.run_background("fundamentals", lambda: self.market.refresh_fundamentals(todo))
@@ -2084,6 +2086,8 @@ class Argus:
             got = {name: (val, err) for name, val, err in pool.map(run, jobs.items())}
         fetched, ratio_series, series_err = got["series"][0] or (None, None, None)
         got["series"] = (ratio_series, got["series"][1] or series_err or (None if fh else "not configured"))
+        # The fundamentals ask for the same estimates at the same time, and theirs may be the request that failed.
+        self.market.hold_estimate(sym, (got["analyst"][0] or {}).get("eps_trend"))
         if fetched is not None:
             cached = self.market.save_fundamentals(sym, fetched)  # SQLite write on this thread
             # A provider failed: what it supplies may be missing. (No analysts' estimate behind the
