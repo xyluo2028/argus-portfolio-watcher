@@ -1820,10 +1820,11 @@ Format, one item per heading, newest IDs at the bottom of their section:
 
 ### B-243 Announced stock splits aren't shown before they happen (META 2-for-1 in January)
 - kind: feature · severity: medium
-- reported by: trader r036, trader r047
+- reported by: trader r036, trader r047, trader r050
 - evidence: META Research news 12-10: "Meta's 2-for-1 Stock Split Arrives in January"; `/api/events` has no split kind, `split_warnings: []`, nothing on the stock page. B-140 handles a split only after it shows in history. `scripts/sim.py` has no split handling, so on the ex-date META (10.9% of the account) would read ≈ −50% unless sim.py adjusts qty (sim.py is off-limits to the loop: for a human) (rounds/036/trader.md #3)
 - acceptance: (to be written when picked) announced splits for held and watchlist symbols, from a free source within the allowed hosts, appear in `/api/events`, the brief and the stock page with ex-date and ratio
 - r047: now time-sensitive. META is 11.9% of the account and still has no split date in Argus; after a 2-for-1 the 560 exit alert would probably fire falsely (untested) (rounds/047/trader.md #4)
+- r050: still nothing in Argus, and the 12-10 headline has left the feed. The 560 exit alert is confirmed to fire falsely after a 2-for-1 (B-311). One recorded SPLIT transaction gives the right position value in an in-memory check, so `sim.py` may need no change; recording it needs a human to allow it. Possible sources: an 8-K item 8.01 filed 11-23 and a DEF 14C filed 11-02 (contents not read, HTTP 403). Nasdaq's splits calendar timed out from the loop's environment in three tries (round lead)
 - status: open
 
 ### B-244 Research bundle with every Yahoo section empty is reported as success and cached (NXPI)
@@ -2016,12 +2017,6 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r046: PAYX still had no result on the `candidates` earnings list two days after its report, until `/api/earnings/PAYX` was called (rounds/046/trader.md #5)
 - status: open
 
-### B-272 The screener answers "0 matches" with `built: true` while prices are still loading after a restart
-- kind: bug · severity: low
-- reported by: trader r045 (related: B-212)
-- evidence: 02:25:49 UTC, five-filter screen: `matches: 0`, `built: true`, `building: true`, `prices_at: null`; seconds later 32 matches (rounds/045/trader.md #7)
-- status: open
-
 ### B-273 Earnings results of filers without SEC quarters still go to the wrong report (BABA)
 - kind: bug · severity: medium
 - reported by: programmer r045 (follow-up to B-268)
@@ -2103,7 +2098,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - reported by: programmer r046 (follow-up to B-276)
 - evidence: a failed next-year estimate stays in the fundamentals row for up to 24 hours (NXPI's forward EPS 18.348 from Yahoo vs 18.332 in Research); the Estimates tab says "No estimates." when the request failed, as `ResearchCard.tsx` doesn't show `errors`; the DCF calculator keeps its data for an hour without saying it's partial (read from the code); a failed institutional-holders request on its own isn't flagged
 - r048 (programmer, after B-296): when Yahoo's company data fails for a symbol with no earlier row, its fundamentals stay blank for up to 24 hours; the first Yahoo requests after a restart often get 401s, so a warm-up or retry for `info` like `get_analyst`'s would help
-- status: open
+- r050: B-310 fixed the estimate kept for 24 hours, the blank fundamentals after a company-data failure, and the Estimates tab. Still open: the DCF calculator keeps partial analyst data for an hour without saying so; a failed institutional-holders request isn't flagged; `info` has no warm-up, and all six holdings failed at once after a restart in r050
+- status: open (partly done r050, 037aa68)
 
 ### B-289 TMUS 5-year dividend growth of +123.7% a year is not meaningful, and Compare highlights it
 - kind: bug · severity: low
@@ -2155,14 +2151,8 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r049: still broken for all three
 - acceptance: MCY, WMK and NGL show a market cap (and P/E TTM where the TTM net income is known) in the screener that agrees with the stock page to within a few percent; the cause is found and fixed for every row it affects, without per-symbol requests to Finnhub over the universe; preferred shares and secondary classes don't get the parent company's market cap; rows that already have a market cap don't change unless explained; list how many of the rows without one are filled and why the rest aren't; tests cover the fallback and a security that must stay blank
 - note: Yahoo sends a price without a market cap for these; the screener now uses SEC cover-page shares × price for a company's only common stock (`market_cap_source`). 21 of 195 blank rows filled, 174 stay blank (funds, no price, preferred shares, old counts); 5,119 existing caps identical. The "agrees with the stock page" criterion holds for MCY only: WMK is 5% below and NGL 12% above it, because the stock page's figure is off (B-306)
+- r050: confirmed: MCY, WMK and NGL have caps; NGL is price × 124.81M units
 - status: done (r049, bd60d79)
-
-### B-298 Breadth fails for about a minute right after the screener build: one failed quote batch loses all five
-- kind: bug · severity: low
-- reported by: trader r048
-- evidence: 02:25:49 to 02:26:29 UTC every `/api/market-context` gave `breadth: "yahoo quote batch: unexpected answer (no 'quoteResponse')"`; all 500 were back by 02:26:50. `_quote_rows` tries each batch twice, 0.5 s apart (rounds/048/trader.md #5)
-- r049: did not recur in nine calls right after the build
-- status: open
 
 ### B-299 `sim.py report` closes the session to orders without saying so
 - kind: ux · severity: low
@@ -2190,6 +2180,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - evidence: Finnhub's `/stock/insider-transactions` returns `share`, the holding after each trade; `insider_summary` in `services/research.py` drops it. The brief says INTU's CFO sold 97% of his shares; the four sales on 12-24 are listed with no way to check that (7,222 to 236 shares, 96.7%) (rounds/049/trader.md #1)
 - acceptance: each listed insider trade carries the shares held after it, in the research API and MCP and in the Insiders table; sales and purchases show the change as a percentage of the holding, per person and day (INTU's CFO on 12-24: about −97%); derivative rows, and trades where the figure is missing or inconsistent (such as separate direct and indirect holdings), show no percentage rather than a wrong one; the label says what the figure covers; tests cover a multi-lot day, a derivative row and a missing figure; the table is readable at 390 px
 - note: the figure covers the one account traded, not the person: on 45 of 452 insider-days checked against the Form 4s, other holdings on the form move it by more than 5 points. It is the account's net change for the day, so an option exercise sold the same day reads 0.0%. Blank when the day's rows don't chain. Follow-up: B-308
+- r050: works. "Account, full day" needs its footnote to be understood; the trader suggests "Account change, day". Follow-up: B-312
 - status: done (r049, 9e097c0)
 
 ### B-303 The brief's two market wraps can say the same thing and miss the day's main story
@@ -2229,6 +2220,30 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - kind: bug · severity: medium
 - reported by: programmer r049 (from B-302)
 - evidence: Finnhub returned exactly 2,000 rows for DELL, back to 2026-06-08 only, while the page says "since 2025-12-29" beside $1.61B of sales. DDOG 2025-12-08: a Form 4 and its amendment repeat three sales worth $8.3M (that day has just left the 12-month window); SNOW 2026-11-06 has 16 matching rows in two filings (not checked). A percentage for the whole person needs the Form 4's own XML
+- status: open
+
+### B-312 The Insiders table is filled by one person's repeated small sales
+- kind: ux · severity: low
+- reported by: trader r050 (follow-up to B-302 and B-308)
+- evidence: META has 330 sales by 11 insiders, but all 15 rows are one person's weekly sales from several accounts, each with "–" under "Account, full day"; ten of INTU's 15 rows are one person's 12-16 sales; at 390 px "Left in account" is cut off (rounds/050/trader.md #3)
+- status: open
+
+### B-313 The brief leaves out the Fed minutes on the day they come out
+- kind: ux · severity: low
+- reported by: trader r050 (gap left by B-242)
+- evidence: `/api/market-context` has "FOMC Meeting Minutes" on 12-30 at 14:00, but the brief's `macro` has `released: []`: a past event without a figure is in neither list. Suggested: "released, no figure" (rounds/050/trader.md #5)
+- status: open
+
+### B-314 The stock page's fundamentals card doesn't show a failed Yahoo or estimates request, and `as_of` moves to now over carried-over figures
+- kind: bug · severity: low
+- reported by: programmer r050 (from B-310)
+- evidence: the Valuation & fundamentals card shows only price-history errors, while the API and MCP report the others; `as_of` is updated even when a failed source's older figures were kept (read from the code)
+- status: open
+
+### B-315 Cost-based, 52-week-low, P/E and moving-average alerts can still fire falsely on a split day
+- kind: bug · severity: medium
+- reported by: programmer r050 (follow-up to B-311)
+- evidence: META at 352.60 against a cost of 634.35 reads −44%, so `below_cost_pct` would fire until a SPLIT transaction is recorded (correct after that, tested). `near_52w_low`, P/E and moving-average alerts may be wrong until Yahoo's history, 52-week range and EPS catch up (read from the code). The account bot0 has no cost alerts
 - status: open
 
 ## Done
@@ -2586,7 +2601,46 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r048: an ordinary Monday after the close: the brief had an "at the Opening Bell" preview, a "things to watch Monday" list and later "US Stocks Fall In Morning Trade", but never Reuters' after-close wrap ("World stocks under pressure, dollar gains…", 21:58 UTC), which `/api/market-news` held throughout (rounds/048/trader.md #2)
 - acceptance (r048): once a session has closed, a wrap published after its close is in the brief's list when `/api/market-news` has one, and outranks previews and intraday items of that session ("opening bell", "to watch", "morning trade", "futures"); on a weekend or holiday the last session's wrap still qualifies (r047 case); before and during a session, previews and intraday items still show; the two-per-topic limit still holds; tests reproduce the r047 and r048 lists
 - r049: confirmed on a weekday: a 12-29 wrap leads the brief, no previews or morning items. The holiday-weekend case is still to be checked. Follow-up: B-303
+- r050: confirmed again on a weekday (a 12-30 wrap leads). The New Year weekend case is still open
 - status: done (r048, de8df59)
+
+### B-309 A screener build can lose the 400 largest companies' prices and still count as fresh, so breadth and screens are wrong with no warning
+- kind: bug · severity: high
+- reported by: trader r050 (related: B-298, B-272)
+- evidence: after the 02:25 UTC build AAPL, MSFT, NVDA, AMZN and META had `price: null`; rows 0 to 399, the first four batches, had none. `last_error: null`, `prices_stale: false`, breadth `errors: {}`. Above the 50-day average read 41.2% instead of 48.6%, fear & greed 46.2 instead of 49.0, the trader's screen 20 matches instead of 32. A manual rebuild fixed it. `market_caps` in `providers/yahoo.py` drops failed batches (logged at info), and `refresh_prices` saves the result as fresh for 4 hours (rounds/050/trader.md #1)
+- acceptance: failed quote batches are retried after the others finish; if some still fail, the affected companies keep their previous price where there is one, the screener says how many have no current price, and the result isn't treated as fresh for 4 hours but retried soon; breadth and fear & greed never present a figure as the 500 largest when a material share of the large companies has no price: they give an error or say so; the batch failure's reason is logged at warning; a single failed batch no longer costs breadth all five (B-298); a build with no failures gives the same rows and numbers as before; tests cover first-batches-fail-then-recover, batches that keep failing with and without previous prices, and breadth with large companies missing
+- note: also covers B-298 (one failed batch) and B-272. If Yahoo refuses every batch (its crumb request is rate limited), breadth still gives an error until that clears. Lost prices are fetched again after 5 minutes; that recovery is covered by tests, not seen live
+- status: done (r050, 50dcdec)
+
+### B-310 Fundamentals keep a failed Yahoo answer for up to a day, and say there is no next-year estimate while Research has it (META, LNG)
+- kind: bug · severity: medium
+- reported by: trader r050 (follow-up to B-296 and B-255; related: B-285)
+- evidence: 02:12:37 UTC `/api/fundamentals/META` had `pe_forward` and `eps_forward` null with "Yahoo returned no next-year EPS estimate", while `/api/research/META` had 33.69 just before; still so a minute later, and `?refresh=true` fixed it (forward P/E 20.9). LNG kept "yahoo: returned no data for LNG" from 02:12:38 to at least 02:28 (rounds/050/trader.md #2)
+- acceptance: a stored fundamentals row that has a provider error is asked for again after a short wait (a minute or two) instead of being kept for the normal lifetime, without a retry storm when Yahoo stays down and with provider limits respected; when the next-year estimate request fails but Argus already holds a current one from Research, that one is used and its source noted; the error disappears once the data is there; good rows keep their normal lifetime; "no estimate" is only said when the provider answered with none; tests cover failure then recovery, repeated failure, the Research fallback and a genuinely uncovered symbol
+- note: a row with a failed source is asked for again on its next read after 2 minutes, then 4, 8 and so on up to 60. The fallback estimate is at most 6 hours old and its source reads `estimates`, the same as the normal one. Follow-up: B-314
+- status: done (r050, 037aa68)
+
+### B-311 After a stock split, price alerts set before it fire falsely (META's 560 exit alert after a 2-for-1)
+- kind: bug · severity: medium
+- reported by: trader r050 (split off from B-243)
+- evidence: `check('price_below', 560, ...)` at 352.60, META's price halved, returns fired. Headlines say META splits 2-for-1 in January, and the trader holds it with an exit alert at 560 (rounds/050/trader.md, META section and #4)
+- acceptance: when Argus knows of a split dated after a price-level alert was set, the alert is judged on the current share basis (560 becomes 280 after a 2-for-1), and the alert list, its message and the API say the level was adjusted and by what split; the stored threshold isn't silently overwritten and the adjustment is never applied twice; a split seen only in the quote (Yahoo hasn't reported it yet) doesn't fire the alert falsely: it is held and says why; alerts set after the split, percentage alerts and symbols without splits behave as before; cost-based alerts are checked and either correct or reported; reverse splits work; tests cover each case; no records of the account bot0 are changed
+- note: the level is worked out on each check from the threshold as set and the splits dated after the alert; the stored threshold stays. A split seen only in the quote holds the alert until Yahoo's history reports it, so a real fall in that window doesn't fire either. An actual split day hasn't been seen: if Yahoo's previous close stays on the old basis and its history lacks the split, a false firing is still possible. Follow-up: B-315
+- status: done (r050, 6b33b4d)
+
+### B-298 Breadth fails for about a minute right after the screener build: one failed quote batch loses all five
+- kind: bug · severity: low
+- reported by: trader r048, trader r050
+- evidence: 02:25:49 to 02:26:29 UTC every `/api/market-context` gave `breadth: "yahoo quote batch: unexpected answer (no 'quoteResponse')"`; all 500 were back by 02:26:50. `_quote_rows` tries each batch twice, 0.5 s apart (rounds/048/trader.md #5)
+- r049: did not recur in nine calls right after the build
+- r050: came back once, 02:28:06 UTC, and cleared within 7 seconds. Handled with B-309
+- status: done (r050, 50dcdec, with B-309)
+
+### B-272 The screener answers "0 matches" with `built: true` while prices are still loading after a restart
+- kind: bug · severity: low
+- reported by: trader r045 (related: B-212)
+- evidence: 02:25:49 UTC, five-filter screen: `matches: 0`, `built: true`, `building: true`, `prices_at: null`; seconds later 32 matches (rounds/045/trader.md #7)
+- status: done (r050, 50dcdec, with B-309)
 
 ## Won't do
 

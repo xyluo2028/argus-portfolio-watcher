@@ -2,15 +2,15 @@
 
 Play money, started with $10,000.00. Orders fill at the middle of the last US session's range, (high + low) / 2; positions are valued at its close. No trades on days without a new session. Rewritten by `scripts/sim.py report` at the end of every round; the history is in `equity.csv`.
 
-**As of the 2026-12-29 close**
+**As of the 2026-12-30 close**
 
 | | |
 |---|---|
-| Account value | **$9,692.69** (-3.07% since the start) |
-| SPY over the same sessions | -2.40% |
-| Change since the previous session | −$22.03 |
+| Account value | **$9,598.37** (-4.02% since the start) |
+| SPY over the same sessions | -3.28% |
+| Change since the previous session | −$94.32 |
 | Cash | $1,269.85 |
-| Invested (market value) | $8,407.31 |
+| Invested (market value) | $8,312.99 |
 | Realized P&L | −$518.19 |
 | Dividends accrued, not yet recorded | $15.53 |
 | Trades so far | 23 |
@@ -19,15 +19,15 @@ Play money, started with $10,000.00. Orders fill at the middle of the last US se
 
 | Symbol | Shares | Avg cost | Close | Value | Weight | Unrealized |
 |---|---:|---:|---:|---:|---:|---:|
-| SPY | 5.1662 | 737.88 | 736.27 | $3,803.72 | 39.2% | −$8.32 (-0.22%) |
-| META | 1.5764 | 634.35 | 722.07 | $1,138.27 | 11.7% | +$138.28 (+13.83%) |
-| LNG | 3.234 | 309.21 | 318.12 | $1,028.80 | 10.6% | +$28.81 (+2.88%) |
-| TMUS | 5.2579 | 171.17 | 171.60 | $902.26 | 9.3% | +$2.26 (+0.25%) |
-| INTU | 2.8563 | 280.07 | 277.85 | $793.62 | 8.2% | −$6.35 (-0.79%) |
-| NXPI | 2.7519 | 254.36 | 269.14 | $740.65 | 7.6% | +$40.67 (+5.81%) |
-| Cash | | | | $1,269.85 | 13.1% | |
+| SPY | 5.1662 | 737.88 | 729.61 | $3,769.31 | 39.3% | −$42.72 (-1.12%) |
+| META | 1.5764 | 634.35 | 705.19 | $1,111.66 | 11.6% | +$111.67 (+11.17%) |
+| LNG | 3.234 | 309.21 | 317.86 | $1,027.96 | 10.7% | +$27.97 (+2.80%) |
+| TMUS | 5.2579 | 171.17 | 168.08 | $883.75 | 9.2% | −$16.25 (-1.81%) |
+| INTU | 2.8563 | 280.07 | 275.70 | $787.48 | 8.2% | −$12.49 (-1.56%) |
+| NXPI | 2.7519 | 254.36 | 266.30 | $732.83 | 7.6% | +$32.85 (+4.69%) |
+| Cash | | | | $1,269.85 | 13.2% | |
 
-## Trades for the 2026-12-29 session
+## Trades for the 2026-12-30 session
 
 None.
 
@@ -35,6 +35,7 @@ None.
 
 | Session | Account value | Return | SPY | Cash |
 |---|---:|---:|---:|---:|
+| 2026-12-30 | $9,598.37 | -4.02% | -3.28% | $1,269.85 |
 | 2026-12-29 | $9,692.69 | -3.07% | -2.40% | $1,269.85 |
 | 2026-12-28 | $9,714.72 | -2.85% | -2.09% | $1,269.85 |
 | 2026-12-24 | $9,746.19 | -2.54% | -1.87% | $1,269.85 |
@@ -64,6 +65,5 @@ None.
 | 2026-11-19 | $9,459.17 | -5.41% | -5.10% | $250.11 |
 | 2026-11-18 | $9,645.73 | -3.54% | -3.20% | $250.11 |
 | 2026-11-17 | $9,795.79 | -2.04% | -2.91% | $1,200.11 |
-| 2026-11-16 | $9,933.04 | -0.67% | -1.91% | $1,200.11 |
 
 To look at this account in your own Argus: sign in as the bot's account there, open **Data**, and restore `docs/loop/sim/bot0.json` (it replaces only that account's records).

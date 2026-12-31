@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-12-30T02:53:32.890575+00:00",
+ "created_at": "2026-12-31T03:06:27.144848+00:00",
  "tables": {
   "portfolio": [
    {
@@ -725,6 +725,17 @@
     "active": true,
     "created_by": "cli",
     "created_at": "2026-12-25T02:28:01.475593+00:00"
+   },
+   {
+    "id": 23,
+    "account_id": 1,
+    "symbol": "META",
+    "kind": "price_below",
+    "threshold": 280.0,
+    "note": "META thesis exit on a post-split basis (560 / 2), if the reported 2-for-1 happens. Alert 2 (560) is then false.",
+    "active": true,
+    "created_by": "api",
+    "created_at": "2026-12-31T02:28:30.382163+00:00"
    }
   ],
   "alert_event": [
@@ -1764,6 +1775,30 @@
     "created_by": "api",
     "created_at": "2026-12-30T02:18:12.122387+00:00",
     "updated_at": "2026-12-30T02:18:12.122390+00:00"
+   },
+   {
+    "id": 74,
+    "account_id": 1,
+    "symbol": "SPY",
+    "kind": "note",
+    "text": "12-30 review, round 050: SPY closed 729.61 (-0.90%), second close under its 200-day (738.07), 0.6% above the 725 trim level. Breadth 48.6% of the top 500 above their 50-day (55.4% on 12-29), so that half of the trim rule is now met; the price half is not. Hold. If SPY closes below 725 with breadth still under 50%, trim to ~25% that round. Check breadth covers the big names first: Argus showed 41.2% until its price refresh was repeated.",
+    "review_on": "2027-01-08",
+    "archived": false,
+    "created_by": "api",
+    "created_at": "2026-12-31T02:28:30.356650+00:00",
+    "updated_at": "2026-12-31T02:28:30.356654+00:00"
+   },
+   {
+    "id": 75,
+    "account_id": 1,
+    "symbol": "META",
+    "kind": "note",
+    "text": "12-30 review, round 050: 705.19 (-2.3%, AI chief apology), 26% above the 560 exit; FY+1 EPS 33.69 flat. Hold. January 2-for-1 split: Argus only ever had a 12-10 headline, gone from the feed now; ratio, record and ex-date unconfirmed. If it is 2-for-1 the exit becomes 280 (alert added), FY+1 EPS halves to ~16.8, and alert 2 (560) fires falsely. Do not sell on alert 2 without checking the split.",
+    "review_on": "2027-01-08",
+    "archived": false,
+    "created_by": "api",
+    "created_at": "2026-12-31T02:28:30.369211+00:00",
+    "updated_at": "2026-12-31T02:28:30.369215+00:00"
    }
   ],
   "peer_list": [],
