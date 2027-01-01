@@ -36,13 +36,19 @@ from argus.providers.base import ProviderError
 from argus.providers.sec_edgar import (
     CAPEX_TAGS,
     CONTRACT_REVENUE,
+    MINORITY_INCOME,
+    MINORITY_TAGS,
+    PARTNERS_EQUITY,
     REVENUE_FALLBACK_TAGS,
     REVENUE_IDENTITIES,
     REVENUE_TAGS,
     SPLIT_MIN_RATIO,
     STALE_QUARTER_DAYS,
     STALE_YEAR_DAYS,
+    TOTAL_EQUITY,
     TOTAL_REVENUE,
+    equity_less_minority,
+    has_minority_income,
     revenue_is_partial,
     total_first,
 )
@@ -57,7 +63,7 @@ BANK_REVENUE = ("InterestIncomeExpenseNet", "NoninterestIncome")
 # Net income attributable to the parent, which the statements show. Frames serve each company's latest-filed
 # fact, and a proxy's pay-versus-performance table often tags *consolidated* net income (noncontrolling
 # interests included) as NetIncomeLoss; see attributable_income for how ProfitLoss and the NCI share fix it.
-NET_INCOME, PROFIT_LOSS, NCI = "NetIncomeLoss", "ProfitLoss", "NetIncomeLossAttributableToNoncontrollingInterest"
+NET_INCOME, PROFIT_LOSS, NCI = "NetIncomeLoss", "ProfitLoss", MINORITY_INCOME
 EPS_DILUTED, DILUTED_SHARES = "EarningsPerShareDiluted", "WeightedAverageNumberOfDilutedSharesOutstanding"
 ANNUAL = {"net_income": (NET_INCOME,), "operating_income": ("OperatingIncomeLoss",),
           "gross_profit": ("GrossProfit",), "cfo": ("NetCashProvidedByUsedInOperatingActivities",),
@@ -72,7 +78,7 @@ FUNDAMENTALS_MAX_AGE_S = 7 * 24 * 3600
 MAX_SKIPPED_FRAMES = 0.2  # share of a build's frames SEC may fail on before the build counts as failed
 PRICES_MAX_AGE_S = 4 * 3600
 PRICES_RETRY_S = 5 * 60  # after a refresh in which some of Yahoo's quote batches failed (B-309)
-UNIVERSE_VERSION = 5  # bump when a build's figures change, so a saved universe is rebuilt (B-265, B-270, B-274, B-279, B-282)
+UNIVERSE_VERSION = 6  # bump when a build's figures change, so a saved universe is rebuilt (B-265, B-270, B-274, B-279, B-282, B-295)
 TWELVE_WEEK_DAYS = range(80, 87)  # start to end; a 13-week quarter is 90, a calendar one 89-91
 COMMON_TYPES = {"Common Stock", "REIT", "MLP"}  # Finnhub's types for a company's own shares or units (ADRs are a ratio of them)
 MAX_CAP_LOOKUPS = 100  # companies per price refresh whose splits are read for a market cap Yahoo lacks (about 25 need it)
@@ -772,7 +778,7 @@ class ScreenerService:
                 "skipped_frames": u.get("skipped_frames", [])}
 
     def build(self, progress: Callable[[str], None] = lambda _: None, today: date | None = None) -> dict:
-        """Fetch frames (about 275 SEC requests, 20 more until October for the year
+        """Fetch frames (about 305 SEC requests, 20 more until October for the year
         before, each cached a week) and prices; save the universe."""
         today = today or datetime.now(UTC).date()
         year = today.year - 1  # the latest calendar year companies can have reported in full
@@ -981,12 +987,18 @@ class ScreenerService:
 
         progress("latest balance sheets")
         instant: dict[str, dict[int, float]] = {}
+        placed: set[int] = set()  # the companies whose newest balance sheet has been reached
         for k, concept in INSTANT.items():
             newest: dict[int, float] = {}
             for p in recent:  # newest first: keep each company's latest
                 for cik, f in frame(concept, "USD", f"{p}I").items():  # the quarter-end instant
                     newest.setdefault(cik, f["val"])
             instant[k] = newest
+        missing_equity = self._equity_filler(frame, income_inputs, all_periods, [*recent, *aged])
+        for p in recent:  # only beside the company's newest balance sheet, so that no ratio mixes quarters
+            sheet = set().union(*(frame(c, "USD", f"{p}I") for c in INSTANT.values())) - placed
+            placed |= sheet
+            instant["equity"] |= missing_equity(p, sheet - instant["equity"].keys())
         # An aged quarter only for companies with nothing newer, and all of it from one, so that no ratio mixes
         # quarters. The row is named after it, revenue tagged or not, which marks it stale.
         current = {cik for cik, lq in latest.items() if not lq["aged"]}.union(*instant.values())
@@ -1000,6 +1012,7 @@ class ScreenerService:
                     if cik not in latest or _quarter_index(latest[cik]["period"]) < _quarter_index(p):
                         latest[cik] = {"period": p, "end": f.get("end") or _quarter_end(p), "aged": True,
                                        "revenue_q_max": latest.get(cik, {}).get("revenue_q_max")}
+            instant["equity"] |= missing_equity(p, set().union(*sheets.values()) - sheets["equity"].keys())
             current.update(*sheets.values())
 
         # A few gaps leave a usable universe; SEC failing on most of them (blocking us) leaves none worth keeping.
@@ -1021,6 +1034,47 @@ class ScreenerService:
                          "prices_at": old.get("prices_at"), "prices_ts": 0}
         self._save(universe)
         return self.refresh_prices(progress)
+
+    @staticmethod
+    def _equity_filler(frame: Callable[[str, str, str], dict[int, dict]], income_inputs: Callable[[str], tuple],
+                       periods: list[str], sheets: list[str]) -> Callable[[str, set[int]], dict[int, float]]:
+        """(quarter, companies) -> the parent's equity at that quarter's end for the companies that don't tag
+        StockholdersEquity (B-295), as on the statements (equity_less_minority). `periods` are the years and
+        quarters whose income can show a minority interest, `sheets` the quarters with balance sheets."""
+        earned: dict[int, set[int]] = {}  # {cik: the quarters a period showing one ended in}
+        for period in periods:
+            parent, whole, share, *_ = income_inputs(period)
+            for cik in whole.keys() | share.keys():
+                if has_minority_income(*((f.get(cik) or {}).get("val") for f in (parent, whole, share))):
+                    if "Q" in period:
+                        at = _quarter_index(period)
+                    else:
+                        y, q = _closing_quarter((whole.get(cik) or share[cik]).get("end"), int(period[2:]))
+                        at = y * 4 + q - 1
+                    earned.setdefault(cik, set()).add(at)
+
+        def values(tag: str, period: str) -> dict[int, float]:
+            return {cik: f["val"] for cik, f in frame(tag, "USD", f"{period}I").items() if f["val"] is not None}
+
+        totals = {p: values(TOTAL_EQUITY, p) for p in sheets}
+        minority: dict[int, dict[int, float]] = {}
+        for p in sheets:
+            at = _quarter_index(p)
+            for tag in MINORITY_TAGS:
+                for cik, v in values(tag, p).items():
+                    minority.setdefault(cik, {}).setdefault(at, v)
+            for cik, v in values(INSTANT["equity"], p).items():
+                if totals[p].get(cik) == v:  # the same figure: no minority then
+                    minority.setdefault(cik, {}).setdefault(at, 0.0)
+
+        def fill(period: str, ciks: set[int]) -> dict[int, float]:
+            at = _quarter_index(period)
+            total = {cik: equity_less_minority(v, at, minority.get(cik, {}), earned.get(cik, set()), at - 4)
+                     for cik, v in totals[period].items() if cik in ciks}
+            partners = {cik: v for cik, v in values(PARTNERS_EQUITY, period).items() if cik in ciks}
+            return {cik: v for cik, v in total.items() if v is not None} | partners
+
+        return fill
 
     def _share_bases(self, eps: dict[str, dict[int, dict]], shares: dict[str, dict[int, dict]]) -> dict[int, dict]:
         """Each company's share basis (SecEdgarProvider.share_basis_for) where a split could be mixed into

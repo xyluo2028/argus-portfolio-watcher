@@ -23,6 +23,7 @@ from datetime import time as dtime
 from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -161,6 +162,13 @@ CONCEPTS: tuple[Concept, ...] = (
 # Balance-sheet lines at each period end, for ROE and ROA beside the TTM income (as the screener's
 # roe_ttm_pct: the parent's equity, matching the parent's net income, and total assets at the newest end).
 INSTANTS = {"equity": ("StockholdersEquity", "EquityAttributableToOwnersOfParent"), "total_assets": ("Assets",)}
+# Many companies leave StockholdersEquity out (B-295: AVGO, V, PG, CAT). Partnerships tag the partners' equity
+# instead (EPD, MPLX); the others only the total with the minority's share, which comes off it, under the first
+# of these tags they use (WEC the second, UE the third). See equity_less_minority. Shared with the screener.
+PARTNERS_EQUITY = "PartnersCapital"
+TOTAL_EQUITY = "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"
+MINORITY_TAGS = ("MinorityInterest", "OtherMinorityInterests", "MinorityInterestInOperatingPartnerships")
+MINORITY_INCOME = "NetIncomeLossAttributableToNoncontrollingInterest"
 
 # Weighted diluted share count, for a fiscal Q4 the filer tags as a 3-month period.
 DILUTED_SHARES_TAGS = ("WeightedAverageNumberOfDilutedSharesOutstanding", "AdjustedWeightedAverageShares")
@@ -736,7 +744,11 @@ def build_financials(facts: dict, period: str = "quarterly", limit: int = 8, tod
                 by_end[end].setdefault("withheld", []).append(field)
     for field, tags in INSTANTS.items():
         rows, unit = _pick_series(facts, Concept(field, tags))
-        for end, v in _instant_rows(rows).items():
+        values = _instant_rows(rows)
+        if field == "equity":
+            spare, unit = _filled_equity(facts, unit)
+            values = spare | values
+        for end, v in values.items():
             if end in by_end:
                 by_end[end][field] = v
                 units.setdefault(field, unit or "")
@@ -773,6 +785,52 @@ def _instant_rows(rows: list[dict]) -> dict[date, float]:
         if end not in best or rank > best[end][1]:
             best[end] = (float(r["val"]), rank)
     return {end: v for end, (v, _) in best.items()}
+
+
+def has_minority_income(net_income: float | None, profit_loss: float | None, minority: float | None) -> bool:
+    """Whether a period's income shows a minority interest: a share of it tagged, or consolidated income
+    (ProfitLoss) that isn't the parent's. Under a thousandth of the income is rounding (BIIB)."""
+    size = max(abs(net_income or 0), abs(profit_loss or 0))
+    gap = profit_loss - net_income if profit_loss is not None and net_income is not None else 0
+    return max(abs(minority or 0), abs(gap)) > size / 1000
+
+
+def equity_less_minority(total: float, at: Any, minority: dict[Any, float], earned: set[Any], since: Any) -> float | None:
+    """The parent's equity at `at` from `total`, which includes the minority interest. `minority`: {date: the
+    minority interest reported}; `earned`: the ends of the periods whose income shows one (has_minority_income);
+    both sorted alike, dates or quarter numbers. Without an amount at `at`, the total stands only if nothing
+    after `since` (a year earlier) points to a minority interest, or nothing since it was last reported as
+    zero. Otherwise None: the share isn't known (SO's 10-Qs don't give it, and it was 7% in the 10-K)."""
+    if at in minority:
+        return total - minority[at]
+    last = max((d for d in minority if since < d < at), default=None)
+    if last is not None:
+        if minority[last]:
+            return None
+        since = last
+    return None if any(since < d <= at for d in earned) else total
+
+
+def _filled_equity(facts: dict, unit: str | None) -> tuple[dict[date, float], str]:
+    """Equity per date in `unit` (USD when None) from the tags used where StockholdersEquity is missing."""
+    unit = unit or "USD"
+    tax = facts.get("facts", {}).get("us-gaap", {})
+
+    def rows(tag: str) -> list[dict]:
+        return tax.get(tag, {}).get("units", {}).get(unit, [])
+
+    minority: dict[date, float] = {}
+    for tag in MINORITY_TAGS:
+        minority = _instant_rows(rows(tag)) | minority
+    parent, whole, share = (_duration_rows(rows(tag)) for tag in ("NetIncomeLoss", "ProfitLoss", MINORITY_INCOME))
+    earned = {k[1] for k in whole.keys() | share.keys()
+              if has_minority_income(*(f[k][0] if k in f else None for f in (parent, whole, share)))}
+    total = _instant_rows(rows(TOTAL_EQUITY))
+    for end, v in _instant_rows(rows("StockholdersEquity")).items():  # the same figure: no minority then
+        if total.get(end) == v:
+            minority.setdefault(end, 0.0)
+    out = {end: equity_less_minority(v, end, minority, earned, end - timedelta(days=350)) for end, v in total.items()}
+    return {end: v for end, v in out.items() if v is not None} | _instant_rows(rows(PARTNERS_EQUITY)), unit
 
 
 def _less(rows: list[dict], unit: str | None, minus: list[dict], minus_unit: str | None) -> list[dict]:

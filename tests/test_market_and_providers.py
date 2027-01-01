@@ -918,6 +918,35 @@ def _loss_facts(year_op: bool = True, balance: bool = True):
     return {"facts": {"us-gaap": g}}
 
 
+def test_statement_equity_where_stockholders_equity_is_missing():
+    """B-295: CAT's 10-Qs tag only the total with the minority's share, which comes off where it's reported;
+    a minority interest of unknown size leaves the equity empty."""
+    from argus.providers.sec_edgar import ttm_figures
+
+    def equity(own=None, **tags):
+        facts = _loss_facts(balance=False)
+        rows = lambda by: {"units": {"USD": [{"end": e, "val": v, "form": "10-Q", "filed": "2026-11-01"} for e, v in by.items()]}}  # noqa: E731
+        facts["facts"]["us-gaap"] |= {tag: rows(by) for tag, by in tags.items()} | ({"StockholdersEquity": rows(own)} if own else {})
+        fin = build_financials(facts, "quarterly", 8)
+        return {p["period_end"]: p["equity"] for p in fin["periods"] if "equity" in p}, fin
+
+    total = "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"
+    both = {"2026-06-30": 90.0, "2026-09-30": 100.0}
+    got, fin = equity(**{total: both})
+    assert got == both and fin["units"]["equity"] == "USD" and ttm_figures(fin)["roe_pct"] < 0
+    # Filled per date, and a date with both tags keeps the company's own figure
+    got, _ = equity({"2026-06-30": 80.0}, **{total: both}, MinorityInterest={"2026-06-30": 7.0, "2026-09-30": 12.0})
+    assert got == {"2026-06-30": 80.0, "2026-09-30": 88.0}
+    # An amount only for June says nothing about September's; none at all in June leaves that one
+    assert equity(**{total: both}, MinorityInterest={"2026-06-30": 7.0})[0] == {"2026-06-30": 83.0}
+    facts = _loss_facts(balance=False)["facts"]["us-gaap"]
+    facts["NetIncomeLossAttributableToNoncontrollingInterest"] = {"units": {"USD": [_fact("2026-07-01", "2026-09-30", 5.0)]}}
+    facts[total] = {"units": {"USD": [{"end": e, "val": v, "form": "10-Q", "filed": "2026-11-01"} for e, v in both.items()]}}
+    periods = build_financials({"facts": {"us-gaap": facts}}, "quarterly", 8)["periods"]
+    assert {p["period_end"]: p["equity"] for p in periods if "equity" in p} == {"2026-06-30": 90.0}
+    assert equity(PartnersCapital=both)[0] == both
+
+
 def test_sec_roe_roa_and_operating_margin_for_a_loss_maker():
     """B-211: BYND's derived Q4 operating loss was withheld (a year below its 9 months looked mis-tagged),
     so no SEC operating margin; ROE and ROA had no SEC figures at all."""

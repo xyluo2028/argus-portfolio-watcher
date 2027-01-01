@@ -1257,6 +1257,43 @@ def test_a_company_keeps_its_last_balance_sheet_when_its_quarter_leaves_the_wind
     assert not {p for p in sec.periods if p.endswith("I")} - {f"CY{p}I" for p in ("2027Q1", "2026Q4", "2026Q3", "2026Q2", "2026Q1", "2025Q4")}
 
 
+def test_equity_from_the_tags_used_where_stockholders_equity_is_missing(tmp_path):
+    """B-295: AVGO, V, PG and CAT tag only the total with the minority's share, partnerships the partners' equity."""
+    q3, q2, q1, q4 = "CY2026Q3I", "CY2026Q2I", "CY2026Q1I", "CY2025Q4I"
+    ends = {q3: "2026-09-30", q2: "2026-06-30", q1: "2026-03-31", q4: "2025-12-31"}
+
+    def sheet(**values):
+        return {t: {p: (None, ends[p], v) for p, v in by.items()} for t, by in values.items()}
+
+    names = ("PLAIN", "MINOR", "OTHER", "BOTH", "HIDDEN", "EARNS", "ZERO", "GAP", "ROUND", "LP", "LAG", "OLDSE")
+    companies = {t: CALENDAR for t in names} | {"AGED": {p: f for p, f in CALENDAR.items() if p not in ("CY2026Q2", "CY2026Q3")}}
+    total = {t: {q3: 250.0} for t in names if t not in ("LP", "LAG", "OLDSE")}
+    extra = {
+        "Assets": sheet(**{t: {q3: 500.0} for t in names}, AGED={q1: 500.0}),
+        "Liabilities": sheet(**{t: {q3: 200.0} for t in names}, AGED={q1: 200.0}),
+        "StockholdersEquity": sheet(BOTH={q3: 210.0}, ZERO={q4: 240.0}, OLDSE={q2: 205.0}),
+        "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest":
+            sheet(**total | {"ZERO": {q3: 250.0, q4: 240.0}, "LAG": {q2: 250.0}, "OLDSE": {q3: 250.0}, "AGED": {q1: 250.0}}),
+        "MinorityInterest": sheet(MINOR={q3: 50.0}, BOTH={q3: 30.0}, HIDDEN={q4: 20.0}, AGED={q1: 50.0}),
+        "OtherMinorityInterests": sheet(OTHER={q3: 50.0}),
+        "PartnersCapital": sheet(LP={q3: 200.0}),
+        "NetIncomeLoss": {t: {"CY2025": _year(2025, 100.0)} for t in companies},
+        "ProfitLoss": {"GAP": {"CY2025": _year(2025, 110.0)}, "ROUND": {"CY2025": _year(2025, 100.01)}},
+        "NetIncomeLossAttributableToNoncontrollingInterest":
+            {"EARNS": {"CY2026Q2": ("2026-04-01", "2026-06-30", 3.0)}, "ZERO": {"CY2025": _year(2025, 3.0)}}}
+    rows, _, _ = _year_build(tmp_path, companies, date(2027, 1, 4), extra)
+    equity = {t: r["equity"] for t, r in rows.items()}
+    assert equity == {
+        "PLAIN": 250, "MINOR": 200, "OTHER": 200, "AGED": 200, "LP": 200, "ROUND": 250,
+        "BOTH": 210,  # the company's own figure stands
+        "ZERO": 250,  # both tags alike in December: no minority left
+        "HIDDEN": None, "EARNS": None, "GAP": None,  # a minority interest whose amount the quarter doesn't give
+        "LAG": None,  # not beside a newer quarter's liabilities
+        "OLDSE": 205}  # as before
+    assert [rows["MINOR"][k] for k in SHEET_RATIOS[1:]] == pytest.approx([50, 20, 1])
+    assert rows["AGED"]["quarter_end"] == "2026-03-31"
+
+
 def test_a_balance_sheet_goes_once_the_next_annual_report_is_overdue(tmp_path):
     companies = {"JUN": {"CY2025": _year(2025, 100.0, "06-30"), "CY2026": _year(2026, 120.0, "06-30")}}
     extra = _sheets({"JUN": ["2025-12-31"]})  # 465 days old on 10 April 2027
