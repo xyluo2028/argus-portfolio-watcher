@@ -78,7 +78,7 @@ FUNDAMENTALS_MAX_AGE_S = 7 * 24 * 3600
 MAX_SKIPPED_FRAMES = 0.2  # share of a build's frames SEC may fail on before the build counts as failed
 PRICES_MAX_AGE_S = 4 * 3600
 PRICES_RETRY_S = 5 * 60  # after a refresh in which some of Yahoo's quote batches failed (B-309)
-UNIVERSE_VERSION = 6  # bump when a build's figures change, so a saved universe is rebuilt (B-265, B-270, B-274, B-279, B-282, B-295)
+UNIVERSE_VERSION = 7  # bump when a build's figures change, so a saved universe is rebuilt (B-265, B-270, B-274, B-279, B-282, B-295, B-316)
 TWELVE_WEEK_DAYS = range(80, 87)  # start to end; a 13-week quarter is 90, a calendar one 89-91
 COMMON_TYPES = {"Common Stock", "REIT", "MLP"}  # Finnhub's types for a company's own shares or units (ADRs are a ratio of them)
 MAX_CAP_LOOKUPS = 100  # companies per price refresh whose splits are read for a market cap Yahoo lacks (about 25 need it)
@@ -316,6 +316,28 @@ def awaiting_year(newer: dict[int, str], older: dict[int, str], today: date) -> 
     one has stopped reporting, as before."""
     return {cik for cik, end in older.items() if (today - date.fromisoformat(end)).days <= STALE_YEAR_DAYS
             and not full_year(end, newer.get(cik))}
+
+
+def _follows(ends: set[str], older: set[str]) -> bool:
+    """Whether a fiscal year ending on one of `ends` comes right after one ending on one of `older`."""
+    return any(full_year(a, b) for a in older for b in ends)
+
+
+def years_skipping_a_frame(now: dict[int, set[str]], before: dict[int, set[str]], earlier: dict[int, set[str]]) -> set[int]:
+    """The companies whose previous fiscal year is two calendar-aligned years back, not one (B-316): SEC files a
+    year ending around 1 July under either calendar year, so Seagate's to 27 June 2025 is in CY2024, its next, to
+    3 July 2026, in CY2026, and CY2025 has none. `now`, `before`, `earlier`: {cik: the ends its figures have}
+    in a calendar-aligned year and the two before it."""
+    return {cik for cik, ends in now.items()
+            if _follows(ends, earlier.get(cik, set())) and not _follows(ends, before.get(cik, set()))}
+
+
+def year_earlier(prior: dict[int, float], before: dict[int, set[str]], now: dict[int, set[str]]) -> dict[int, float]:
+    """`prior` without the companies whose year before ended anything but a year earlier, as after a change of
+    fiscal year (SPHR's year to June 2024 beside 2025), or when two of their years share a frame and the older
+    one isn't served: no growth rather than a longer stretch's (B-316). `before`, `now`: {cik: the two years' ends}."""
+    return {cik: v for cik, v in prior.items()
+            if not before.get(cik) or not now.get(cik) or _follows(now[cik], before[cik])}
 
 
 def rest_of_year_eps(total: float, total_shares: float | None,
@@ -779,7 +801,7 @@ class ScreenerService:
 
     def build(self, progress: Callable[[str], None] = lambda _: None, today: date | None = None) -> dict:
         """Fetch frames (about 305 SEC requests, 20 more until October for the year
-        before, each cached a week) and prices; save the universe."""
+        before or for companies whose years skip a frame, each cached a week) and prices; save the universe."""
         today = today or datetime.now(UTC).date()
         year = today.year - 1  # the latest calendar year companies can have reported in full
         # SEC's year before ends by June, so from mid-October no company can still be waiting on last year's report
@@ -791,7 +813,7 @@ class ScreenerService:
         skipped: list[str] = []
         empty: set[tuple[str, str]] = set()  # not cached by the provider, so not asked for again
 
-        def frame(concept: str, unit: str, period: str) -> dict[int, dict]:
+        def served(concept: str, unit: str, period: str) -> dict[int, dict]:
             """A frame, or none when SEC fails on it (B-257: a 429 on one concept aborted the whole build);
             the figures it would add are missing for that period, as for companies that didn't tag it.
             Mistyped dates are dropped (misdated)."""
@@ -807,6 +829,36 @@ class ScreenerService:
             if not got:
                 empty.add((concept, period))
             return {cik: f for cik, f in got.items() if not misdated(f, today)}
+
+        def ends_in(*facts: dict[int, dict]) -> dict[int, set[str]]:
+            out: dict[int, set[str]] = {}
+            for by_cik in facts:
+                for cik, f in by_cik.items():
+                    if f.get("end"):
+                        out.setdefault(cik, set()).add(f["end"])
+            return out
+
+        def year_ends(y_: int) -> dict[int, set[str]]:
+            return ends_in(*(served(c, "USD", f"CY{y_}") for c in (NET_INCOME, PROFIT_LOSS)))
+
+        # {"CY2025": the companies without a year there whose CY2024 one is the year before their CY2026 one}
+        moved = {f"CY{y_ - 1}": years_skipping_a_frame(*(year_ends(y_ - i) for i in range(3))) for y_ in base_years}
+
+        def frame(concept: str, unit: str, period: str) -> dict[int, dict]:
+            """A frame as served, with the years of the companies it skips from the frame before (`moved`)."""
+            got = served(concept, unit, period)
+            if ciks := moved.get(period):
+                older = served(concept, unit, f"CY{int(period[2:]) - 1}")
+                got |= {cik: older[cik] for cik in ciks & older.keys()}
+                if concept == NET_INCOME:
+                    # A proxy's figure can be another measure (WDC's is before discontinued operations), and there
+                    # are few enough of these companies to read the annual report's
+                    reports = served(EPS_DILUTED, "USD-per-shares", f"CY{int(period[2:]) - 1}")
+                    for cik in ciks & older.keys():
+                        accn = (reports.get(cik) or {}).get("accn")
+                        if accn and accn != older[cik].get("accn") and (v := self._annual_income(cik, older[cik]["end"])) is not None:
+                            got[cik] = older[cik] | {"val": v, "accn": accn}
+            return got
 
         def best(concepts: tuple[str, ...], period: str) -> dict[int, float]:
             """The largest value across alternative tags."""
@@ -965,7 +1017,13 @@ class ScreenerService:
             latest = latest_quarters(frames, recent, year, fy_end, q_ends, years[year + 1], next_fy_end, derived, q_shares, aged)
             for cik in as_quarters[f"CY{year}"].keys() & latest.keys():
                 latest[cik]["ttm_base_revenue"] = ttm_years[year][cik]
-            net, consolidated_net = income_inputs(f"CY{year}")[:2]
+            (net, consolidated_net), (prior_net, prior_consolidated) = (income_inputs(f"CY{y_}")[:2] for y_ in (year, year - 1))
+            # For growth only: the quarters derived above use the year before whenever it ended. A proxy may date
+            # its income by the calendar year (LIVE, BLIN), so the reports' ends count for it too.
+            rev, prior_rev = ({cik: {"end": end} for cik, (_, end) in spans[y_].items()} for y_ in (year, year - 1))
+            prior |= {"revenue": year_earlier(prior["revenue"], ends_in(prior_rev), ends_in(rev)),
+                      "net_income": year_earlier(prior["net_income"], ends_in(prior_net, prior_consolidated, prior_rev),
+                                                 ends_in(net, consolidated_net, rev))}
             reported = {cik: (net.get(cik) or consolidated_net.get(cik) or {}).get("end") or f"{year}-12-31" for cik in annual["net_income"]}
             reported |= {cik: fy_end.get(cik) or f"{year}-12-31" for cik in annual["revenue"]}
             return annual, prior, latest, fy_end, crowded_quarters(q_spans, frames["revenue"]), reported, annual["revenue"].keys() | annual["cfo"].keys()
@@ -1034,6 +1092,13 @@ class ScreenerService:
                          "prices_at": old.get("prices_at"), "prices_ts": 0}
         self._save(universe)
         return self.refresh_prices(progress)
+
+    def _annual_income(self, cik: int, end: str) -> float | None:
+        try:
+            return self.sec.annual_income_for(cik, end)
+        except ProviderError as e:
+            log.warning("annual income for CIK %s: %s", cik, e)
+            return None
 
     @staticmethod
     def _equity_filler(frame: Callable[[str, str, str], dict[int, dict]], income_inputs: Callable[[str], tuple],

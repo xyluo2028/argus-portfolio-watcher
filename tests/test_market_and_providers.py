@@ -1994,3 +1994,14 @@ def test_no_estimate_is_an_answer_kept_for_the_day(settings, trend, fund, why):
     assert out["metrics"]["eps_forward"] is None
     row = a.market._cached_rows(["META"])["META"]
     assert row["fresh"] and "_retry" not in row["sources"]
+
+
+def test_annual_income_is_the_reports_not_a_later_proxys(monkeypatch):
+    """B-316: WDC's proxy tags its income from continuing operations as the year's NetIncomeLoss."""
+    from argus.providers.sec_edgar import SecEdgarProvider
+
+    year = {"start": "2024-06-29", "end": "2025-06-27"}
+    rows = [year | {"val": 1889.0, "form": "10-K", "filed": "2026-08-14"}, year | {"val": 1643.0, "form": "DEF 14A", "filed": "2026-10-05"}]
+    sec = SecEdgarProvider("test")
+    monkeypatch.setattr(sec, "_fetch_json", lambda *a: {"facts": {"us-gaap": {"NetIncomeLoss": {"units": {"USD": rows}}}}})
+    assert sec.annual_income_for(1, "2025-06-27") == 1889 and sec.annual_income_for(1, "2024-06-28") is None

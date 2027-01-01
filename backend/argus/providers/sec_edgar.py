@@ -363,6 +363,13 @@ class SecEdgarProvider:
         """filed_ttm from the company's facts (one request, cached for a day and shared with its statements)."""
         return filed_ttm(self._fetch_json(FACTS_URL.format(cik=cik), f"CIK{cik:010d}.json", FACTS_MAX_AGE_S))
 
+    def annual_income_for(self, cik: int, end: str) -> float | None:
+        """NetIncomeLoss of the fiscal year to `end` as the annual report gives it, as on the statements; a frame
+        may serve a later proxy's. From the company's facts, as filed_ttm_for."""
+        facts = self._fetch_json(FACTS_URL.format(cik=cik), f"CIK{cik:010d}.json", FACTS_MAX_AGE_S)
+        rows = facts.get("facts", {}).get("us-gaap", {}).get("NetIncomeLoss", {}).get("units", {}).get("USD", [])
+        return series_for(rows, "annual", additive=True).get(date.fromisoformat(end))
+
     def filings(self, symbol: str, today: date | None = None) -> dict | None:
         """From one read of EDGAR's submissions index (cached for a few hours): `status`, when the next
         10-Q/10-K is due and whether it's overdue (see filing_status), and `recent`, the filings that

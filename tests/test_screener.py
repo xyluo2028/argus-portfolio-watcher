@@ -1122,13 +1122,14 @@ def _year(end_year, revenue, md="12-31"):
     return (f"{end_year - (md != '12-31')}-{'01-01' if md == '12-31' else '07-01'}", f"{end_year}-{md}", revenue)
 
 
-def _year_build(tmp_path, companies, today, extra=None):
+def _year_build(tmp_path, companies, today, extra=None, reports=None):
     class Sec(_FakeSec):
         def company_tickers(self):
             return [{"cik": i, "ticker": t, "name": t} for i, t in enumerate(companies, 1)]
 
         def frame(self, concept, unit, period):
             self.periods.add(period)
+            self.asked.add((concept, period))
             source = companies if concept == "Revenues" else (extra or {}).get(concept, {})
             return {i: {"start": f[0], "end": f[1], "val": f[2], "accn": f[3] if len(f) > 3 else None}
                     for i, t in enumerate(companies, 1) if (f := source.get(t, {}).get(period))}
@@ -1136,7 +1137,11 @@ def _year_build(tmp_path, companies, today, extra=None):
         def filed_ttm_for(self, cik):
             return None
 
+        def annual_income_for(self, cik, end):
+            return (reports or {}).get((list(companies)[cik - 1], end))
+
     sec = Sec()
+    sec.asked = set()
     svc = sc.ScreenerService(tmp_path, sec, _FakeYahoo())
     svc.build(today=today)
     return {r["symbol"]: r for r in svc.load()["rows"]}, svc.status(), sec
@@ -1202,8 +1207,9 @@ def test_a_build_late_in_the_year_reads_one_base_year(tmp_path):
     companies = {"CAL": CALENDAR, "ROLL": {"CY2024": _year(2024, 70.0), "CY2025": ("2024-10-01", "2025-09-30", 80.0)}}
     rows, status, sec = _year_build(tmp_path, companies, date(2026, 12, 25))
     assert {r["fiscal_year"] for r in rows.values()} == {2025} and set(rows) == {"CAL", "ROLL"}
-    assert "CY2023" not in sec.periods and status["fiscal_years"] == [2025]
-    assert "CY2023" in _year_build(tmp_path, companies, date(2026, 9, 1))[2].periods
+    assert {c for c, p in sec.asked if p == "CY2023"} == {"NetIncomeLoss", "ProfitLoss"}  # only to see whose years skip a frame
+    assert status["fiscal_years"] == [2025]
+    assert ("Revenues", "CY2023") in _year_build(tmp_path, companies, date(2026, 9, 1))[2].asked
 
 
 def test_a_mistyped_year_end_stays_out_after_that_day(tmp_path):
@@ -1212,6 +1218,48 @@ def test_a_mistyped_year_end_stays_out_after_that_day(tmp_path):
     rows, _, _ = _year_build(tmp_path, {"CAL": CALENDAR | {"CY2026": slip}}, date(2027, 1, 4))
     assert [rows["CAL"][k] for k in FY] == [2025, "2025-12-31", 1000, 800]
     assert not sc.misdated({"end": "2026-12-31", "accn": "0001493152-27-000633"}, date(2027, 2, 1))
+
+
+def test_the_previous_year_is_found_where_fiscal_years_skip_a_frame(tmp_path):
+    """B-316: SEC has Seagate's year to 27 June 2025 in CY2024 and its next, to 3 July 2026, in CY2026."""
+    jun25, jul26 = ("2024-06-29", "2025-06-27"), ("2025-06-28", "2026-07-03")
+    companies = {"CAL": CALENDAR, "STX": {"CY2023": ("2023-07-01", "2024-06-28", 70.0), "CY2024": (*jun25, 100.0), "CY2026": (*jul26, 134.0)},
+                 "GAP": {"CY2024": _year(2024, 50.0, "06-30"), "CY2026": _year(2026, 90.0, "06-30")},  # no report for 2025
+                 "ROLL": {"CY2024": (*jun25, 100.0), "CY2025": ("2025-01-01", "2025-12-31", 120.0), "CY2026": (*jul26, 134.0)}}
+    extra = {"NetIncomeLoss": {"STX": {"CY2023": ("2023-07-01", "2024-06-28", 5.0), "CY2024": (*jun25, 10.0), "CY2026": (*jul26, 15.0)},
+                               "GAP": {"CY2024": _year(2024, 5.0, "06-30"), "CY2026": _year(2026, 9.0, "06-30")},
+                               "ROLL": {"CY2024": (*jun25, 10.0), "CY2026": (*jul26, 15.0)}}}
+    growth = ("revenue_growth_pct", "earnings_growth_pct")
+    rows, _, _ = _year_build(tmp_path, companies, date(2027, 1, 4), extra)
+    for s in ("STX", "ROLL"):  # ROLL: CY2025 holds twelve months that aren't the year before
+        assert [rows[s][k] for k in FY] == [2026, "2026-07-03", 134, 100]
+        assert [rows[s][k] for k in growth] == pytest.approx([34, 50])
+    assert rows["GAP"]["revenue"] == 90 and rows["GAP"]["revenue_prev"] is rows["GAP"]["net_income_prev"] is None
+    assert rows["CAL"]["revenue_growth_pct"] == pytest.approx(25)
+    # A proxy's figure for that year gives way to the annual report's (WDC)
+    extra["NetIncomeLoss"]["STX"]["CY2024"] = (*jun25, 8.0, "proxy")
+    extra["EarningsPerShareDiluted"] = {"STX": {"CY2024": (*jun25, 1.0, "10-K")}}
+    reports = {("STX", "2025-06-27"): 10.0}
+    assert _year_build(tmp_path, companies, date(2027, 1, 4), extra, reports)[0]["STX"]["net_income_prev"] == 10
+    # Also once the build reads one base year
+    late, _, sec = _year_build(tmp_path, companies, date(2027, 11, 1), extra, reports)
+    assert [late["STX"][k] for k in growth] == pytest.approx([34, 50]) and ("Revenues", "CY2024") in sec.asked
+
+
+def test_a_year_that_didnt_end_a_year_earlier_gives_no_growth(tmp_path):
+    """B-316: when two fiscal years share a frame, the one before it is two years older; or the year changed."""
+    companies = {"TWO": {"CY2024": ("2022-07-02", "2023-06-30", 80.0), "CY2025": ("2024-06-29", "2025-06-27", 100.0)},
+                 "SPHR": {"CY2024": _year(2024, 80.0, "06-30"), "CY2025": _year(2025, 100.0)},
+                 "LONG": {"CY2024": ("2023-09-30", "2024-09-28", 80.0), "CY2025": ("2024-09-29", "2025-10-03", 100.0)},  # 53 weeks
+                 "LIVE": {"CY2024": ("2023-10-01", "2024-09-30", 80.0), "CY2025": ("2024-10-01", "2025-09-30", 100.0)}}
+    extra = {"NetIncomeLoss": {t: {p: (*f[:2], f[2] / 10) for p, f in by.items()} for t, by in companies.items()}}
+    extra["NetIncomeLoss"]["LIVE"]["CY2024"] = _year(2024, 8.0)  # dated by the calendar year in its proxy
+    rows, _, _ = _year_build(tmp_path, companies, date(2026, 12, 25), extra)
+    for s in ("TWO", "SPHR"):
+        assert rows[s]["revenue"] == 100 and rows[s]["net_income"] == 10
+        assert all(rows[s][k] is None for k in ("revenue_prev", "net_income_prev", "revenue_growth_pct", "earnings_growth_pct"))
+    assert rows["LIVE"]["earnings_growth_pct"] == pytest.approx(25)
+    assert rows["LONG"]["revenue_growth_pct"] == rows["LONG"]["earnings_growth_pct"] == pytest.approx(25)
 
 
 def test_a_12_week_filer_without_recent_quarters_doesnt_stop_the_build(tmp_path):
