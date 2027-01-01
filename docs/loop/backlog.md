@@ -2066,6 +2066,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - reported by: programmer r046 (found while fixing B-274)
 - evidence: a build simulated for 2027-01-04 on current SEC data gives 501 companies instead of 5,319 (META and ORCL missing), with the code before and after B-274: the build takes the last calendar year as its base year and drops companies without an annual figure for it. Breadth and fear & greed use the screener's largest companies, so they would probably be distorted too (inferred)
 - acceptance: a build dated in January to March keeps the companies whose latest annual report is for the year before the last (simulated for 2027-01-04 on current SEC data, about the same universe as today's build, with META and ORCL in it); a company that has filed the new year uses it and one that hasn't uses its previous year, and annual growth, multi-year figures and TTM always compare consecutive years of the same company; companies that stopped filing don't come back beyond today's rule; a build dated today is unchanged, apart from explained differences; SEC requests stay bounded; tests cover an early-January build, a mix of filers and non-filers in February, and a build late in the year
+- r051: confirmed on the first build dated 2027: 5,304 companies, "FY 2025–26"
 - status: done (r046, 725f647)
 
 ### B-280 The screener's TTM net income differs slightly from the stock page for ORCL and ACN
@@ -2135,12 +2136,6 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - kind: bug · severity: low
 - reported by: programmer r047 (follow-up to B-282)
 - evidence: their ratios are from March 2026, but the tag follows quarterly revenue and they have none; they get the tag from January, when that quarter leaves the four-quarter window
-- status: open
-
-### B-295 SO, PPL and UE have no P/B or ROE in the screener on any date
-- kind: bug · severity: medium
-- reported by: programmer r047 (found during B-282)
-- evidence: probably their equity is filed under a tag the screener doesn't read (not checked); other large companies may be affected
 - status: open
 
 ### B-297 MCY, WMK and NGL have no market cap in the screener though the stock page has one
@@ -2246,7 +2241,76 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - evidence: META at 352.60 against a cost of 634.35 reads −44%, so `below_cost_pct` would fire until a SPLIT transaction is recorded (correct after that, tested). `near_52w_low`, P/E and moving-average alerts may be wrong until Yahoo's history, 52-week range and EPS catch up (read from the code). The account bot0 has no cost alerts
 - status: open
 
+### B-318 USD/JPY's 1D reads 0.00% when the quote's previous close equals its own price
+- kind: bug · severity: low
+- reported by: trader r051 (related: B-287, B-293)
+- evidence: `/api/quotes?symbols=JPY=X` at 17:02 ET has price and previous close 162.75; the 12-30 bar closed at 162.736. `with_quote` in `market_context.py` skips currencies. `/api/history/JPY=X` also has two bars dated 12-31 (rounds/051/trader.md #4)
+- suggestion: use the prior day's bar when a currency's previous close equals its price; one bar per date
+- status: open
+
+### B-319 After a restart breadth is missing for about 13 minutes, and the build's longest step shows no progress
+- kind: perf · severity: low
+- reported by: trader r051 (follow-up to B-212)
+- evidence: the build ran 02:12:16 to 02:25:50 UTC, about 12 minutes of it in "share bases" (rounds/051/trader.md #5)
+- suggestion: load prices and breadth for the largest companies first, or show progress within the step
+- status: open
+
+### B-320 113 of the 500 largest companies have equity but no liabilities/equity in the screener
+- kind: bug · severity: medium
+- reported by: programmer r051 (from B-295)
+- evidence: those looked at (VZ, T, ITW, WEC, ADM) don't tag `Liabilities`; assets less total equity could fill many
+- status: open
+
+### B-321 Equity still blank for SO, BAM, CPRT, FWONA, ARXS and SANM
+- kind: bug · severity: low
+- reported by: programmer r051 (from B-295)
+- evidence: SO's Q1 2026 10-Q gives no minority interest and later ones aren't in SEC's data; BAM's has no tagged amount; CPRT's and FWONA's look redeemable and outside equity; ARXS tags none of the equity tags read; SANM uses `MinorityInterestInJointVentures` (6 more frames)
+- status: open
+
+### B-322 STX, WDC, SNDK, MRCY and AVNW can vanish from the screener from mid-October when their base year is the skipped frame
+- kind: bug · severity: medium
+- reported by: programmer r051 (from B-316)
+- evidence: a simulated build dated 2026-12-25 has none of the five; recurs only when a fiscal year skips a frame again
+- status: open
+
+### B-323 Net income in SEC's yearly frames can come from a proxy statement instead of the 10-K
+- kind: bug · severity: medium
+- reported by: programmer r051 (from B-316)
+- evidence: WDC's FY2025 frame gives 1,643M (proxy) against 1,889M in the 10-K; fixed only for companies that skip a frame; others not counted
+- status: open
+
+### B-324 SNDK's diluted EPS in the screener is 73.76 beside a price of $83.77 and a P/E of 8.3
+- kind: bug · severity: medium
+- reported by: programmer r051
+- evidence: suggests a split since the annual report (not checked); EPS would be on the old share basis
+- status: open
+
 ## Done
+### B-295 43 of the 500 largest companies (AVGO, V, PG, UNH, CAT, SO...) have no equity in the screener, so no P/B, ROE or debt/equity
+- kind: bug · severity: high
+- reported by: programmer r047 (found during B-282, as SO, PPL and UE), trader r051
+- evidence: probably their equity is filed under a tag the screener doesn't read (not checked); other large companies may be affected
+- r051: `equity: null` for 43 of the top 500 and 309 of 4,735 rows; cap ≥ $10B with TTM ROE ≥ 30% gives 132 matches without AVGO, V, CAT, QCOM or PG, and nothing counts them as left out; the stock page has the ratios. `/api/financials/CAT` and `/TEL` lack the latest quarter's equity too. Likely cause (code read, filings not checked): only `StockholdersEquity` is read (rounds/051/trader.md #1)
+- acceptance: the cause is confirmed in SEC's data for several of the companies; the screener and the statements get common shareholders' equity from a fallback (such as equity including minority interest, less the minority interest where it is reported), never silently counting a material minority interest as the shareholders'; AVGO, V, PG, UNH, CAT and SO show P/B, ROE and debt/equity consistent with the stock page, or the gap is explained; rows that already had equity don't change; equity and balance date come from the same quarter; report how many of the top 500 are still blank and why; few extra SEC frame requests per build; tests cover the fallback, a minority interest, and a company that has both tags
+- note: these companies tag only equity including minority interest (partnerships: `PartnersCapital`). Equity now falls back to that, less the same quarter's minority interest; blank when one is known to exist without an amount. Top 500 without equity: 43 → 5 (SO, BAM, CPRT, FWONA, ARXS); all rows 374 → 122 of 5,304. Existing equity unchanged; four tiny shells' income or revenue changed through the mis-scaling check. Screener debt/equity is total liabilities/equity, so it differs from the stock page's by definition. Remaining risk: a minority interest in neither the tags nor the income. Follow-ups: B-320, B-321
+- status: done (r051, 1ea1bbb)
+
+### B-316 STX, WDC and SNDK have no annual growth in the screener: their fiscal years skip a calendar-year frame
+- kind: bug · severity: medium
+- reported by: trader r051
+- evidence: `revenue_prev` is null for STX, WDC, SNDK, MRCY and AVNW (fiscal years ending 2026-07-03), while `/api/financials/<sym>?period=annual` has both years (STX +34%, WDC +36%, SNDK +175%). Cap ≥ $10B with revenue growth ≥ 30% returns MU but none of them. Inferred: SEC's yearly frames go by the middle of the year, so the year to 2026-07-03 is in 2026 and the year to 2025-06-27 in 2024 (rounds/051/trader.md #2)
+- acceptance: the cause is confirmed in SEC's frames; the five companies show revenue and earnings growth equal to their annual statements; a year is used as the previous one only when the two fiscal year-ends are about a year apart (52/53-week years included), so a two-year gap never reads as one year's growth; growth that other rows already had doesn't change unless explained; tests cover the skipped frame and a real two-year gap that stays blank
+- note: confirmed in SEC's frames. The year before is taken from the frame before the empty one, and counts only when it ended 330 to 380 days earlier; WDC's prior income comes from its 10-K, not its proxy. 14 of 5,304 rows changed; SPHR, PBFS and ETS lose growth that compared other stretches. SNDK and MRCY earnings growth is blank (prior-year loss). Follow-ups: B-322, B-323, B-324
+- status: done (r051, 45337b2)
+
+### B-317 Two requests refreshing events at once give a 500
+- kind: bug · severity: medium
+- reported by: trader r051 (same kind of race as B-085)
+- evidence: first load after a restart: `GET /api/portfolios/bot0-sim/earnings` returned 500 while the brief, events and dividends requests ran; `data/server.log` has `UNIQUE constraint failed: event.symbol, event.kind, event.d` for LNG. `EventsService.refresh` in `services/events.py` has no lock (rounds/051/trader.md #3)
+- acceptance: concurrent first requests to earnings, events, dividends and the brief all succeed and leave one row per event; the second request doesn't repeat the provider calls for symbols the first has just refreshed; no lock is held in a way that blocks reads of fresh events or can deadlock; a test reproduces the race with threads and fails without the fix
+- note: locks per symbol and kind, a second staleness check, and upserts on all four event refresh paths. Six concurrent requests on a cleared copy of the database all returned 200 and asked for no symbol twice; the 500 on the old code was reproduced in tests only
+- status: done (r051, ea1a819)
+
 ### B-134 When Yahoo's daily bar for the last completed session is missing, performance and earnings reactions use the previous close
 - kind: bug · severity: high
 - reported by: macro r012, multibagger r012, income r012
@@ -2569,6 +2633,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - r047: the trader asks for it before 1 January
 - acceptance: in a build simulated for 2027-01-04 on current SEC data, companies whose latest quarter is Q1 2026 (NEE, PLD, SO, DUK, AEP, D, EXC) keep their balance-sheet ratios from their latest balance sheet and are tagged `quarter_stale`; a company with no quarter within a sensible limit gets no ratios rather than very old ones (state the limit and why); no TTM is built from stale or missing quarters; today's build changes only where explained (list the changed rows); a test covers the window rolling past a company's latest quarter; SEC requests per build stay about the same
 - note: a company with nothing in the four-quarter window keeps its balance sheet from the newer of the two quarters before, up to 465 days after its date (the B-279 limit), tagged stale and without a TTM. Simulated 2027-01-04: 484 of 5,323 rows changed, 413 gained P/B, none lost a ratio. Today: 421 of 5,319 rows, mostly foreign annual reporters (PDD, NTES, C, SE) that had lost their ratios in October. 14 more SEC frames per build. SO, PPL and UE have no P/B or ROE for another reason: B-295
+- r051: confirmed in 2027: NEE 3.12, PLD 2.32, DUK 1.82, tagged stale
 - status: done (r047, 940e23f)
 
 ### B-296 A failed Yahoo company-data request is kept as a real answer: NVDA and PEP had no analyst data and no error
@@ -2610,6 +2675,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - evidence: after the 02:25 UTC build AAPL, MSFT, NVDA, AMZN and META had `price: null`; rows 0 to 399, the first four batches, had none. `last_error: null`, `prices_stale: false`, breadth `errors: {}`. Above the 50-day average read 41.2% instead of 48.6%, fear & greed 46.2 instead of 49.0, the trader's screen 20 matches instead of 32. A manual rebuild fixed it. `market_caps` in `providers/yahoo.py` drops failed batches (logged at info), and `refresh_prices` saves the result as fresh for 4 hours (rounds/050/trader.md #1)
 - acceptance: failed quote batches are retried after the others finish; if some still fail, the affected companies keep their previous price where there is one, the screener says how many have no current price, and the result isn't treated as fresh for 4 hours but retried soon; breadth and fear & greed never present a figure as the 500 largest when a material share of the large companies has no price: they give an error or say so; the batch failure's reason is logged at warning; a single failed batch no longer costs breadth all five (B-298); a build with no failures gives the same rows and numbers as before; tests cover first-batches-fail-then-recover, batches that keep failing with and without previous prices, and breadth with large companies missing
 - note: also covers B-298 (one failed batch) and B-272. If Yahoo refuses every batch (its crumb request is rate limited), breadth still gives an error until that clears. Lost prices are fetched again after 5 minutes; that recovery is covered by tests, not seen live
+- r051: confirmed on a clean build (no price missing, breadth counts 500); the retry itself has not been seen live
 - status: done (r050, 50dcdec)
 
 ### B-310 Fundamentals keep a failed Yahoo answer for up to a day, and say there is no next-year estimate while Research has it (META, LNG)
@@ -2618,6 +2684,7 @@ Format, one item per heading, newest IDs at the bottom of their section:
 - evidence: 02:12:37 UTC `/api/fundamentals/META` had `pe_forward` and `eps_forward` null with "Yahoo returned no next-year EPS estimate", while `/api/research/META` had 33.69 just before; still so a minute later, and `?refresh=true` fixed it (forward P/E 20.9). LNG kept "yahoo: returned no data for LNG" from 02:12:38 to at least 02:28 (rounds/050/trader.md #2)
 - acceptance: a stored fundamentals row that has a provider error is asked for again after a short wait (a minute or two) instead of being kept for the normal lifetime, without a retry storm when Yahoo stays down and with provider limits respected; when the next-year estimate request fails but Argus already holds a current one from Research, that one is used and its source noted; the error disappears once the data is there; good rows keep their normal lifetime; "no estimate" is only said when the provider answered with none; tests cover failure then recovery, repeated failure, the Research fallback and a genuinely uncovered symbol
 - note: a row with a failed source is asked for again on its next read after 2 minutes, then 4, 8 and so on up to 60. The fallback estimate is at most 6 hours old and its source reads `estimates`, the same as the normal one. Follow-up: B-314
+- r051: no failure seen; forward P/E of all five stocks matches Research
 - status: done (r050, 037aa68)
 
 ### B-311 After a stock split, price alerts set before it fire falsely (META's 560 exit alert after a 2-for-1)

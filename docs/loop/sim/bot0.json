@@ -2,7 +2,7 @@
  "format": "argus-account-snapshot",
  "version": 1,
  "account": "bot0",
- "created_at": "2026-12-31T03:06:27.144848+00:00",
+ "created_at": "2027-01-01T02:55:38.485416+00:00",
  "tables": {
   "portfolio": [
    {
@@ -381,6 +381,22 @@
     "external_id": "sim-2026-12-24-BUY-SPY-1.9637",
     "deleted": false,
     "created_at": "2026-12-25T02:27:59.746548+00:00"
+   },
+   {
+    "id": 24,
+    "portfolio_id": 1,
+    "type": "SELL",
+    "symbol": "SPY",
+    "qty": 1.87,
+    "price": 723.945,
+    "fee": 0.0,
+    "amount": 0.0,
+    "ts": "2026-12-31T21:00:00+00:00",
+    "note": "Trim core to ~25%: close 723.41 < 725 and breadth 41.4% < 50% (note: SPY thesis r051)",
+    "source": "api",
+    "external_id": "sim-2026-12-31-SELL-SPY-1.87",
+    "deleted": false,
+    "created_at": "2027-01-01T02:27:08.319531+00:00"
    }
   ],
   "target": [],
@@ -689,7 +705,7 @@
     "kind": "close_above_sma",
     "threshold": 200.0,
     "note": "SPY re-add trigger (note 44/30): close back above its 200-day -> re-add the core toward ~40%. Replaces fixed-level alert 15 (735).",
-    "active": true,
+    "active": false,
     "created_by": "cli",
     "created_at": "2026-12-16T02:14:01.835677+00:00"
    },
@@ -722,7 +738,7 @@
     "kind": "price_below",
     "threshold": 725.0,
     "note": "Trim the core back to ~25% on a close below 725 (note 65)",
-    "active": true,
+    "active": false,
     "created_by": "cli",
     "created_at": "2026-12-25T02:28:01.475593+00:00"
    },
@@ -733,9 +749,20 @@
     "kind": "price_below",
     "threshold": 280.0,
     "note": "META thesis exit on a post-split basis (560 / 2), if the reported 2-for-1 happens. Alert 2 (560) is then false.",
-    "active": true,
+    "active": false,
     "created_by": "api",
     "created_at": "2026-12-31T02:28:30.382163+00:00"
+   },
+   {
+    "id": 24,
+    "account_id": 1,
+    "symbol": "SPY",
+    "kind": "close_above_sma",
+    "threshold": 200.0,
+    "note": "SPY re-add check (note 76): only after TWO closes in a row above the 200-day with breadth above 50% -> core back toward ~40%. Replaces alert 19.",
+    "active": true,
+    "created_by": "cli",
+    "created_at": "2027-01-01T02:27:19.954389+00:00"
    }
   ],
   "alert_event": [
@@ -896,6 +923,15 @@
     "ts": "2026-12-29T02:12:52.574119+00:00",
     "value": 271.95,
     "message": "NXPI: price 271.95 \u2265 270.00",
+    "detail": null
+   },
+   {
+    "id": 18,
+    "alert_id": 22,
+    "session_date": "2026-12-31",
+    "ts": "2027-01-01T02:12:46.972949+00:00",
+    "value": 723.41,
+    "message": "SPY: price 723.41 \u2264 725.00",
     "detail": null
    }
   ],
@@ -1799,6 +1835,30 @@
     "created_by": "api",
     "created_at": "2026-12-31T02:28:30.369211+00:00",
     "updated_at": "2026-12-31T02:28:30.369215+00:00"
+   },
+   {
+    "id": 76,
+    "account_id": 1,
+    "symbol": "SPY",
+    "kind": "thesis",
+    "text": "Trim the core from ~39% to ~25% (1.87 sh), 12-31 session, round 051, fill at the mid 723.945. Why: both halves of the trim rule (notes 72, 74) are met: SPY closed 723.41, below 725 and 2.0% under its 200-day (738.34), a fourth down day; breadth is 41.4% of the top 500 above their 50-day (48.6% on 12-30), all 500 counted; 1 of 11 sectors is above its 50-day; the 10-year jumped 14 bp to 5.20% and oil rose 5.8%. Against: VIX is only 17.7 and breadth above the 200-day is 52.6%, so this may be a dip, and the 12-24 re-add loses about 2%. Re-add to ~40% only after two closes in a row above the 200-day with breadth above 50%: the single-close rule whipsawed me on 12-24.",
+    "review_on": "2027-01-08",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2027-01-01T02:27:06.687250+00:00",
+    "updated_at": "2027-01-01T02:27:06.687256+00:00"
+   },
+   {
+    "id": 77,
+    "account_id": 1,
+    "symbol": "META",
+    "kind": "note",
+    "text": "12-31 review, round 051: 703.13 (-0.3%), 25.6% above the 560 exit; FY+1 EPS 33.69 flat. Hold; report 01-26 after the close. Correction to note 75: alert 2 (560) now rescales itself after a split (B-311), so alert 23 (280) is turned off. Still check that a split is recorded before acting on a large one-day fall.",
+    "review_on": "2027-01-08",
+    "archived": false,
+    "created_by": "cli",
+    "created_at": "2027-01-01T02:27:07.572057+00:00",
+    "updated_at": "2027-01-01T02:27:07.572062+00:00"
    }
   ],
   "peer_list": [],
