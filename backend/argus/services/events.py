@@ -9,13 +9,15 @@ from __future__ import annotations
 import html
 import logging
 import re
+import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Callable
 
 from sqlalchemy import Engine, delete, select
 
-from argus.db import session_scope
+from argus.db import session_scope, upsert
 from argus.market_calendar import NY, market_status, session_before
 from argus.models import Event, RefreshLog
 from argus.providers.base import ProviderError
@@ -68,7 +70,12 @@ def _store(s, sym: str, rows: list[Event], today: date, actual: str, stored) -> 
             s.delete(old)
     s.flush()
     for r in rows:
-        s.merge(r)
+        _put(s, r)
+
+
+def _put(s, e: Event) -> None:
+    """Write one event. An upsert, because the CLI or an MCP process may be storing the same one."""
+    upsert(s, Event, symbol=e.symbol, kind=e.kind, d=e.d, hour=e.hour, data=e.data, source=e.source)
 
 
 def _text(v) -> str:
@@ -313,8 +320,33 @@ class EventsService:
         self._news: dict[tuple, tuple[datetime, list[dict]]] = {}  # (symbol, days, session) -> (time, items)
         self._market_news: tuple[datetime, list[dict]] | None = None
         self._reports_failed: dict[str, datetime] = {}  # symbol -> last failed fetch of Yahoo's report dates
+        self._locks: dict[str, threading.Lock] = {}  # RefreshLog key -> lock held while it is refreshed
 
     # -- refresh --------------------------------------------------------------
+    @contextmanager
+    def _refreshing(self, prefix: str, symbols: list[str]):
+        """Hold the symbols' locks for one kind of refresh. A page's requests arrive together and all find
+        the same symbols due: the first fetches them, and the others wait here, check again what is due and
+        find it done. Only due symbols are locked, so fresh ones are read without waiting; the locks are
+        taken in order and never nested across kinds, so two refreshes can't block each other (B-317)."""
+        held: list[threading.Lock] = []
+        try:
+            for key in sorted({f"{prefix}:{x}" for x in symbols}):
+                lock = self._locks.setdefault(key, threading.Lock())
+                lock.acquire()
+                held.append(lock)
+            yield
+        finally:
+            for lock in held:
+                lock.release()
+
+    def _fresh(self, prefix: str, symbols, within: timedelta) -> set[str]:
+        """The symbols whose `prefix` refresh ran less than `within` ago."""
+        now = datetime.now(UTC)
+        with session_scope(self.engine) as s:
+            return {r.key.split(":", 1)[1] for r in s.scalars(select(RefreshLog).where(
+                RefreshLog.key.in_([f"{prefix}:{x}" for x in symbols]))) if now - r.at < within}
+
     def _stale(self, symbols: list[str], force: bool, today: date) -> list[str]:
         """Symbols due a refresh: daily, or every couple of hours while a report whose date passed
         has no result yet (so it shows as reported soon after the numbers come out)."""
@@ -334,24 +366,28 @@ class EventsService:
     def refresh(self, symbols: list[str], force: bool = False, today: date | None = None) -> dict:
         today = today or datetime.now(UTC).date()
         start, end = today - timedelta(days=LOOKBACK_DAYS), today + timedelta(days=HORIZON_DAYS)
-        todo = self._stale(symbols, force, today)
+        refreshed: list[str] = []
         failed: dict[str, str] = {}
-        for sym in todo:
-            rows: list[Event] = []
-            try:
-                rows += self._earnings(sym, start, end)
-                rows += self._dividends(sym, start, end)
-            except ProviderError as e:
-                failed[sym] = str(e)
-                continue
-            with session_scope(self.engine) as s:
-                # Only the kinds this calendar fills: Yahoo's report dates and Finnhub's EPS history
-                # share the table, and wiping them here lost last quarter's report on every refresh.
-                _store(s, sym, rows, today, "epsActual", select(Event).where(
-                    Event.symbol == sym, Event.kind.in_(CALENDAR_KINDS), Event.d >= start, Event.d <= end))
-                s.merge(RefreshLog(key=f"{REFRESH_KEY}:{sym}", at=datetime.now(UTC)))
+        for sym in self._stale(symbols, force, today):
+            with self._refreshing(REFRESH_KEY, [sym]):
+                if not self._stale([sym], force, today):
+                    continue  # another request refreshed it meanwhile
+                rows: list[Event] = []
+                try:
+                    rows += self._earnings(sym, start, end)
+                    rows += self._dividends(sym, start, end)
+                except ProviderError as e:
+                    failed[sym] = str(e)
+                    continue
+                with session_scope(self.engine) as s:
+                    # Only the kinds this calendar fills: Yahoo's report dates and Finnhub's EPS history
+                    # share the table, and wiping them here lost last quarter's report on every refresh.
+                    _store(s, sym, rows, today, "epsActual", select(Event).where(
+                        Event.symbol == sym, Event.kind.in_(CALENDAR_KINDS), Event.d >= start, Event.d <= end))
+                    upsert(s, RefreshLog, key=f"{REFRESH_KEY}:{sym}", at=datetime.now(UTC))
+                refreshed.append(sym)
         self._refresh_filings(symbols, today)
-        return {"refreshed": [x for x in todo if x not in failed], "failed": failed}
+        return {"refreshed": refreshed, "failed": failed}
 
     def _refresh_filings(self, symbols: list[str], today: date) -> None:
         """Store when results came out by SEC's 8-Ks (`results_8k` events) for the symbols that need it: those
@@ -359,26 +395,29 @@ class EventsService:
         couple of hours per symbol, failures included; the submissions index may be cached already."""
         if self.sec is None:
             return
-        now = datetime.now(UTC)
         with session_scope(self.engine) as s:
             waiting = {e.symbol for e in s.scalars(select(Event).where(
                 Event.symbol.in_(symbols), Event.kind.in_(REPORTS),
                 Event.d >= today - timedelta(days=LATE_DAYS), Event.d <= today)) if not has_result(e.data or {})}
-            asked = {r.key.split(":", 1)[1] for r in s.scalars(select(RefreshLog).where(
-                RefreshLog.key.in_([f"results8k:{x}" for x in waiting]))) if now - r.at < AWAITING_REFRESH}
-        for sym in sorted(waiting - asked):
-            try:
-                filed = self.sec.results_filings(sym, int(AWAITING_REFRESH.total_seconds()))
-            except ProviderError as e:
-                log.warning("results filings %s: %s", sym, e)
-                filed = None
-            with session_scope(self.engine) as s:
-                if filed is not None:
-                    s.execute(delete(Event).where(Event.symbol == sym, Event.kind == "results_8k"))
-                    for f in filed:  # newest first: of two on one day the earlier stays
-                        s.merge(Event(symbol=sym, kind="results_8k", d=date.fromisoformat(f["date"]), hour=f["hour"],
-                                      data={"filed": f["filed"]}, source="sec"))
-                s.merge(RefreshLog(key=f"results8k:{sym}", at=now))
+        for sym in sorted(waiting - self._fresh("results8k", waiting, AWAITING_REFRESH)):
+            with self._refreshing("results8k", [sym]):
+                if not self._fresh("results8k", [sym], AWAITING_REFRESH):
+                    self._fetch_filings(sym)
+
+    def _fetch_filings(self, sym: str) -> None:
+        now = datetime.now(UTC)
+        try:
+            filed = self.sec.results_filings(sym, int(AWAITING_REFRESH.total_seconds()))
+        except ProviderError as e:
+            log.warning("results filings %s: %s", sym, e)
+            filed = None
+        with session_scope(self.engine) as s:
+            if filed is not None:
+                s.execute(delete(Event).where(Event.symbol == sym, Event.kind == "results_8k"))
+                for f in filed:  # newest first: of two on one day the earlier stays
+                    _put(s, Event(symbol=sym, kind="results_8k", d=date.fromisoformat(f["date"]), hour=f["hour"],
+                                  data={"filed": f["filed"]}, source="sec"))
+            upsert(s, RefreshLog, key=f"results8k:{sym}", at=now)
 
     def _confirm(self, rows: list[dict]) -> list[dict]:
         """Report rows (dicts with symbol, date, hour) with the dates that passed without a result moved to
@@ -439,32 +478,35 @@ class EventsService:
         estimate; `period` is the fiscal quarter end, not the report date). Cached ~a day."""
         if self.finnhub is None or not symbols:
             return {}
-        now = datetime.now(UTC)
-        with session_scope(self.engine) as s:
-            fresh = {r.key.split(":", 1)[1] for r in s.scalars(select(RefreshLog).where(
-                RefreshLog.key.in_([f"results:{x}" for x in symbols]))) if now - r.at < REFRESH_EVERY}
+        fresh = self._fresh("results", symbols, REFRESH_EVERY)
         for sym in [x for x in symbols if x not in fresh]:
-            try:
-                rows = self.finnhub.earnings_surprises(sym)
-            except ProviderError as e:
-                log.warning("earnings results %s: %s", sym, e)
-                continue
-            with session_scope(self.engine) as s:
-                s.execute(delete(Event).where(Event.symbol == sym, Event.kind == "eps_result"))
-                for r in rows:
-                    d = _to_date(r.get("period"))
-                    if d is not None and r.get("actual") is not None:
-                        s.merge(Event(symbol=sym, kind="eps_result", d=d, hour=None, source="finnhub", data={
-                            "epsActual": r.get("actual"), "epsEstimate": r.get("estimate"),
-                            "epsSurprisePct": r.get("surprisePercent"), "quarter": r.get("quarter"),
-                            "year": r.get("year")}))
-                s.merge(RefreshLog(key=f"results:{sym}", at=now))
+            with self._refreshing("results", [sym]):
+                if not self._fresh("results", [sym], REFRESH_EVERY):
+                    self._fetch_results(sym)
         out: dict[str, dict] = {}
         with session_scope(self.engine) as s:
             for e in s.scalars(select(Event).where(Event.symbol.in_(symbols), Event.kind == "eps_result")
                                .order_by(Event.d)):
                 out[e.symbol] = {"period": e.d.isoformat(), **(e.data or {})}
         return out
+
+    def _fetch_results(self, sym: str) -> None:
+        now = datetime.now(UTC)
+        try:
+            rows = self.finnhub.earnings_surprises(sym)
+        except ProviderError as e:
+            log.warning("earnings results %s: %s", sym, e)
+            return
+        with session_scope(self.engine) as s:
+            s.execute(delete(Event).where(Event.symbol == sym, Event.kind == "eps_result"))
+            for r in rows:
+                d = _to_date(r.get("period"))
+                if d is not None and r.get("actual") is not None:
+                    _put(s, Event(symbol=sym, kind="eps_result", d=d, hour=None, source="finnhub", data={
+                        "epsActual": r.get("actual"), "epsEstimate": r.get("estimate"),
+                        "epsSurprisePct": r.get("surprisePercent"), "quarter": r.get("quarter"),
+                        "year": r.get("year")}))
+            upsert(s, RefreshLog, key=f"results:{sym}", at=now)
 
     def results_history(self, symbol: str) -> list[dict]:
         """Finnhub's EPS history for one symbol (last ~4 quarters, adjusted), refreshed ~daily."""
@@ -475,13 +517,21 @@ class EventsService:
 
     def _refresh_reports(self, symbols: list[str], retry: timedelta = timedelta(0)) -> None:
         """Yahoo's report dates and EPS for the symbols due them (~daily); a failed one after `retry`."""
-        now = datetime.now(UTC)
-        with session_scope(self.engine) as s:
-            fresh = {r.key.split(":", 1)[1] for r in s.scalars(select(RefreshLog).where(
-                RefreshLog.key.in_([f"epsdates:{x}" for x in symbols]))) if now - r.at < REFRESH_EVERY}
-        todo = [x for x in symbols if x not in fresh and now - self._reports_failed.get(x, now - retry) >= retry]
-        if not todo or self.yahoo is None or not hasattr(self.yahoo, "get_earnings_dates"):
+        if self.yahoo is None or not hasattr(self.yahoo, "get_earnings_dates"):
             return
+
+        def due(symbols: list[str]) -> list[str]:
+            now = datetime.now(UTC)
+            fresh = self._fresh("epsdates", symbols, REFRESH_EVERY)
+            return [x for x in symbols if x not in fresh and now - self._reports_failed.get(x, now - retry) >= retry]
+        if todo := due(symbols):
+            with self._refreshing("epsdates", todo):
+                self._fetch_reports(due(todo))
+
+    def _fetch_reports(self, symbols: list[str]) -> None:
+        if not symbols:
+            return
+        now = datetime.now(UTC)
 
         def fetch(sym: str) -> list[dict] | None:
             try:
@@ -490,7 +540,7 @@ class EventsService:
                 log.warning("earnings dates %s: %s", sym, e)
                 return None
         with ThreadPoolExecutor(max_workers=8) as pool:
-            fetched = dict(zip(todo, pool.map(fetch, todo)))
+            fetched = dict(zip(symbols, pool.map(fetch, symbols)))
         for symbol, rows in fetched.items():
             if rows is None:
                 self._reports_failed[symbol] = now
@@ -502,7 +552,7 @@ class EventsService:
             with session_scope(self.engine) as s:
                 _store(s, symbol, events, now.astimezone(NY).date(), "eps_actual",
                        select(Event).where(Event.symbol == symbol, Event.kind == "eps_report"))
-                s.merge(RefreshLog(key=f"epsdates:{symbol}", at=now))
+                upsert(s, RefreshLog, key=f"epsdates:{symbol}", at=now)
 
     def eps_disputed(self, rows: list[dict], refresh: bool = True) -> list[str]:
         """The symbols of `rows` (reports with Finnhub's EPS) for which Yahoo has a materially different actual
